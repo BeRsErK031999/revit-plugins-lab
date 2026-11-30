@@ -135,15 +135,25 @@ public static class DetailingLabelLayout
         {
             var pool = Candidates(request, gap, clearance, fixedObstacles.Concat(peers.Select(p => p.Bounds)));
             if (current != null) pool = new[] { current }.Concat(pool);
-            var candidates = pool.Select(candidate =>
+            DetailingLabelPlacement? best = null;
+            double bestScore = double.PositiveInfinity;
+            foreach (var candidate in pool)
             {
+                // Penalties are nonnegative. Keep the first minimum and skip
+                // costly leader intersection tests once this choice cannot win.
+                double distance = Distance(candidate);
+                if (distance >= bestScore) continue;
                 int collisions = fixedObstacles.Count(o => o.Intersects(candidate.Bounds, clearance))
                     + peers.Count(p => p.Bounds.Intersects(candidate.Bounds, clearance));
+                if (collisions * 1e8 + distance >= bestScore) continue;
                 int leaderHits = peers.Count(p => Hits(candidate, p.Bounds) || Hits(p, candidate.Bounds))
                     + textObstacles.Count(o => Hits(candidate, o));
-                return new { Candidate = candidate, Collisions = collisions, Score = collisions * 1e8 + leaderHits * leaderPenalty + Distance(candidate) };
-            }).OrderBy(candidate => candidate.Score).First();
-            return new DetailingLabelPlacement(request, candidates.Candidate.Bounds, candidates.Candidate.Side, candidates.Collisions > 0);
+                double score = collisions * 1e8 + leaderHits * leaderPenalty + distance;
+                if (score >= bestScore) continue;
+                bestScore = score;
+                best = new DetailingLabelPlacement(request, candidate.Bounds, candidate.Side, collisions > 0);
+            }
+            return best ?? throw new InvalidOperationException("Нет доступного положения марки.");
         }
 
         bool Hits(DetailingLabelPlacement label, DetailingRect box)

@@ -25,6 +25,7 @@ internal sealed class DetailingBar
     public string ShapeName { get; set; } = "";
     public XYZ Target => Positions[Positions.Count / 2];
     public string Key { get; set; } = "";
+    public bool LiesHorizontally { get; set; } = true;
 }
 
 internal sealed class DetailingSegment
@@ -68,6 +69,7 @@ internal sealed partial class DetailingGeometry
     public List<DetailingFace> Faces { get; } = new();
     public List<DetailingFace> ElevationFaces { get; } = new();
     public List<DetailingHost> Hosts { get; } = new();
+    public List<(ElementId Host, XYZ Point)> HorizontalNodeStations { get; } = new();
     public List<string> Notes { get; } = new();
     public int HostCount { get; private set; }
     public static string Key(ElementId id, RevitLinkInstance? link) => $"{(link == null ? 0 : RevitElementIds.GetValue(link.Id))}:{RevitElementIds.GetValue(id)}";
@@ -99,7 +101,7 @@ internal sealed partial class DetailingGeometry
     private void Add(IEnumerable<Element> elements, View view, DetailingFrame frame, RevitLinkInstance? link)
     {
         Transform transform = link?.GetTotalTransform() ?? Transform.Identity;
-        foreach (Element e in elements)
+        foreach (Element e in frame.Vertical ? elements : elements.OrderBy(e => RevitElementIds.GetValue(e.Id)))
         {
             if (e is Rebar || e is RebarInSystem)
             {
@@ -189,6 +191,18 @@ internal sealed partial class DetailingGeometry
 #endif
             }
             XYZ? target = null;
+            if (!frame.Vertical)
+            {
+                var heights = curves.SelectMany(c => c.Tessellate()).Select(p => p.Z).ToList();
+                if (heights.Count == 0 || heights.Max() - heights.Min() > 0.1 / 304.8)
+                    bar.LiesHorizontally = false;
+                foreach (Line spine in curves.OfType<Line>().Where(l => l.IsBound && Math.Abs(l.Direction.DotProduct(frame.Normal)) > 0.999999))
+                {
+                    double first = frame.Z(spine.GetEndPoint(0)), last = frame.Z(spine.GetEndPoint(1));
+                    if (frame.CutDepth >= Math.Min(first, last) && frame.CutDepth <= Math.Max(first, last))
+                        HorizontalNodeStations.Add((bar.Host, frame.Flatten(spine.GetEndPoint(0))));
+                }
+            }
             double longest = -1;
             foreach (Curve curve in curves)
             {
@@ -211,7 +225,7 @@ internal sealed partial class DetailingGeometry
             // Hidden reference geometry includes the bar centerlines as well as its outlines.
             // Match the actual 3D centerline, not the stable-reference numbering convention.
             bool dimensionAdded = false;
-            bool longitudinal = curves.OfType<Line>().Any(c => Math.Abs(c.Direction.DotProduct(frame.Up)) > 0.999 && c.Length > 500 / 304.8);
+            bool longitudinal = frame.Vertical && curves.OfType<Line>().Any(c => Math.Abs(c.Direction.DotProduct(frame.Up)) > 0.999 && c.Length > 500 / 304.8);
             foreach (Line centerline in curves.OfType<Line>().Where(c => c.IsBound)
                 .OrderByDescending(c => longitudinal && Math.Abs(c.Direction.DotProduct(frame.Up)) > 0.999)
                 .ThenByDescending(c => !longitudinal && Math.Abs(c.Direction.DotProduct(frame.Normal)) > 0.999)
@@ -219,6 +233,11 @@ internal sealed partial class DetailingGeometry
             {
                 XYZ? clipped = frame.Clip(centerline.GetEndPoint(0), centerline.GetEndPoint(1));
                 if (clipped == null) continue;
+                if (!frame.Vertical && Math.Abs(centerline.Direction.DotProduct(frame.Normal)) > 0.999999)
+                {
+                    double z1=frame.Z(centerline.GetEndPoint(0)), z2=frame.Z(centerline.GetEndPoint(1));
+                    if (frame.CutDepth < Math.Min(z1,z2) || frame.CutDepth > Math.Max(z1,z2)) continue;
+                }
                 XYZ projectedDirection = centerline.Direction - frame.Normal * centerline.Direction.DotProduct(frame.Normal);
                 var matches = referenceLines.Where(line =>
                 {

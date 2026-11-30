@@ -2,7 +2,7 @@ param(
     [string] $SourceDirectory = 'C:\Users\Borodin_A\Desktop\Revit\Оформление вертикальных конструкций',
     [string] $ModelFileName = 'D114_Р_КР_КЖ03.2.1_rvt24.rvt',
     [ValidateRange(30, 1800)][int] $TimeoutSeconds = 900,
-    [ValidateSet('audit','apply','interactive','acceptance','supplement6')][string] $Mode = 'apply',
+    [ValidateSet('audit','apply','interactive','acceptance','supplement6','horizontal')][string] $Mode = 'apply',
     [string] $ViewIds = '2310980,2568691',
     [string] $ViewVariants = '',
     [string] $PreviewPayload = '',
@@ -70,10 +70,14 @@ try {
     if (-not (Test-Path -LiteralPath $env:TRUEBIM_VERTICAL_REPORT)) { throw 'Revit did not produce a report; check startup dialogs.' }
     $report = Get-Content -LiteralPath $env:TRUEBIM_VERTICAL_REPORT -Raw | ConvertFrom-Json
     if ($report.FatalError) { throw $report.FatalError }
+    if ($Mode -eq 'horizontal') {
+        $failed = @($report.Results | Where-Object { -not $_.Stable -or -not $_.CommentsSafe -or -not $_.TagsVisible -or -not $_.Shelves -or -not $_.BreaksAtOffset })
+        if ($failed.Count -or -not $report.ManualCommentReplaced) { throw "Horizontal node acceptance failed: $($failed.Name -join ', '). Report: $env:TRUEBIM_VERTICAL_REPORT" }
+    }
     if ($Mode -in @('apply','acceptance','supplement6')) {
         $applyReport = if ($Mode -eq 'acceptance') { Get-Content -LiteralPath ($env:TRUEBIM_VERTICAL_REPORT + '.apply.json') -Raw | ConvertFrom-Json } else { $report }
         $failedViews = @($applyReport.Tests | Where-Object { -not $_.First.Succeeded -or -not $_.Second.Succeeded -or -not $_.RepeatStable -or -not $_.ViewUnchanged -or -not $_.ProtectedAnnotationSafe -or -not $_.NativeEqualitySafe -or -not $_.NoManualPitchText -or $_.VisibleAnnotations -ne $_.OwnedAnnotations })
-        if (-not $applyReport.ModelUnchanged -or -not $applyReport.QuantityDisabledSafe -or -not $applyReport.CustomNotesSafe -or -not $applyReport.EmptyNotesSafe -or -not $applyReport.TextCommentSafe -or -not $applyReport.SelectionWorks -or -not $applyReport.HorizontalViewsRejected -or -not $applyReport.BatchSucceeded -or -not $applyReport.BatchUndoStable -or $failedViews.Count -gt 0) {
+        if (-not $applyReport.ModelUnchanged -or -not $applyReport.QuantityDisabledSafe -or -not $applyReport.CustomNotesSafe -or -not $applyReport.EmptyNotesSafe -or -not $applyReport.TextCommentSafe -or -not $applyReport.SelectionWorks -or -not $applyReport.GeneralPlansRejected -or -not $applyReport.BatchSucceeded -or -not $applyReport.BatchUndoStable -or $failedViews.Count -gt 0) {
             throw "Native acceptance failed. Views: $($failedViews.Name -join ', '). See $env:TRUEBIM_VERTICAL_REPORT"
         }
         if ($PreviewPayload -and -not $applyReport.Preview.Rendered) { throw 'Preview window was not rendered.' }
