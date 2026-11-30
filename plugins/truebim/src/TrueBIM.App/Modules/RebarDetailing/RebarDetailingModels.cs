@@ -40,7 +40,7 @@ public sealed class DetailingViewRow
     public bool Selected { get; set; } = true;
     public string Name => View.Name;
     public int Scale => View.Scale;
-    public string Kind => "Вертикальное сечение";
+    public string Kind => RebarDetailingService.IsHorizontalNode(View) ? "Горизонтальный узел" : "Вертикальное сечение";
     public int Bars { get; internal set; }
     public int Hosts { get; internal set; }
     public int Existing { get; internal set; }
@@ -57,12 +57,14 @@ public sealed class DetailingResult
     public int Elevations { get; internal set; }
     public int Removed { get; internal set; }
     public int QuantityWrites { get; internal set; }
+    public int CageCommentWrites { get; internal set; }
     public int Details { get; internal set; }
     public int Pins { get; internal set; }
     internal Dictionary<ElementId, XYZ> ExpectedTagHeads { get; } = new();
     internal List<string> LayoutTrace { get; } = new();
     public List<string> Notes { get; } = new();
     public override string ToString() => Succeeded
-        ? $"{ViewName}: марки {Tags}, размеры {Dimensions}, отметки {Elevations}, детали {Details}, из них шпильки {Pins}; записано количеств {QuantityWrites}, удалено {Removed}." + (Notes.Count == 0 ? "" : "\n" + string.Join("\n", Notes.Distinct()))
+        ? $"{ViewName}: марки {Tags}, размеры {Dimensions}, отметки {Elevations}, детали {Details}, из них шпильки {Pins}; записано количеств {QuantityWrites}, удалено {Removed}."
+            + (CageCommentWrites == 0 ? "" : $" Обновлены комментарии СК: {CageCommentWrites}.") + (Notes.Count == 0 ? "" : "\n" + string.Join("\n", Notes.Distinct()))
         : $"{ViewName}: изменения отменены. " + string.Join("; ", Notes.Distinct());
 }
