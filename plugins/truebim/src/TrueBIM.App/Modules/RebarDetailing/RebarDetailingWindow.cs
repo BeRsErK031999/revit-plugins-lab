@@ -26,7 +26,9 @@ public sealed class RebarDetailingWindow : TrueBimWindow
     public RebarDetailingWindow(Document doc, IReadOnlyList<DetailingViewRow> rows, RebarDetailingService service)
     {
         this.rows = rows;
-        Title = "Оформление вертикальных сечений"; Width = 1060; Height = 900; MinWidth = 850; MinHeight = 780;
+        bool horizontal = rows.Any(r => RebarDetailingService.IsHorizontalNode(r.View));
+        bool vertical = rows.Any(r => !RebarDetailingService.IsHorizontalNode(r.View));
+        Title = "Оформление сечений и узлов"; Width = 1060; Height = vertical ? 900 : 650; MinWidth = 850; MinHeight = vertical ? 780 : 500;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Grid body = new(); body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); body.RowDefinitions.Add(new RowDefinition());
         StackPanel settings = new();
@@ -34,19 +36,25 @@ public sealed class RebarDetailingWindow : TrueBimWindow
         pins.ToolTip = "Элементы узла через один горизонтальный стержень или пучок снизу вверх. A = толщина стены − 50 мм, минимум 160 мм.";
         clear.IsChecked = false;
         clear.ToolTip = "Удалить размеры, отметки, марки, РШБ, шпильки, текст и детали выбранного вида, включая ручное оформление, затем создать включённые виды оформления. Закреплённые и сгруппированные элементы требуют снятия защиты.";
-        foreach (CheckBox option in new[] { tags, concrete, bars, spots, details, pins }) choices.Children.Add(option);
+        if (horizontal) details.Content = vertical ? "Обрывы, швы и выноски" : "Обрезка, обрывы и выноска о шпильках";
+        foreach (CheckBox option in new[] { tags, concrete, bars, spots, details, pins })
+            if (vertical || option != pins && option != spots) choices.Children.Add(option);
         settings.Children.Add(choices);
         Add("Резервная марка арматуры", "tag", tagType); Add("Линейный размер", "dimension", dimType);
-        Add("Резервная высотная отметка", "spot", spotType);
-        AddSetting("Вариант вертикального сечения", variant);
-        AddNoteSettings("Выноска сверху", upperTop, upperBottom);
-        AddNoteSettings("Выноска снизу", lowerTop, lowerBottom);
-        settings.Children.Add(new TextBlock { Text = "В каждой выноске: верхняя строка / нижняя строка. {том} — марка связанного тома; две пустые строки отключают выноску.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) });
+        if (vertical)
+        {
+            Add("Резервная высотная отметка", "spot", spotType);
+            AddSetting("Вариант вертикального сечения", variant);
+            AddNoteSettings("Выноска сверху", upperTop, upperBottom);
+            AddNoteSettings("Выноска снизу", lowerTop, lowerBottom);
+            settings.Children.Add(new TextBlock { Text = "В каждой выноске: верхняя строка / нижняя строка. {том} — марка связанного тома; две пустые строки отключают выноску.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) });
+        }
         settings.Children.Add(replace);
         settings.Children.Add(clear);
-        settings.Children.Add(quantities);
+        if (vertical) settings.Children.Add(quantities);
         RestoreSettings();
-        settings.Children.Add(new TextBlock { Text = "Марки подбираются по назначению стержней. Количество записывается только в пустые комментарии или вместо прежнего количества; текстовые комментарии сохраняются. Ручные детали и подписи сохраняются, если очистка вида выключена.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 10) });
+        if (vertical) settings.Children.Add(new TextBlock { Text = "В вертикальном сечении количество записывается в пустые комментарии или вместо прежнего количества. Текстовые комментарии сохраняются.", TextWrapping = TextWrapping.Wrap });
+        if (horizontal) settings.Children.Add(new TextBlock { Text = "При создании марок горизонтального узла команда записывает «ш. по осн. арм.» в комментарии СК. Это значение видно на всех видах модели.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 10) });
         body.Children.Add(settings);
         DataGrid table = new() { AutoGenerateColumns = false, ItemsSource = rows, CanUserAddRows = false, CanUserDeleteRows = false, Margin = new Thickness(0, 4, 0, 8) };
         table.Columns.Add(new DataGridCheckBoxColumn { Header = "✓", Binding = new Binding(nameof(DetailingViewRow.Selected)) { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, Width = 40 });
@@ -59,18 +67,18 @@ public sealed class RebarDetailingWindow : TrueBimWindow
         {
             table.CommitEdit(); table.CommitEdit(DataGridEditingUnit.Row, true);
             if (!rows.Any(r => r.Selected)) { MessageBox.Show(this, "Отметьте хотя бы один вид.", Title); return; }
-            if (!tags.IsChecked.GetValueOrDefault() && !concrete.IsChecked.GetValueOrDefault() && !bars.IsChecked.GetValueOrDefault() && !spots.IsChecked.GetValueOrDefault() && !details.IsChecked.GetValueOrDefault() && !pins.IsChecked.GetValueOrDefault())
+            if (!tags.IsChecked.GetValueOrDefault() && !concrete.IsChecked.GetValueOrDefault() && !bars.IsChecked.GetValueOrDefault() && !details.IsChecked.GetValueOrDefault() && !(vertical && (spots.IsChecked.GetValueOrDefault() || pins.IsChecked.GetValueOrDefault())))
             { MessageBox.Show(this, "Включите хотя бы один вид оформления.", Title); return; }
             lastOptions = Options.Copy();
             lastTagType = (tagType.SelectedItem as DetailingType)?.Name;
             lastDimensionType = (dimType.SelectedItem as DetailingType)?.Name;
-            lastSpotType = (spotType.SelectedItem as DetailingType)?.Name;
+            if (vertical) lastSpotType = (spotType.SelectedItem as DetailingType)?.Name;
             DialogResult = true;
         });
         Button cancel = TrueBimUi.CreateSecondaryButton("Отмена", TrueBimIcon.Close); cancel.IsCancel = true;
         Button help = TrueBimUi.CreateSecondaryButton("Методичка", TrueBimIcon.Help, (_, _) => new RebarDetailingGuideWindow { Owner = this }.ShowDialog());
-        help.ToolTip = "Как подготовить и оформить вертикальные сечения";
-        ApplyTrueBimShell(TrueBimUi.CreateHeader(Title, "Готовые вертикальные сечения · стены, пилоны, колонны", TrueBimIcon.RebarSplit),
+        help.ToolTip = "Как подготовить и оформить сечения и горизонтальные узлы";
+        ApplyTrueBimShell(TrueBimUi.CreateHeader(Title, "Армирование стен, пилонов и колонн", TrueBimIcon.RebarSplit),
             null, body, new TextBlock { Text = "Обрезка подгоняется под области обрыва. При ошибке все изменения проблемного вида, включая очистку, отменяются.", TextWrapping = TextWrapping.Wrap }, TrueBimUi.CreateFooter(null, help, run, cancel));
         void Add(string label, string kind, ComboBox combo)
         {

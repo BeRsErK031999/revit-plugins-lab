@@ -253,8 +253,10 @@ public sealed partial class VerticalDetailingHarnessApplication
             && (change.Before.Length == 0 || System.Text.RegularExpressions.Regex.IsMatch(change.Before, @"^\s*\d+\s*шт\.?\s*$"))
             && System.Text.RegularExpressions.Regex.IsMatch(change.After, @"^\d+ шт\.$"));
         Write(new { FatalError = (string?)null, Mode = "apply", Preview = preview, SelectionWorks = selectionWorks, Supplement5Options = supplement5Options,
-            HorizontalViewsRejected = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>()
-                .Where(v => !v.IsTemplate && (v.ViewType == ViewType.FloorPlan || v.ViewType == ViewType.EngineeringPlan)).All(v => !RebarDetailingService.Supports(v)),
+            GeneralPlansRejected = new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>()
+                .Where(v => !v.IsTemplate && !v.IsCallout && !v.Name.StartsWith("Узел", StringComparison.OrdinalIgnoreCase)
+                    && doc.GetElement(v.GetTypeId()).Name.IndexOf("узел", StringComparison.OrdinalIgnoreCase)<0)
+                .All(v => !RebarDetailingService.Supports(v)),
             BatchSucceeded = batchSucceeded, BatchUndoStable = batchUndoStable, ModelUnchanged = snapshot == ModelFingerprint(doc) && commentsAllowed,
             QuantityCommentChanges = commentChanges, QuantityCommentsAllowed = commentsAllowed, QuantityDisabledSafe = quantityDisabledSafe,
             CustomNotesSafe = customNotesSafe, EmptyNotesSafe = emptyNotesSafe, TextCommentSafe = textCommentSafe, Tests = tests,
@@ -365,10 +367,11 @@ public sealed partial class VerticalDetailingHarnessApplication
         .Where(e => e.OwnerViewId == v.Id && (e is Dimension || e is IndependentTag || e is MultiReferenceAnnotation || RebarDetailingService.OwnedDetail(e)))
         .Select(e => e.GetType().Name + ":" + e.GetTypeId() + ":" + (e is IndependentTag tag ? tag.TagText + ":" + tag.TagHeadPosition + ":" +
                 string.Join(",", tag.GetTaggedReferences().Select(r => r.ConvertToStableRepresentation(v.Document)))
-            : e is Dimension d ? (d.Curve is Line axis ? axis.Origin.ToString() : "spot") + ":" + d.Value + ":" + d.Prefix + ":" +
+            : e is Dimension d ? (d.Curve is Line axis ? axis.Origin.ToString() : "spot") + ":" + d.Value?.ToString("0.#########") + ":" + d.Prefix + ":" +
                 string.Join(",", d.References.Cast<Reference>().Select(r => r.ConvertToStableRepresentation(v.Document))) + ":" +
                 d.get_Parameter(BuiltInParameter.DIM_DISPLAY_EQ)?.AsInteger() + ":" +
-                string.Join(",", d.Segments.Cast<DimensionSegment>().Select(s => s.Value + ":" + s.Prefix + ":" + (s.IsTextPositionAdjustable() ? s.TextPosition.ToString() : "formula")))
+                string.Join(",", d.Segments.Cast<DimensionSegment>().Select(s => s.Value?.ToString("0.#########") + ":" + s.Prefix + ":" + (s.IsTextPositionAdjustable() ? s.TextPosition.ToString() : "formula")))
+                + (d.NumberOfSegments == 0 && d.Prefix == "шаг " && d.IsTextPositionAdjustable() ? ":" + d.TextPosition : "")
             : RebarDetailingService.OwnedDetail(e) ? DetailFingerprint(e) : ""))
         .OrderBy(s => s));
     private static string DetailFingerprint(Element e) =>

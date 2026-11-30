@@ -5,7 +5,19 @@ namespace TrueBIM.App.Modules.RebarDetailing;
 
 public sealed partial class RebarDetailingService
 {
-    public static bool Supports(View view) => !view.IsTemplate && Math.Abs(view.ViewDirection.Z) < 0.001
+    public static bool IsHorizontalNode(View view)
+    {
+        if (view.IsTemplate || Math.Abs(view.ViewDirection.Z) < 0.999999) return false;
+        if (view is ViewSection) return view.ViewType == ViewType.Section || view.ViewType == ViewType.Detail;
+        if (view.ViewType != ViewType.FloorPlan && view.ViewType != ViewType.EngineeringPlan) return false;
+#if REVIT2022_OR_GREATER
+        if (view.IsCallout) return true;
+#endif
+        return view.Name.StartsWith("Узел", StringComparison.OrdinalIgnoreCase)
+            || view.Document.GetElement(view.GetTypeId())?.Name.IndexOf("узел", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    public static bool Supports(View view) => IsHorizontalNode(view) || !view.IsTemplate && Math.Abs(view.ViewDirection.Z) < 0.001
         && Math.Abs(view.UpDirection.Z) > 0.999 && (view.ViewType == ViewType.Section
         || view.ViewType == ViewType.Detail || view.ViewType == ViewType.Elevation);
 
@@ -71,7 +83,7 @@ public sealed partial class RebarDetailingService
     {
         List<DetailingResult> results = new();
         using DetailingUpdaterScope updaters = new(doc);
-        using TransactionGroup group = new(doc, "TrueBIM · Оформление вертикальных сечений");
+        using TransactionGroup group = new(doc, "TrueBIM · Оформление сечений и узлов");
         group.Start();
         foreach (View view in views) results.Add(ApplyView(doc, view, options));
         group.Assimilate();
@@ -85,10 +97,18 @@ public sealed partial class RebarDetailingService
         using Transaction transaction = new(doc, "Оформление: " + view.Name);
         try
         {
-            if (!Supports(view) || !view.CropBoxActive) throw new InvalidOperationException("Нужно вертикальное сечение с включённой обрезкой. Горизонтальные и наклонные виды не оформляются.");
-            DetailingGeometry geometry = DetailingGeometry.Read(doc, view);
-            result.Notes.AddRange(geometry.Notes);
-            if (geometry.Bars.Count == 0) throw new InvalidOperationException("В границах вида нет видимой системной арматуры.");
+            if (!Supports(view) || !view.CropBoxActive) throw new InvalidOperationException("Выберите сечение или горизонтальный узел с включённой обрезкой.");
+            bool horizontal = IsHorizontalNode(view);
+            DetailingFrame frame = new(view);
+            DetailingGeometry? verticalGeometry = null;
+            if (!horizontal)
+            {
+                verticalGeometry = DetailingGeometry.Read(doc, view);
+                result.Notes.AddRange(verticalGeometry.Notes);
+                if (verticalGeometry.Bars.Count == 0) throw new InvalidOperationException("В границах вида нет видимой системной арматуры.");
+                ValidateVariant(frame, verticalGeometry, options);
+                if (options.Details) PlanBreakBoundary(frame, verticalGeometry, options);
+            }
             List<Element> old = options.ClearView ? ClearableAnnotations(view)
                 : options.ReplaceExisting ? Annotations(view, options) : new();
             if (old.Any(e => e.Pinned || e.GroupId != ElementId.InvalidElementId || IsLocked(e)))
@@ -96,14 +116,6 @@ public sealed partial class RebarDetailingService
             if (options.Tags && doc.GetElement(options.TagTypeId) is not FamilySymbol) throw new InvalidOperationException("Выберите семейство марки арматуры.");
             if ((options.ConcreteDimensions || options.BarDimensions) && doc.GetElement(options.DimensionTypeId) is not DimensionType)
                 throw new InvalidOperationException("Выберите линейный размерный стиль.");
-            DetailingFrame frame = new(view);
-            ValidateVariant(frame, geometry, options);
-            // Revit geometry handles can become invalid after deleting old
-            // annotations or regenerating. Cache numeric perimeter paths first.
-            if (options.Details) PlanBreakBoundary(frame, geometry, options);
-            List<XYZ> points = geometry.Bars.SelectMany(b => b.Segments.SelectMany(s => new[] { s.Start, s.End })).ToList();
-            if (points.Count == 0) points.AddRange(geometry.Bars.SelectMany(b => b.Positions));
-            double minX = points.Min(frame.X), maxX = points.Max(frame.X), minY = points.Min(frame.Y), maxY = points.Max(frame.Y);
             var originalOwned = new HashSet<ElementId>(new FilteredElementCollector(doc).OwnedByView(view.Id).ToElementIds());
             transaction.Start();
             transaction.SetFailureHandlingOptions(transaction.GetFailureHandlingOptions().SetFailuresPreprocessor(new FailureHandler(result)).SetClearAfterRollback(true));
@@ -125,32 +137,47 @@ public sealed partial class RebarDetailingService
                 if (deleted.Any(id => !permitted.Contains(id))) throw new InvalidOperationException("Удаление затрагивает элементы вне оформления данного вида.");
                 result.Removed = deleted.Count;
             }
-            stage = "Обрывы и подписи плит";
-            if (options.Details) Details(doc, view, frame, geometry, options, result);
-            stage = "Шпильки и выноска";
-            if (options.Pins) PlacePins(doc, view, frame, geometry, options, result);
-            doc.Regenerate();
-            stage = "Обрезка вида и выноски";
-            if (options.Details) FitModelCropToBreaks(doc, view, frame, geometry);
-            AlignDetailNotes(doc, view, frame, options);
-            doc.Regenerate();
-            stage = "Шаг и привязки арматуры";
-            CombinedDimensions(doc, view, frame, geometry, options, result);
-            doc.Regenerate();
-            ArrangeDimensionText(frame, new FilteredElementCollector(doc).OwnedByView(view.Id).OfClass(typeof(Dimension))
-                .Cast<Dimension>().Where(d => d is not SpotDimension && !originalOwned.Contains(d.Id)));
-            doc.Regenerate();
-            stage = "Марки арматуры";
-            if (options.Tags) CompactTags(doc, view, frame, geometry, options, result);
-            stage = "Высотные отметки";
-            if (options.Elevations && frame.Vertical) Spots(doc, view, frame, geometry, options, minX, result);
+            if (horizontal)
+            {
+                stage = "Горизонтальный узел";
+                doc.Regenerate();
+                ApplyHorizontal(doc, view, frame, DetailingGeometry.Read(doc, view), options, result);
+            }
+            else
+            {
+                var geometry = verticalGeometry!;
+                stage = "Обрывы и подписи плит";
+                if (options.Details) Details(doc, view, frame, geometry, options, result);
+                stage = "Шпильки и выноска";
+                if (options.Pins) PlacePins(doc, view, frame, geometry, options, result);
+                doc.Regenerate();
+                stage = "Обрезка вида и выноски";
+                if (options.Details) FitModelCropToBreaks(doc, view, frame, geometry);
+                AlignDetailNotes(doc, view, frame, options);
+                doc.Regenerate();
+                stage = "Шаг и привязки арматуры";
+                CombinedDimensions(doc, view, frame, geometry, options, result);
+                doc.Regenerate();
+                ArrangeDimensionText(frame, new FilteredElementCollector(doc).OwnedByView(view.Id).OfClass(typeof(Dimension))
+                    .Cast<Dimension>().Where(d => d is not SpotDimension && !originalOwned.Contains(d.Id)));
+                doc.Regenerate();
+                stage = "Марки арматуры";
+                if (options.Tags) CompactTags(doc, view, frame, geometry, options, result);
+                stage = "Высотные отметки";
+                if (options.Elevations && frame.Vertical)
+                {
+                    var points = geometry.Bars.SelectMany(b => b.Segments.SelectMany(s => new[] { s.Start, s.End })).ToList();
+                    if (points.Count == 0) points.AddRange(geometry.Bars.SelectMany(b => b.Positions));
+                    Spots(doc, view, frame, geometry, options, points.Min(frame.X), result);
+                }
+            }
             stage = "Замена аннотаций";
             if (result.Tags + result.Dimensions + result.Elevations + result.Details == 0) throw new InvalidOperationException("Нет доступных геометрических ссылок для оформления.");
-            doc.Regenerate();
             stage = "Граница аннотаций";
             doc.Regenerate();
             var created = new FilteredElementCollector(doc).OwnedByView(view.Id).WhereElementIsNotElementType().Where(e => !originalOwned.Contains(e.Id)).ToList();
-            ArrangeDimensionText(frame, created.OfType<Dimension>().Where(d => d is not SpotDimension));
+            ArrangeDimensionText(frame, created.OfType<Dimension>().Where(d => d is not SpotDimension
+                && (!horizontal || d.DimensionType.Name != "• Засечки")));
             doc.Regenerate();
             ExtendAnnotationCrop(view, frame, created);
             if (transaction.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("Revit отклонил оформление вида.");
@@ -159,7 +186,7 @@ public sealed partial class RebarDetailingService
         catch (Exception ex)
         {
             if (transaction.GetStatus() == TransactionStatus.Started) transaction.RollBack();
-            result.Tags = result.Dimensions = result.Elevations = result.Removed = result.Details = result.Pins = result.QuantityWrites = 0;
+            result.Tags = result.Dimensions = result.Elevations = result.Removed = result.Details = result.Pins = result.QuantityWrites = result.CageCommentWrites = 0;
             result.ExpectedTagHeads.Clear();
             result.Notes.Add(stage + ": " + ex.Message);
         }
@@ -268,6 +295,12 @@ public sealed partial class RebarDetailingService
                 if (dimension.NumberOfSegments < 2)
                 {
                     if (!dimension.IsTextPositionAdjustable() || !dimension.Value.HasValue) continue;
+                    if (!frame.Vertical && dimension.Prefix == "шаг ")
+                    {
+                        formulas.Add((dimension.TextPosition.DotProduct(direction),
+                            DimensionTextWidth(frame, dimension.DimensionType, dimension.Prefix + dimension.ValueString)));
+                        continue;
+                    }
                     dimension.ResetTextPosition();
                     labels.Add(new DimensionLabel { Position = dimension.TextPosition, Origin = dimension.Origin,
                         Length = dimension.Value.Value, Width = DimensionTextWidth(frame, dimension.DimensionType, dimension.ValueString), Move = p => dimension.TextPosition = p });

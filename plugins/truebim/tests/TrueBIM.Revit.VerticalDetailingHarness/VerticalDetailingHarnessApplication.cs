@@ -44,6 +44,7 @@ public sealed partial class VerticalDetailingHarnessApplication : IExternalAppli
         {
             var definition = failure.GetFailureDefinitionId();
             if (definition != BuiltInFailures.DimensionFailures.DimensionReferencesInvalid
+                && definition != BuiltInFailures.DimensionFailures.RadialDimensionCannotProjectToArc
                 && definition != BuiltInFailures.DimensionFailures.SpotDimensionReferencesNoLongerHorizontal
                 && definition != BuiltInFailures.DimensionFailures.SpotElevationMissesReference
                 && definition != BuiltInFailures.DimensionFailures.SpotElevationLostEdgeReferences
@@ -132,6 +133,7 @@ public sealed partial class VerticalDetailingHarnessApplication : IExternalAppli
                 catch (Exception ex) { links.Add(new { type.Name, Error = ex.Message }); }
             }
             Progress("Collecting inventory");
+            if (Environment.GetEnvironmentVariable("TRUEBIM_VERTICAL_MODE") == "horizontal") { TestHorizontal(ui); return; }
             if (Environment.GetEnvironmentVariable("TRUEBIM_VERTICAL_FAMILY_PROBE") == "1")
             {
                 InspectBreakFamily(doc);
