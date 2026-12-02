@@ -609,6 +609,13 @@ public static class TrueBimRibbon
             TrueBimIcon.CopyParameters,
             "Заполняет общий параметр «• Обозначение системы» у элементов вентиляции и трубопроводных систем."),
         new(
+            IosPanelName,
+            "TrueBIM_EngineeringParameters",
+            "ИОС • Заполнение параметров",
+            $"{CommandNamespace}.{nameof(EngineeringParametersCommand)}",
+            TrueBimIcon.CopyParameters,
+            "Заполняет размер, габариты, массу и площадь элементов инженерных систем."),
+        new(
             EomPanelName,
             "TrueBIM_VoltageDropCalculation",
             "Расчет\nпотери\nнапряжения",
@@ -688,6 +695,7 @@ public static class TrueBimRibbon
 #endif
                 MenuItem("TrueBIM_CollapseScheduleColumns", prefix: "КР"),
                 MenuItem("TrueBIM_SystemDesignation", beginsGroup: true, prefix: IosPanelName),
+                MenuItem("TrueBIM_EngineeringParameters"),
                 MenuItem("TrueBIM_VoltageDropCalculation", beginsGroup: true, prefix: "ЭОМ"),
                 MenuItem("TrueBIM_ElectricalSchematic", prefix: "ЭОМ")
             ])
