@@ -5,6 +5,7 @@ using Autodesk.Revit.DB.Architecture;
 using TrueBIM.App.Modules.FinishSchedule.Models;
 using TrueBIM.App.Modules.FinishSchedule.Revit;
 using TrueBIM.App.Modules.FinishSchedule.Services;
+using TrueBIM.App.Services;
 using TrueBIM.App.Services.Logging;
 
 namespace TrueBIM.Revit.FinishScheduleHarness;
@@ -15,7 +16,8 @@ internal sealed class FinishModelAudit(Action<string> progress) : ITrueBimLogger
 
     public void Run(Document document, string reportPath)
     {
-        WriteGeometryAudit(document, reportPath);
+        bool optionalSchedule = Environment.GetEnvironmentVariable("TRUEBIM_FINISH_HARNESS_CASE") == "optional-schedule";
+        if (!optionalSchedule) WriteGeometryAudit(document, reportPath);
         new FinishScheduleDefaultParameterService(this).CreateOrUpdate(document.Application, document);
         FinishScheduleSettings defaults = FinishScheduleSettings.CreateDefault() with
         {
@@ -29,6 +31,12 @@ internal sealed class FinishModelAudit(Action<string> progress) : ITrueBimLogger
             new ParameterCatalogService(this).Collect(document), ParameterCatalogService.TargetCategories);
         FinishSchedulePreviewService service = new(new FinishElementCollector(this),
             new FinishSchedulePreviewBuilder(new RoomScopeService(), new FinishClassificationService()), this);
+        if (optionalSchedule)
+        {
+            VerifyOptionalSchedule(document, service, settings);
+            File.WriteAllText(reportPath + ".checks.json", new JavaScriptSerializer().Serialize(passed));
+            return;
+        }
         FinishScheduleCalculationResult calculation = service.BuildDetailed(document, settings);
         JavaScriptSerializer serializer = new() { MaxJsonLength = int.MaxValue, RecursionLimit = 100 };
         object report = new
@@ -398,6 +406,45 @@ internal sealed class FinishModelAudit(Action<string> progress) : ITrueBimLogger
                 "Unselected and unrelated filters are retained");
         }
         finally { group.RollBack(); }
+    }
+
+    private void VerifyOptionalSchedule(Document document, FinishSchedulePreviewService service, FinishScheduleSettings settings)
+    {
+        FinishScheduleWriteWorkflow workflow = new(service, new RoomFinishWriteValueBuilder(), new FinishOwnershipValueBuilder(),
+            new RoomFinishParameterWriter(new FinishParameterChangePlanner()), new FinishOwnershipWriter(new FinishParameterChangePlanner()),
+            new FinishRoomSchedulePlanBuilder(), new FinishRoomScheduleBuilder(new FinishScheduleMetadataService(), this), this);
+        FinishScheduleWritePreview initial = workflow.Prepare(document, settings);
+        FinishScheduleWriteResult created = workflow.Apply(document, initial);
+        Check(created.Succeeded && created.Schedule is not null, "Enabled option creates a room schedule");
+        ViewSchedule schedule = (ViewSchedule)document.GetElement(RevitElementIds.Create(created.Schedule!.ScheduleId));
+        long roomId = initial.Calculation!.RoomScope.SelectedRooms.First().ElementId;
+        Room room = (Room)document.GetElement(RevitElementIds.Create(roomId));
+        Parameter output = RevitFinishParameterAccess.FindParameter(room, settings.RoomListOutputParameter!)!;
+        string expected = output.AsString();
+        using (Transaction transaction = new(document, "Change a calculated room parameter"))
+        {
+            transaction.Start();
+            output.Set("QA-ROOM-OUTPUT");
+            transaction.Commit();
+        }
+        Check(ScheduleText(schedule).Contains("QA-ROOM-OUTPUT"), "Existing schedule displays the edited parameter");
+        HashSet<ElementId> ScheduleIds() => new(new FilteredElementCollector(document).OfClass(typeof(ViewSchedule)).ToElementIds());
+        HashSet<ElementId> existing = ScheduleIds();
+        FinishScheduleSettings roomsOnly = settings with { CreateSchedule = false, WriteOwnership = false, ScheduleName = string.Empty };
+        FinishScheduleWritePreview preview = workflow.Prepare(document, roomsOnly);
+        Check(preview.CanApply && preview.Schedule.Plan is null, "Disabled option prepares room data without a schedule name or plan");
+        FinishScheduleWriteResult updated = workflow.Apply(document, preview);
+        Check(updated.Succeeded && updated.Schedule is null && updated.AppliedRoomValues > 0 && output.AsString() == expected,
+            $"Disabled option restores calculated room data (room ID {roomId})");
+        Check(existing.SetEquals(ScheduleIds()) && !ScheduleText(schedule).Contains("QA-ROOM-OUTPUT"),
+            "Existing schedule reflects the room update and all schedule IDs are preserved");
+        FinishScheduleWriteResult repeated = workflow.Apply(document, workflow.Prepare(document, roomsOnly));
+        Check(repeated.Status == FinishScheduleWriteStatus.NoChanges && repeated.Schedule is null && existing.SetEquals(ScheduleIds()),
+            "Repeating a room-only run with matching values adds no schedule");
+        FinishScheduleWriteResult next = workflow.Apply(document, workflow.Prepare(document, settings with { WriteOwnership = false }));
+        Check(next.Succeeded && next.Schedule is not null && next.Schedule.ScheduleName != schedule.Name
+            && existing.Add(RevitElementIds.Create(next.Schedule.ScheduleId)) && existing.SetEquals(ScheduleIds()),
+            "Re-enabling the option adds exactly one new uniquely named schedule");
     }
 
     private void VerifySchedule(Document document, FinishSchedulePreviewService service, FinishScheduleSettings settings,

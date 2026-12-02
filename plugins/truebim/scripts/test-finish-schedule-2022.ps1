@@ -2,7 +2,7 @@ param(
     [ValidateRange(30, 300)][int] $TimeoutSeconds = 180,
     [switch] $TrustTestAddinForThisRun,
     [switch] $IsolateKukiForThisRun,
-    [ValidateSet('all', 'room-identifiers')][string] $Case = 'all'
+    [ValidateSet('all', 'room-identifiers', 'wall-plan-gap')][string] $Case = 'all'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -65,7 +65,8 @@ try {
     Write-Output "Report: $reportPath"
     $report.Passed | ForEach-Object { Write-Output "PASS: $_" }
     if ($report.FatalError) { throw $report.FatalError }
-    if (@($report.Passed).Count -lt 16) { throw 'Incomplete regression report.' }
+    $minimumChecks = if ($Case -eq 'wall-plan-gap') { 5 } else { 16 }
+    if (@($report.Passed).Count -lt $minimumChecks) { throw 'Incomplete regression report.' }
 }
 finally {
     # Stop only this script's fresh viewer process. No project is saved.

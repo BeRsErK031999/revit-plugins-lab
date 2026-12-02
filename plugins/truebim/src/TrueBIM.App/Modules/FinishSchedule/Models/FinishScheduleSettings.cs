@@ -79,6 +79,8 @@ public sealed record FinishScheduleSettings(
     public const string ClassificationParameterName = "Модель";
     public const string DefaultScheduleName = "Помещения • Ведомость отделки помещений";
 
+    public bool CreateSchedule { get; init; } = true;
+
     public FinishScheduleColumnWidths EffectiveColumnWidths =>
         ColumnWidths ?? FinishScheduleColumnWidths.Default;
 

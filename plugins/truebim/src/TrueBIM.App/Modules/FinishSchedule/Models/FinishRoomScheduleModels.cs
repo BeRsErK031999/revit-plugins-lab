@@ -5,7 +5,8 @@ public enum FinishRoomScheduleAction
     Create,
     Update,
     NoChanges,
-    Blocked
+    Blocked,
+    Skipped
 }
 
 public enum FinishScheduleHeaderMode
@@ -126,6 +127,9 @@ public sealed class FinishRoomSchedulePreflight
     public IReadOnlyList<long> LegacyScheduleIds { get; }
 
     public bool RequiresTransaction => Action is FinishRoomScheduleAction.Create or FinishRoomScheduleAction.Update;
+
+    public static FinishRoomSchedulePreflight Skipped { get; } =
+        new(null, FinishRoomScheduleAction.Skipped, null, []);
 
     public static FinishRoomSchedulePreflight Blocked(FinishWriteIssue issue)
     {
