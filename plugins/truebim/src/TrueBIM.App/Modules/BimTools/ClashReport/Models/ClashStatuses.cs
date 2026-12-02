@@ -16,8 +16,8 @@ public static class ClashStatuses
             "open" or "new" or "открыто" or "новая" => ClashStatus.Open,
             "inprogress" or "progress" or "work" or "active" or "вработе" or "активная" => ClashStatus.InProgress,
             "approved" or "approve" or "согласовано" or "согласована" => ClashStatus.Approved,
-            "resolved" or "closed" or "done" or "решено" or "закрыто" => ClashStatus.Resolved,
-            "ignored" or "ignore" or "пропущено" or "игнор" => ClashStatus.Ignored,
+            "resolved" or "closed" or "done" or "решено" or "закрыто" or "fixed" or "corrected" or "исправленная" => ClashStatus.Resolved,
+            "ignored" or "ignore" or "пропущено" or "игнор" or "notacollision" or "notaclash" or "неколлизия" => ClashStatus.Ignored,
             _ when Enum.TryParse(trimmed, ignoreCase: true, out ClashStatus status) => status,
             _ => ClashStatus.Open
         };
@@ -32,9 +32,21 @@ public static class ClashStatuses
             ClashStatus.Approved => "Approved",
             ClashStatus.Resolved => "Resolved",
             ClashStatus.Ignored => "Ignored",
+            ClashStatus.Reviewed => "Reviewed",
             _ => "New"
         };
     }
+
+    public static string RussianName(ClashStatus status) => status switch
+    {
+        ClashStatus.Open => "Новая",
+        ClashStatus.InProgress => "В работе",
+        ClashStatus.Approved => "Согласована",
+        ClashStatus.Resolved => "Исправленная",
+        ClashStatus.Ignored => "Не коллизия",
+        ClashStatus.Reviewed => "Проверена",
+        _ => status.ToString()
+    };
 
     private static string Normalize(string value)
     {

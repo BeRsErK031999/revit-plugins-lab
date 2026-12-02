@@ -87,6 +87,11 @@ public sealed class ClashReportFileImportService
     private static ClashImportResult ImportXml(string filePath)
     {
         XDocument document = XDocument.Load(filePath, LoadOptions.PreserveWhitespace);
+        if (NavisworksReport.IsReport(document))
+        {
+            return NavisworksReport.Open(document, filePath);
+        }
+
         List<XElement> clashElements = document
             .Descendants()
             .Where(IsClashElement)

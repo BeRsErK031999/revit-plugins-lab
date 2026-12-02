@@ -512,7 +512,7 @@ public static class TrueBimRibbon
             $"{CommandNamespace}.{nameof(ClashReportCommand)}",
             TrueBimIcon.ClashReport,
             "Импортирует CSV/XML со списком коллизий и открывает выбранную коллизию в 3D.",
-            "Инструмент координации: импорт внешнего списка коллизий, статусы и комментарии, локальное JSON-состояние, section box и подсветка найденных элементов."),
+            "Выберите проверку Navisworks, просмотрите элементы и снимок, откройте пересечение в 3D. Статусы и комментарии сохраняются в общий XML."),
         new(
             BimCoordinationPanelName,
             "TrueBIM_SharedParameterInspector",
@@ -609,6 +609,13 @@ public static class TrueBimRibbon
             TrueBimIcon.CopyParameters,
             "Заполняет общий параметр «• Обозначение системы» у элементов вентиляции и трубопроводных систем."),
         new(
+            IosPanelName,
+            "TrueBIM_EngineeringParameters",
+            "ИОС • Заполнение параметров",
+            $"{CommandNamespace}.{nameof(EngineeringParametersCommand)}",
+            TrueBimIcon.CopyParameters,
+            "Заполняет размер, габариты, массу и площадь элементов инженерных систем."),
+        new(
             EomPanelName,
             "TrueBIM_VoltageDropCalculation",
             "Расчет\nпотери\nнапряжения",
@@ -688,6 +695,7 @@ public static class TrueBimRibbon
 #endif
                 MenuItem("TrueBIM_CollapseScheduleColumns", prefix: "КР"),
                 MenuItem("TrueBIM_SystemDesignation", beginsGroup: true, prefix: IosPanelName),
+                MenuItem("TrueBIM_EngineeringParameters"),
                 MenuItem("TrueBIM_VoltageDropCalculation", beginsGroup: true, prefix: "ЭОМ"),
                 MenuItem("TrueBIM_ElectricalSchematic", prefix: "ЭОМ")
             ])
