@@ -4,4 +4,5 @@ namespace TrueBIM.App.Modules.BimTools.ClashReport.Services;
 
 public sealed record ClashImportResult(
     IReadOnlyList<ClashItem> Items,
-    IReadOnlyList<string> Messages);
+    IReadOnlyList<string> Messages,
+    NavisworksReport? SharedReport = null);
