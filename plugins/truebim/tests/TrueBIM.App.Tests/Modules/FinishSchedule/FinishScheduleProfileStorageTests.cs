@@ -50,6 +50,7 @@ public sealed class FinishScheduleProfileStorageTests
                 RoomIdentifierMode.CustomParameter,
                 customIdentifier),
             WriteOwnership = true,
+            CreateSchedule = false,
             Walls = defaults.Walls with
             {
                 ClassificationValue = "Отделка стен",
@@ -92,6 +93,7 @@ public sealed class FinishScheduleProfileStorageTests
         Assert.Equal(settings.EffectiveColumnWidths, loaded.EffectiveColumnWidths);
         Assert.False(loaded.Floors.IsEnabled);
         Assert.True(loaded.WriteOwnership);
+        Assert.False(loaded.CreateSchedule);
     }
 
     [Fact]
@@ -136,6 +138,7 @@ public sealed class FinishScheduleProfileStorageTests
 
         Assert.Null(settings.DescriptionParameter);
         Assert.Equal("Проверяемая ведомость", settings.ScheduleName);
+        Assert.True(settings.CreateSchedule);
         Assert.True(settings.Walls.IsEnabled);
         Assert.Equal(
             FinishScheduleColumnWidths.Default,
