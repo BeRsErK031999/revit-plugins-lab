@@ -11,6 +11,10 @@ using System.Windows.Interop;
 using TrueBIM.App.Services;
 using TrueBIM.App.Services.Logging;
 using WpfBinding = System.Windows.Data.Binding;
+using ComboBox = System.Windows.Controls.ComboBox;
+using TextBox = System.Windows.Controls.TextBox;
+using Control = System.Windows.Controls.Control;
+using Button = System.Windows.Controls.Button;
 
 namespace TrueBIM.App.Modules.CurtainWallElevations;
 
