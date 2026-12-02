@@ -1,145 +1,109 @@
+using System.IO;
 using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
 using TrueBIM.App.Modules.BimTools.ClashReport.Models;
 using TrueBIM.App.Services;
 
 namespace TrueBIM.App.Modules.BimTools.ClashReport.Services;
 
+internal sealed record ClashEndpoint(Element Element, RevitLinkInstance? Link)
+{
+    public ElementId HostId => Link?.Id ?? Element.Id;
+}
+
 public sealed class ClashElementResolver
 {
-    public void Resolve(Document document, ClashItem item)
+    private ILookup<string, RevitLinkInstance>? links;
+    private HashSet<string> hostNames = new(StringComparer.OrdinalIgnoreCase);
+    private Document? indexedDocument;
+
+    public void Refresh(Document document)
     {
-        Guard.NotNull(document, nameof(document));
-        Guard.NotNull(item, nameof(item));
+        indexedDocument = document;
+        hostNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        hostNames.Add(ModelName(document.Title));
+        hostNames.Add(ModelName(document.PathName));
+        if (document.IsWorkshared && document.GetWorksharingCentralModelPath() is { } central)
+            hostNames.Add(ModelName(ModelPathUtils.ConvertModelPathToUserVisiblePath(central)));
 
-        ResolveEndpoint(
-            document,
-            item.ElementId1,
-            item.LinkedElementId1,
-            item.Element1SourceName,
-            out bool isElement1Resolved,
-            out string element1Name);
-        ResolveEndpoint(
-            document,
-            item.ElementId2,
-            item.LinkedElementId2,
-            item.Element2SourceName,
-            out bool isElement2Resolved,
-            out string element2Name);
-
-        item.IsElement1Resolved = isElement1Resolved;
-        item.IsElement2Resolved = isElement2Resolved;
-        item.Element1Name = element1Name;
-        item.Element2Name = element2Name;
-        item.Message = CreateMessage(item);
+        links = new FilteredElementCollector(document).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>()
+            .Where(link => link.GetLinkDocument() != null)
+            .SelectMany(link => new[] { link.GetLinkDocument().Title, document.GetElement(link.GetTypeId()).Name }
+                .Select(ModelName).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(name => new { Name = name, Link = link }))
+            .ToLookup(pair => pair.Name, pair => pair.Link, StringComparer.OrdinalIgnoreCase);
     }
 
-    private static void ResolveEndpoint(
-        Document document,
-        long? elementId,
-        long? linkedElementId,
-        string sourceName,
-        out bool isResolved,
-        out string label)
+    public void Resolve(Document document, ClashItem item) => ResolvePair(document, item);
+
+    internal IReadOnlyList<ClashEndpoint> ResolvePair(Document document, ClashItem item)
     {
-        if (!linkedElementId.HasValue)
-        {
-            Element? element = GetElement(document, elementId);
-            isResolved = element is not null;
-            label = PrefixSource(sourceName, CreateElementLabel(element));
-            return;
-        }
-
-        RevitLinkInstance? linkInstance = GetElement(document, elementId) as RevitLinkInstance;
-        Element? linkedElement = null;
-        Document? linkedDocument = null;
-
-        if (linkInstance is not null)
-        {
-            linkedDocument = linkInstance.GetLinkDocument();
-            linkedElement = linkedDocument?.GetElement(RevitElementIds.Create(linkedElementId.Value));
-        }
-
-        isResolved = linkedElement is not null;
-        label = PrefixSource(
-            string.IsNullOrWhiteSpace(sourceName) ? linkedDocument?.Title ?? linkInstance?.Name ?? string.Empty : sourceName,
-            CreateElementLabel(linkedElement));
+        if (!ReferenceEquals(indexedDocument, document)) Refresh(document);
+        ClashEndpoint? first = Find(document, item.ElementId1, item.LinkedElementId1, item.Element1SourceName);
+        ClashEndpoint? second = Find(document, item.ElementId2, item.LinkedElementId2, item.Element2SourceName);
+        item.IsElement1Resolved = first != null;
+        item.IsElement2Resolved = second != null;
+        item.SelectionId1 = first == null ? null : RevitElementIds.GetValue(first.HostId);
+        item.SelectionId2 = second == null ? null : RevitElementIds.GetValue(second.HostId);
+        item.Element1Name = Label(first, item.Element1SourceName, item.Object1Description);
+        item.Element2Name = Label(second, item.Element2SourceName, item.Object2Description);
+        item.Message = item.ResolvedDisplay + (first == null || second == null
+            ? ". Проверьте имена моделей, загрузку и количество экземпляров связи."
+            : ". Оба элемента найдены.");
+        return new[] { first, second }.OfType<ClashEndpoint>().ToList();
     }
 
-    private static Element? GetElement(Document document, long? elementId)
+    internal static void Select(UIDocument ui, IReadOnlyList<ClashEndpoint> pair)
     {
-        if (elementId is not > 0)
+#if REVIT2023_OR_GREATER
+        ui.Selection.SetReferences(pair.Select(endpoint => endpoint.Link is { } link
+            ? new Reference(endpoint.Element).CreateLinkReference(link) : new Reference(endpoint.Element)).ToList());
+#else
+        ui.Selection.SetElementIds(pair.Select(endpoint => endpoint.HostId).Distinct().ToList());
+#endif
+    }
+
+    private ClashEndpoint? Find(Document host, long? id, long? linkedId, string source)
+    {
+        if (linkedId.HasValue)
         {
+            if (Get(host, id) is RevitLinkInstance link && Get(link.GetLinkDocument(), linkedId) is { } child)
+                return new ClashEndpoint(child, link);
             return null;
         }
 
-        try
+        string name = ModelName(source);
+        if (name.Length > 0 && !hostNames.Contains(name))
         {
-            return document.GetElement(RevitElementIds.Create(elementId.Value));
+            var candidates = links![name].Take(2).ToList();
+            if (candidates.Count == 1 && Get(candidates[0].GetLinkDocument(), id) is { } linked)
+                return new ClashEndpoint(linked, candidates[0]);
+            if (candidates.Count > 0 || !string.IsNullOrEmpty(Path.GetExtension(source))) return null;
         }
-        catch (OverflowException)
-        {
-            return null;
-        }
+
+        return Get(host, id) is { } element ? new ClashEndpoint(element, null) : null;
     }
 
-    private static string CreateElementLabel(Element? element)
+    private static Element? Get(Document? document, long? id)
     {
-        if (element is null)
-        {
-            return string.Empty;
-        }
-
-        string category = element.Category?.Name ?? "Без категории";
-        string name = GetElementName(element);
-        return string.IsNullOrWhiteSpace(name)
-            ? category
-            : $"{category}: {name}";
+        if (id is not > 0 || document == null) return null;
+        try { return document.GetElement(RevitElementIds.Create(id.Value)); }
+        catch (OverflowException) { return null; }
     }
 
-    private static string GetElementName(Element element)
+    private static string ModelName(string path)
     {
-        try
-        {
-            return element.Name ?? string.Empty;
-        }
-        catch (InvalidOperationException)
-        {
-            return string.Empty;
-        }
+        string name = path.Replace('\\', '/').Split('/').Last().Trim();
+        foreach (string extension in new[] { ".nwc", ".rvt", ".ifc", ".dwg" })
+            if (name.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+                name = name.Substring(0, name.Length - extension.Length);
+        return name;
     }
 
-    private static string CreateMessage(ClashItem item)
+    private static string Label(ClashEndpoint? endpoint, string source, string description)
     {
-        int expected = (item.ElementId1.HasValue ? 1 : 0) + (item.ElementId2.HasValue ? 1 : 0);
-        int resolved = (item.IsElement1Resolved ? 1 : 0) + (item.IsElement2Resolved ? 1 : 0);
-        if (expected == 0)
-        {
-            return item.HasPoint
-                ? "ElementId не задан, доступна навигация по точке."
-                : "Нет ElementId и координат.";
-        }
-
-        if (resolved == expected)
-        {
-            return item.IsLinkDriven
-                ? "Элементы найдены. Нажмите «Выбрать» для выбора доступных элементов/экземпляров связей или «Показать в 3D»."
-                : "Элементы найдены. Нажмите «Выбрать» или дважды щёлкните строку.";
-        }
-
-        return item.IsLinkDriven
-            ? $"Найдено элементов: {resolved}/{expected}. Проверьте, что RVT-связи загружены и не были обновлены."
-            : $"Найдено элементов: {resolved}/{expected}.";
-    }
-
-    private static string PrefixSource(string source, string label)
-    {
-        if (string.IsNullOrWhiteSpace(source))
-        {
-            return label;
-        }
-
-        return string.IsNullOrWhiteSpace(label)
-            ? source
-            : $"{source}: {label}";
+        if (description.Length == 0 && endpoint != null)
+            description = string.Join(" · ", new[] { endpoint.Element.Category?.Name, endpoint.Element.Name }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        return string.Join(" · ", new[] { source, description }.Where(s => s.Length > 0));
     }
 }

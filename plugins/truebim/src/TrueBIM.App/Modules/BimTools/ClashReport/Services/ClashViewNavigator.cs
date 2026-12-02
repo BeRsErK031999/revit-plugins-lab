@@ -1,7 +1,7 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using TrueBIM.App.Modules.BimTools.ClashReport.Models;
-using TrueBIM.App.Services;
+using TrueBIM.App.Modules.SelectionBox;
 using TrueBIM.App.Services.Logging;
 using RevitColor = Autodesk.Revit.DB.Color;
 
@@ -12,20 +12,26 @@ public sealed class ClashViewNavigator
     private const string ViewName = "BIM_Clash_Report_3D";
     private readonly ITrueBimLogger logger;
 
+    private readonly Dictionary<ElementId, OverrideGraphicSettings> previousOverrides = new();
+    private string? previousViewId;
+
     public ClashViewNavigator(ITrueBimLogger logger)
     {
         this.logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public ClashNavigationResult Focus(UIDocument uiDocument, Document document, ClashItem item, ClashReportProfile profile)
+    public ClashNavigationResult Focus(UIDocument uiDocument, Document document, ClashItem item, ClashReportProfile profile, bool sharedCoordinates = false)
     {
         Guard.NotNull(uiDocument, nameof(uiDocument));
         Guard.NotNull(document, nameof(document));
         Guard.NotNull(item, nameof(item));
         Guard.NotNull(profile, nameof(profile));
 
-        List<Element> elements = ResolveElements(document, item.GetResolvedElementIds());
-        BoundingBoxXYZ? sectionBox = BuildSectionBox(elements, item);
+        IReadOnlyList<ClashEndpoint> pair = new ClashElementResolver().ResolvePair(document, item);
+        XYZ? point = item.HasPoint ? new XYZ(item.X!.Value, item.Y!.Value, item.Z!.Value) : null;
+        if (point != null && sharedCoordinates)
+            point = document.ActiveProjectLocation.GetTotalTransform().OfPoint(point);
+        BoundingBoxXYZ? sectionBox = BuildSectionBox(pair, point, item.Bounds);
         if (sectionBox is null)
         {
             return new ClashNavigationResult(false, "Нет найденных элементов или координат для построения section box.", string.Empty, 0);
@@ -39,27 +45,44 @@ public sealed class ClashViewNavigator
             view.IsSectionBoxActive = true;
             view.SetSectionBox(sectionBox);
 
+            if (previousViewId == view.UniqueId)
+                foreach (var saved in previousOverrides.Where(p => document.GetElement(p.Key) != null))
+                    view.SetElementOverrides(saved.Key, saved.Value);
+
+            var originals = new Dictionary<ElementId, OverrideGraphicSettings>();
             if (profile.HighlightOnNavigate)
             {
-                ApplyOverrides(view, elements);
+                for (int i = 0; i < pair.Count; i++)
+                {
+                    ClashEndpoint endpoint = pair[i];
+                    if (endpoint.Link != null || originals.ContainsKey(endpoint.Element.Id)) continue;
+                    originals.Add(endpoint.Element.Id, view.GetElementOverrides(endpoint.Element.Id));
+                    view.SetElementOverrides(endpoint.Element.Id, CreateOverride(i == 0
+                        ? new RevitColor(255, 60, 40) : new RevitColor(30, 120, 255)));
+                }
             }
 
-            transaction.Commit();
+            if (transaction.Commit() != TransactionStatus.Committed)
+                return new ClashNavigationResult(false, "Revit отменил изменение границ вида.", view.Name, 0);
+            previousViewId = view.UniqueId;
+            previousOverrides.Clear();
+            foreach (var original in originals) previousOverrides.Add(original.Key, original.Value);
         }
 
         try
         {
             uiDocument.ActiveView = view;
-            uiDocument.Selection.SetElementIds(elements.Select(element => element.Id).ToList());
+            ClashElementResolver.Select(uiDocument, pair);
+            uiDocument.GetOpenUIViews().FirstOrDefault(open => open.ViewId == view.Id)?.ZoomToFit();
         }
         catch (Exception exception) when (exception is InvalidOperationException or Autodesk.Revit.Exceptions.InvalidOperationException)
         {
             logger.Warning($"Failed to activate clash report view '{view.Name}': {exception.Message}");
-            return new ClashNavigationResult(true, $"Section box обновлен, но Revit не переключил активный вид: {exception.Message}", view.Name, elements.Count);
+            return new ClashNavigationResult(false, $"Section box обновлен, но Revit не переключил активный вид: {exception.Message}", view.Name, pair.Count);
         }
 
-        logger.Info($"Clash '{item.ClashId}' focused in '{view.Name}' with {elements.Count} resolved elements.");
-        return new ClashNavigationResult(true, "Открыт 3D-вид с section box вокруг коллизии.", view.Name, elements.Count);
+        logger.Info($"Clash '{item.ClashId}' focused in '{view.Name}' with {pair.Count} resolved elements.");
+        return new ClashNavigationResult(true, "Открыт 3D-вид с section box вокруг коллизии.", view.Name, pair.Count);
     }
 
     private static View3D FindOrCreateView(Document document)
@@ -82,91 +105,44 @@ public sealed class ClashViewNavigator
         return view3D;
     }
 
-    private static List<Element> ResolveElements(Document document, IReadOnlyList<long> elementIds)
+    private static BoundingBoxXYZ? BuildSectionBox(IReadOnlyList<ClashEndpoint> pair, XYZ? point, ClashItem.NavigationBounds? bounds)
     {
-        List<Element> elements = [];
-        foreach (long elementId in elementIds)
+        if (bounds != null)
+            return Padded(new XYZ(bounds.MinX, bounds.MinY, bounds.MinZ), new XYZ(bounds.MaxX, bounds.MaxY, bounds.MaxZ));
+
+        List<BoundingBoxXYZ> boxes = [];
+        foreach (ClashEndpoint endpoint in pair)
         {
-            Element? element = document.GetElement(RevitElementIds.Create(elementId));
-            if (element is not null)
+            if (endpoint.Element.get_BoundingBox(null) is not { } box) continue;
+            var corners = SelectionBoxBounds.Corners(box, endpoint.Link?.GetTotalTransform() ?? Transform.Identity).ToList();
+            boxes.Add(new BoundingBoxXYZ
             {
-                elements.Add(element);
-            }
+                Min = new XYZ(corners.Min(p => p.X), corners.Min(p => p.Y), corners.Min(p => p.Z)),
+                Max = new XYZ(corners.Max(p => p.X), corners.Max(p => p.Y), corners.Max(p => p.Z))
+            });
         }
 
-        return elements;
+        const double tolerance = SelectionBoxBounds.PaddingFeet;
+        if (point != null && boxes.All(b =>
+                point.X >= b.Min.X - tolerance && point.X <= b.Max.X + tolerance &&
+                point.Y >= b.Min.Y - tolerance && point.Y <= b.Max.Y + tolerance &&
+                point.Z >= b.Min.Z - tolerance && point.Z <= b.Max.Z + tolerance))
+            return Padded(point, point);
+
+        if (boxes.Count == 0) return null;
+        // For clearance clashes the two nearest faces bound the gap on the separated axis.
+        return Padded(new XYZ(boxes.Max(b => b.Min.X), boxes.Max(b => b.Min.Y), boxes.Max(b => b.Min.Z)),
+            new XYZ(boxes.Min(b => b.Max.X), boxes.Min(b => b.Max.Y), boxes.Min(b => b.Max.Z)));
     }
 
-    private static BoundingBoxXYZ? BuildSectionBox(IReadOnlyList<Element> elements, ClashItem item)
+    private static BoundingBoxXYZ Padded(XYZ a, XYZ b)
     {
-        if (item.Bounds is { } bounds)
-        {
-            double boundsMinX = bounds.MinX;
-            double boundsMinY = bounds.MinY;
-            double boundsMinZ = bounds.MinZ;
-            double boundsMaxX = bounds.MaxX;
-            double boundsMaxY = bounds.MaxY;
-            double boundsMaxZ = bounds.MaxZ;
-            EnsureMinimumSize(ref boundsMinX, ref boundsMaxX, 1.0);
-            EnsureMinimumSize(ref boundsMinY, ref boundsMaxY, 1.0);
-            EnsureMinimumSize(ref boundsMinZ, ref boundsMaxZ, 1.0);
-
-            return new BoundingBoxXYZ
-            {
-                Min = new XYZ(boundsMinX, boundsMinY, boundsMinZ),
-                Max = new XYZ(boundsMaxX, boundsMaxY, boundsMaxZ)
-            };
-        }
-
-        List<XYZ> points = [];
-        foreach (Element element in elements)
-        {
-            BoundingBoxXYZ? boundingBox = element.get_BoundingBox(null);
-            if (boundingBox is null)
-            {
-                continue;
-            }
-
-            points.Add(boundingBox.Min);
-            points.Add(boundingBox.Max);
-        }
-
-        if (item.HasPoint)
-        {
-            points.Add(new XYZ(item.X!.Value, item.Y!.Value, item.Z!.Value));
-        }
-
-        if (points.Count == 0)
-        {
-            return null;
-        }
-
-        double minX = points.Min(point => point.X);
-        double minY = points.Min(point => point.Y);
-        double minZ = points.Min(point => point.Z);
-        double maxX = points.Max(point => point.X);
-        double maxY = points.Max(point => point.Y);
-        double maxZ = points.Max(point => point.Z);
-        EnsureMinimumSize(ref minX, ref maxX, 1.0);
-        EnsureMinimumSize(ref minY, ref maxY, 1.0);
-        EnsureMinimumSize(ref minZ, ref maxZ, 1.0);
-
+        double margin = SelectionBoxBounds.PaddingFeet;
         return new BoundingBoxXYZ
         {
-            Min = new XYZ(minX, minY, minZ),
-            Max = new XYZ(maxX, maxY, maxZ)
+            Min = new XYZ(Math.Min(a.X, b.X) - margin, Math.Min(a.Y, b.Y) - margin, Math.Min(a.Z, b.Z) - margin),
+            Max = new XYZ(Math.Max(a.X, b.X) + margin, Math.Max(a.Y, b.Y) + margin, Math.Max(a.Z, b.Z) + margin)
         };
-    }
-
-    private static void ApplyOverrides(View3D view, IReadOnlyList<Element> elements)
-    {
-        OverrideGraphicSettings first = CreateOverride(new RevitColor(255, 60, 40));
-        OverrideGraphicSettings second = CreateOverride(new RevitColor(30, 120, 255));
-
-        for (int index = 0; index < elements.Count; index++)
-        {
-            view.SetElementOverrides(elements[index].Id, index == 0 ? first : second);
-        }
     }
 
     private static OverrideGraphicSettings CreateOverride(RevitColor color)
@@ -175,17 +151,5 @@ public sealed class ClashViewNavigator
         settings.SetProjectionLineColor(color);
         settings.SetProjectionLineWeight(6);
         return settings;
-    }
-
-    private static void EnsureMinimumSize(ref double min, ref double max, double minimum)
-    {
-        if (max - min >= minimum)
-        {
-            return;
-        }
-
-        double center = (min + max) * 0.5;
-        min = center - minimum * 0.5;
-        max = center + minimum * 0.5;
     }
 }

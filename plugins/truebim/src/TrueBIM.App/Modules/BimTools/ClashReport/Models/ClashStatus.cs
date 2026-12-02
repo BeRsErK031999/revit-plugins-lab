@@ -6,5 +6,6 @@ public enum ClashStatus
     InProgress,
     Approved,
     Resolved,
-    Ignored
+    Ignored,
+    Reviewed
 }

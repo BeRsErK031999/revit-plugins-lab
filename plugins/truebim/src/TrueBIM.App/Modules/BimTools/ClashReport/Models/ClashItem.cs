@@ -53,6 +53,17 @@ public sealed class ClashItem : INotifyPropertyChanged
 
     public string Name { get; }
 
+    public string CheckName { get; init; } = string.Empty;
+    public string Level { get; init; } = string.Empty;
+    public string ImageReference { get; init; } = string.Empty;
+    public string Object1Description { get; init; } = string.Empty;
+    public string Object2Description { get; init; } = string.Empty;
+    public string CommentHistory { get; internal set; } = string.Empty;
+
+    // Selection in the active document uses the instance ID for a linked element.
+    internal long? SelectionId1 { get; set; }
+    internal long? SelectionId2 { get; set; }
+
     public long? ElementId1 { get; }
 
     public long? ElementId2 { get; }
@@ -61,7 +72,8 @@ public sealed class ClashItem : INotifyPropertyChanged
 
     public long? LinkedElementId2 { get; }
 
-    public bool IsLinkDriven => LinkedElementId1.HasValue || LinkedElementId2.HasValue;
+    public bool IsLinkDriven => LinkedElementId1.HasValue || LinkedElementId2.HasValue
+        || (SelectionId1.HasValue && SelectionId1 != ElementId1) || (SelectionId2.HasValue && SelectionId2 != ElementId2);
 
     public string Source { get; }
 
@@ -215,12 +227,12 @@ public sealed class ClashItem : INotifyPropertyChanged
         List<long> ids = [];
         if (ElementId1.HasValue && IsElement1Resolved)
         {
-            ids.Add(ElementId1.Value);
+            ids.Add(SelectionId1 ?? ElementId1.Value);
         }
 
-        if (ElementId2.HasValue && IsElement2Resolved && ElementId2.Value != ElementId1)
+        if (ElementId2.HasValue && IsElement2Resolved && !ids.Contains(SelectionId2 ?? ElementId2.Value))
         {
-            ids.Add(ElementId2.Value);
+            ids.Add(SelectionId2 ?? ElementId2.Value);
         }
 
         return ids;

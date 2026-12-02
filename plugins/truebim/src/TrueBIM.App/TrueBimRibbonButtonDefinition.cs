@@ -512,7 +512,7 @@ public static class TrueBimRibbon
             $"{CommandNamespace}.{nameof(ClashReportCommand)}",
             TrueBimIcon.ClashReport,
             "Импортирует CSV/XML со списком коллизий и открывает выбранную коллизию в 3D.",
-            "Инструмент координации: импорт внешнего списка коллизий, статусы и комментарии, локальное JSON-состояние, section box и подсветка найденных элементов."),
+            "Выберите проверку Navisworks, просмотрите элементы и снимок, откройте пересечение в 3D. Статусы и комментарии сохраняются в общий XML."),
         new(
             BimCoordinationPanelName,
             "TrueBIM_SharedParameterInspector",
