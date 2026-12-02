@@ -147,11 +147,23 @@ public sealed class ClashReportWindow : TrueBimWindow
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        AddLabel(root, $"Модель: {document.Title}", 0, 0);
+        AddLabel(root, "Модель", 0, 0);
+        TextBlock modelName = new()
+        {
+            Text = document.Title,
+            ToolTip = document.Title,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 12, 8)
+        };
+        WpfGrid.SetColumn(modelName, 1);
+        root.Children.Add(modelName);
+
         profileNameInput.Height = 32;
-        profileNameInput.Margin = new Thickness(8, 0, 12, 8);
+        profileNameInput.Width = 190;
+        profileNameInput.Margin = new Thickness(0, 0, 0, 8);
         profileNameInput.ToolTip = "Имя локального набора импортированных коллизий.";
-        WpfGrid.SetColumn(profileNameInput, 1);
+        WpfGrid.SetColumn(profileNameInput, 2);
         root.Children.Add(profileNameInput);
 
         StackPanel actions = new()
@@ -184,31 +196,24 @@ public sealed class ClashReportWindow : TrueBimWindow
         closeButton.Click += (_, _) => Close();
         actions.Children.Add(closeButton);
 
-        WpfGrid.SetColumn(actions, 2);
+        WpfGrid.SetRow(actions, 2);
+        WpfGrid.SetColumnSpan(actions, 3);
         root.Children.Add(actions);
 
         AddLabel(root, "Файл", 0, 1);
         fileText.VerticalAlignment = VerticalAlignment.Center;
         fileText.Margin = new Thickness(8, 0, 12, 8);
         fileText.Foreground = System.Windows.Media.Brushes.DimGray;
-        fileText.TextWrapping = TextWrapping.Wrap;
+        fileText.TextTrimming = TextTrimming.CharacterEllipsis;
         WpfGrid.SetRow(fileText, 1);
         WpfGrid.SetColumn(fileText, 1);
         root.Children.Add(fileText);
 
-        AddLabel(root, "Навигация", 0, 2);
-        StackPanel options = new()
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Left
-        };
-        highlightInput.Margin = new Thickness(8, 0, 18, 8);
+        highlightInput.Margin = new Thickness(0, 0, 0, 8);
         highlightInput.VerticalAlignment = VerticalAlignment.Center;
-        options.Children.Add(highlightInput);
-
-        WpfGrid.SetRow(options, 2);
-        WpfGrid.SetColumn(options, 1);
-        root.Children.Add(options);
+        WpfGrid.SetRow(highlightInput, 1);
+        WpfGrid.SetColumn(highlightInput, 2);
+        root.Children.Add(highlightInput);
 
         return root;
     }
@@ -341,8 +346,6 @@ public sealed class ClashReportWindow : TrueBimWindow
 
     private void ImportFile()
     {
-        CommitGridEdits();
-        SaveState(showDialog: false);
         OpenFileDialog dialog = new()
         {
             Title = "Добавить файл коллизий",
@@ -366,7 +369,10 @@ public sealed class ClashReportWindow : TrueBimWindow
 
         string importPath = dialog.FileName;
         UpdateStatus("Импорт и сопоставление элементов поставлены в очередь Revit.");
-        revitActions.Raise(() => ImportFileInRevitContext(importPath));
+        if (!revitActions.Raise(() => ImportFileInRevitContext(importPath)))
+        {
+            UpdateStatus("Revit не принял запрос импорта. Повторите после завершения текущей операции.");
+        }
     }
 
     private void ImportFileInRevitContext(string importPath)
@@ -374,15 +380,27 @@ public sealed class ClashReportWindow : TrueBimWindow
         try
         {
             ClashImportResult result = importService.Import(importPath);
-            clashRows.Clear();
-            reportRows.Clear();
-            currentImportPath = importPath;
-            UpdateFileText();
+            if (result.Items.Count == 0)
+            {
+                string message = $"В файле «{Path.GetFileName(importPath)}» нет коллизий. {string.Join(" ", result.Messages)}";
+                AddReport("Импорт", string.Empty, string.Empty, "Info", message);
+                UpdateStatus(message);
+                return;
+            }
 
+            SaveState(showDialog: false);
             foreach (ClashItem item in result.Items)
             {
                 storage.ApplyState(modelKey, item);
                 elementResolver.Resolve(document, item);
+            }
+
+            clashRows.Clear();
+            reportRows.Clear();
+            currentImportPath = importPath;
+            UpdateFileText();
+            foreach (ClashItem item in result.Items)
+            {
                 clashRows.Add(item);
             }
 
@@ -400,7 +418,7 @@ public sealed class ClashReportWindow : TrueBimWindow
         {
             string message = $"Не удалось импортировать файл '{Path.GetFileName(importPath)}': {exception.Message}";
             AddReport("Импорт", string.Empty, string.Empty, "Error", message);
-            UpdateStatus();
+            UpdateStatus(message);
             logger.Warning(message);
             TaskDialog("Отчёт коллизий", message);
         }
@@ -594,6 +612,7 @@ public sealed class ClashReportWindow : TrueBimWindow
         fileText.Text = string.IsNullOrWhiteSpace(currentImportPath)
             ? "Файл не выбран. Поддерживаются CSV и XML."
             : currentImportPath;
+        fileText.ToolTip = currentImportPath.Length > 0 ? currentImportPath : null;
     }
 
     private void AddReport(string operation, string clashId, string clashName, string status, string message)
