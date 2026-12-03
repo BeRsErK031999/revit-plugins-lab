@@ -3,7 +3,7 @@ using Autodesk.Revit.DB;
 
 namespace TrueBIM.App.Modules.SlabReinforcement;
 
-internal sealed record SlabOpeningContour(CurveLoop Outline, string Source);
+internal sealed record SlabOpeningContour(CurveLoop Outline, string Source, List<XYZ> Corners);
 
 internal static class SlabOpeningContours
 {
@@ -27,14 +27,15 @@ internal static class SlabOpeningContours
                 }
                 owners.UnionWith(cutters);
             }
-            if (through && IsRectangleOrCircle(loop.Outline))
-                result.Add(new(loop.Outline, string.Join("+", owners.Select(id => floor.Document.GetElement(id).UniqueId).OrderBy(s => s))));
+            if (through && IsSupported(loop.Outline, out var corners))
+                result.Add(new(loop.Outline, string.Join("+", owners.Select(id => floor.Document.GetElement(id).UniqueId).OrderBy(s => s)), corners));
         }
         return result;
     }
 
-    private static bool IsRectangleOrCircle(CurveLoop outline)
+    private static bool IsSupported(CurveLoop outline, out List<XYZ> corners)
     {
+        corners = new();
         var curves = outline.ToList();
         if (curves[0] is Arc first)
             return curves.All(c => c is Arc a && a.Center.DistanceTo(first.Center) <= SlabGeometry.Tolerance &&
@@ -44,9 +45,14 @@ internal static class SlabOpeningContours
         if (curves.Any(c => c is not Line)) return false;
         // A side can consist of several collinear Revit edges, including across the loop seam.
         var directions = curves.Cast<Line>().Select(l => l.Direction).ToList();
-        var sides = directions.Where((d, i) => !d.IsAlmostEqualTo(directions[(i + directions.Count - 1) % directions.Count], 1e-7)).ToList();
-        return sides.Count == 4 && Math.Abs(sides[0].DotProduct(sides[1])) < 1e-7 &&
-            sides[0].IsAlmostEqualTo(-sides[2], 1e-7) && sides[1].IsAlmostEqualTo(-sides[3], 1e-7);
+        for (int i = 0; i < directions.Count; i++)
+        {
+            var previous = directions[(i + directions.Count - 1) % directions.Count];
+            if (directions[i].IsAlmostEqualTo(previous, 1e-7)) continue;
+            if (Math.Abs(directions[i].DotProduct(previous)) > 1e-7) return false;
+            corners.Add(curves[i].GetEndPoint(0));
+        }
+        return corners.Count >= 4;
     }
 
     private static IEnumerable<(List<Edge> Edges, CurveLoop Outline)> InnerLoops(PlanarFace face)

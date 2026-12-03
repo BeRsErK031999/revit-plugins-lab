@@ -94,7 +94,7 @@ internal static class SlabOpeningService
         }
         for (int dir = 0; dir < 2 && groups.Count > 0; dir++)
         {
-            XYZ axis = dir == 0 ? g.X : g.Y, cross = dir == 0 ? g.Y : g.X;
+
             var layers = new[] { o.Layers[dir], o.Layers[dir + 2] };
             var bars = layers.Select(l => TypeFor(l.Diameter, false)).ToArray();
             var anchors = layers.Select(l => SlabLayoutRules.OpeningAnchor(l.Diameter, o.Rs, o.Rbt)).ToArray();
@@ -102,30 +102,19 @@ internal static class SlabOpeningService
             for (int i = 0; i < 2; i++)
                 if (layers[i].Depth * Mm < bars[i].BarModelDiameter / 2 || depths[1] <= depths[0])
                     throw new InvalidOperationException("Проверьте отметки осей обрамления по толщине плиты.");
-            var rows = OpeningLayout.Rows(groups, dir == 1, o.A, o.B, anchors.Max());
-            foreach (var row in rows)
+            double radius = bars.Max(t => t.BarModelDiameter) / 2;
+            if (!solids.TryGetValue(radius, out var solid))
             {
-                XYZ origin = g.Origin + cross * (row.Station * Mm);
+                solids.Add(radius, solid = SlabBands.CoveredSolid(g, o.Cover * Mm + radius));
+                outside.Add(radius, SlabBands.Offset(contours[0], g.N, o.Cover * Mm + radius, true));
+            }
+            double lan = anchors.Max();
+            var runs = plan.Runs(g, dir, o, lan);
+            foreach (var (run, lo, hi) in SupportedOpeningRun.Read(runs, g, contours[0], solid, o.Cover + radius / Mm, lan))
+            {
+                var row = run.Row;
+                XYZ axis = run.Axis, origin = g.Origin + run.Cross * (row.Station * Mm);
                 XYZ Point(double along, int layer) => origin + axis * (along * Mm) - g.N * depths[layer];
-                var range = g.Range(axis, contours[0]);
-                double radius = bars.Max(t => t.BarModelDiameter) / 2;
-                if (!solids.TryGetValue(radius, out var solid))
-                {
-                    solids.Add(radius, solid = SlabBands.CoveredSolid(g, o.Cover * Mm + radius));
-                    outside.Add(radius, SlabBands.Offset(contours[0], g.N, o.Cover * Mm + radius, true));
-                }
-                using var test = Line.CreateBound(origin + g.N * .5 + axis * (range.Min - 1), origin + g.N * .5 + axis * (range.Max + 1));
-                using var settings = new SolidCurveIntersectionOptions();
-                using var sections = solid.IntersectWithCurve(test, settings);
-                double lo = 0, hi = 0;
-                for (int i = 0; i < sections.SegmentCount; i++)
-                {
-                    using var segment = sections.GetCurveSegment(i);
-                    double p = g.Coord(segment.GetEndPoint(0), axis) / Mm, q = g.Coord(segment.GetEndPoint(1), axis) / Mm;
-                    if (Math.Min(p,q) <= row.Start + .05 && Math.Max(p,q) >= row.End - .05)
-                    { lo = Math.Min(p,q); hi = Math.Max(p,q); break; }
-                }
-                double lan = anchors.Max();
                 bool left = lo > row.Start - lan + .05, right = hi < row.End + lan - .05;
                 string location = $"{(dir == 0 ? "Буквы" : "Цифры")}, ряд {row.Station:F0} мм, участок {row.Start:F0}…{row.End:F0} мм";
                 if (hi <= lo || (left && right))
