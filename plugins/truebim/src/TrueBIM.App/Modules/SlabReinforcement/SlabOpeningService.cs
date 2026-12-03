@@ -77,9 +77,26 @@ internal static class SlabOpeningService
         var outside = new Dictionary<double, CurveLoop>();
         RebarBarType TypeFor(double diameter, bool bend)
         {
-            var matches = types.Where(t => Math.Abs(t.BarNominalDiameter / Mm - diameter) < .05 &&
-                (bend ? OpeningBarTypes.IsBend(t.Name) : OpeningBarTypes.IsStraight(t.Name))).ToList();
-            string name = bend ? "(ПП.Обр) без п.м." : "(ПП.Фон) с п.м.";
+            var sized = types.Where(t => Math.Abs(t.BarNominalDiameter / Mm - diameter) < .05).ToList();
+            var matches = sized.Where(t => bend ? OpeningBarTypes.IsBend(t.Name) : OpeningBarTypes.IsStraight(t.Name)).ToList();
+            if (!bend && matches.Count == 0)
+            {
+                // Plan with the source's physical diameter. Duplicate only when placing a straight bar.
+                matches = sized.Where(t => OpeningBarTypes.IsBend(t.Name)).ToList();
+                if (matches.Count == 0)
+                {
+                    var background = sized.Where(SlabOptions.IsBackground)
+                        .GroupBy(t => OpeningBarTypes.IsGenericBackgroundMetre(t.Name) ? 0 : OpeningBarTypes.IsMetre(t.Name) ? 1 : 2)
+                        .OrderBy(group => group.Key).FirstOrDefault()?.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                    if (background != null && background.All(t =>
+                        OpeningBarTypes.MetreName(t.Name) == OpeningBarTypes.MetreName(background[0].Name) &&
+                        Math.Abs(t.BarModelDiameter - background[0].BarModelDiameter) < Tolerance))
+                        return background[0];
+                }
+                if (matches.Count == 0)
+                    throw new InvalidOperationException($"Для создания «ПП.Обр.» Ø{diameter:g} п.м. загрузите тип обрамления или однозначный фоновый тип этого диаметра.");
+            }
+            string name = bend ? "(ПП.Обр.) без п.м." : "(ПП.Обр.) для прямого обрамления";
             if (matches.Count != 1) throw new InvalidOperationException($"Для Ø{diameter:g} мм требуется один тип {name}. Найдено: {matches.Count}.");
             return matches[0];
         }
@@ -177,11 +194,21 @@ internal static class SlabOpeningService
             if (old.Count > 0) doc.Delete(old.Select(e => e.Id).ToList());
             var schema = SlabReinforcementService.OwnerSchema(SlabReinforcementService.OpeningSchemaId);
             var shapes = details.Select(d => d.Bend).Distinct().ToDictionary(b => b, b => SlabOptions.Shape(doc, b ? "200" : "000"));
+            var createdTypes = new Dictionary<ElementId, RebarBarType>();
             foreach (var detail in details)
             {
                 var shape = shapes[detail.Bend];
+                var type = detail.Type;
+                if (!detail.Bend && !OpeningBarTypes.IsStraight(type.Name))
+                {
+                    if (!createdTypes.TryGetValue(detail.Type.Id, out type))
+                    {
+                        type = CreateMetreType(detail.Type);
+                        createdTypes.Add(detail.Type.Id, type);
+                    }
+                }
                 var curves = detail.Points.Zip(detail.Points.Skip(1), (a,b) => (Curve)Line.CreateBound(a,b)).ToList();
-                var bar = Rebar.CreateFromCurvesAndShape(doc, shape, detail.Type, null, null, floor, detail.Normal, curves, RebarHookOrientation.Left, RebarHookOrientation.Left);
+                var bar = Rebar.CreateFromCurvesAndShape(doc, shape, type, null, null, floor, detail.Normal, curves, RebarHookOrientation.Left, RebarHookOrientation.Left);
                 if (bar == null) throw new InvalidOperationException($"Revit не принял обрамляющий стержень {shape.Name}.");
                 SlabReinforcementService.Tag(bar, schema, floor);
                 checks.Add((new(bar, new List<XYZ[]> { detail.Points }), shape));
@@ -204,6 +231,20 @@ internal static class SlabOpeningService
         }
         group.Assimilate();
         return new(groups.Count, details.Count(d => !d.Bend), details.Count(d => d.Bend), old.Count, warnings) { Frames = frames };
+    }
+
+    private static RebarBarType CreateMetreType(RebarBarType source)
+    {
+        var type = (RebarBarType)source.Duplicate(OpeningBarTypes.MetreName(source.Name));
+        var count = type.LookupParameter("• Тип подсчета");
+        if (count != null && count.AsInteger() != 1 && !count.Set(1))
+            throw new InvalidOperationException($"Не удалось задать погонный подсчёт для «{type.Name}».");
+        if (!OpeningBarTypes.IsBend(source.Name))
+        {
+            type.LookupParameter("• Фильтр")?.Set("Перекрытия • Обрамление");
+            type.LookupParameter("• Деталь • Коэффициент нахлеста")?.Set(1.0);
+        }
+        return type;
     }
 }
 #endif

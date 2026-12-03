@@ -44,31 +44,41 @@ internal sealed class SlabOpeningWindow : TrueBimWindow
         var grid = new Grid(); barPanel.Children.Add(grid);
         foreach (double width in new[] { 1.6, 1, 1 })
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width, GridUnitType.Star) });
+        bool hasBackground = found.Any(choices => choices.Count > 0);
+        if (hasBackground) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition());
         Cell(grid, new TextBlock { Text = "Слой" }, 0, 0);
         Cell(grid, new TextBlock { Text = "Ø, мм" }, 0, 1);
         Cell(grid, new TextBlock { Text = "До оси, мм" }, 0, 2);
+        if (hasBackground) Cell(grid, new TextBlock { Text = "Из фона" }, 0, 3);
         var layers = new Func<OpeningLayer>[found.Length];
         string[] labels = { "Верх · буквы", "Верх · цифры", "Низ · буквы", "Низ · цифры" };
         for (int i = 0; i < found.Length; i++)
         {
             grid.RowDefinitions.Add(new RowDefinition());
             Cell(grid, new TextBlock { Text = labels[i], VerticalAlignment = VerticalAlignment.Center }, i + 1, 0);
-            if (found[i].Count > 1)
+            var dia = Number("10");
+            var depth = Number(i == 0 || i == 3 ? "45" : "35");
+            if (found[i].Count > 0)
             {
-                var select = new ComboBox { ItemsSource = found[i].Select(v => new { Layer = v, Name = $"Ø{v.Diameter:g} · до оси {v.Depth:g} мм" }), DisplayMemberPath = "Name", SelectedValuePath = "Layer" };
-                Grid.SetColumnSpan(select, 2); Cell(grid, select, i + 1, 1);
-                layers[i] = () => select.SelectedValue as OpeningLayer ?? throw new InvalidOperationException("Выберите фон для каждого слоя.");
-                continue;
+                var select = new ComboBox
+                {
+                    ItemsSource = found[i].Select(v => new { Layer = v, Name = $"Ø{v.Diameter:g} · {v.Depth:g} мм" }),
+                    DisplayMemberPath = "Name", SelectedValuePath = "Layer",
+                    ToolTip = "Подставить диаметр и расстояние из фонового армирования"
+                };
+                select.SelectionChanged += (_, _) =>
+                {
+                    if (select.SelectedValue is not OpeningLayer choice) return;
+                    dia.Text = choice.Diameter.ToString("g");
+                    depth.Text = choice.Depth.ToString("g");
+                    select.SelectedIndex = -1;
+                };
+                Cell(grid, select, i + 1, 3);
             }
-            var value = found[i].SingleOrDefault();
-            var dia = Number(value?.Diameter.ToString("g") ?? "");
-            var depth = Number(value?.Depth.ToString("g") ?? "");
-            dia.IsReadOnly = depth.IsReadOnly = value != null;
             Cell(grid, dia, i + 1, 1); Cell(grid, depth, i + 1, 2);
             layers[i] = () => new OpeningLayer(Read(dia), Read(depth));
         }
-        if (found.Any(v => v.Count == 0)) body.Children.Add(new TextBlock { Text = "Для слоёв без найденного фона введите проектные значения.", TextWrapping = TextWrapping.Wrap });
         var frame = new ComboBox { DisplayMemberPath = "Name", SelectedValuePath = "Symbol",
             MaxDropDownHeight = 340, IsTextSearchEnabled = true, ToolTip = "Один тип для новых каркасов выбранной плиты" };
         if (pierCount > 0)

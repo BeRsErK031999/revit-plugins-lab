@@ -124,6 +124,7 @@ public sealed class ClashReportStorage
         {
             Name = string.IsNullOrWhiteSpace(source.Name) ? "Импорт коллизий" : source.Name.Trim(),
             LastImportPath = source.LastImportPath?.Trim() ?? string.Empty,
+            IsolateOnNavigate = source.IsolateOnNavigate,
             HighlightOnNavigate = source.HighlightOnNavigate
         };
     }
@@ -139,6 +140,7 @@ public sealed class ClashReportStorage
         {
             Name = profile.Name,
             LastImportPath = profile.LastImportPath,
+            IsolateOnNavigate = profile.IsolateOnNavigate,
             HighlightOnNavigate = profile.HighlightOnNavigate
         };
     }

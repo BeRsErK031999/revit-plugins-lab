@@ -50,6 +50,24 @@ public sealed class CurtainNamingTests
     }
 
     [Fact]
+    public void ExistingViewIsExcludedByOnlyNewFilter()
+    {
+        var row = new CurtainRow(1, "a", "В1", 10, "Этаж", "Тип", 100, 100, "", true, false, 21, true);
+        Assert.False(CurtainNaming.Matches(row, null, "", true));
+        Assert.True(CurtainNaming.Matches(row, null, "", false));
+    }
+
+    [Fact]
+    public void OpeningGapsAreIndependentAndReserveScalesWithView()
+    {
+        var o = new CurtainFormatOptions(true, 65, 80, 75, 150);
+        Assert.Equal(65d, o.Left); Assert.Equal(80d, o.Right); Assert.Equal(75d, o.Top); Assert.Equal(150d, o.Bottom);
+        Assert.Equal(1550d, o.RequiredMarginMm(50));
+        Assert.Equal(1400d, new CurtainFormatOptions(false, 65, 80, 75, 150).RequiredMarginMm(50));
+        Assert.False(CurtainFormatOptions.ValidGap(double.NaN)); Assert.False(CurtainFormatOptions.ValidGap(-1));
+    }
+
+    [Fact]
     public void UnsupportedRowCannotBeSelected()
     {
         var row = new CurtainRow(1, "a", "", 10, "", "", 0, 0, "Дуга", false, true);

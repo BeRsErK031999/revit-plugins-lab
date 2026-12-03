@@ -46,6 +46,7 @@ public sealed class ClashReportStorageTests
             {
                 Name = "Model A",
                 LastImportPath = "C:/tmp/model-a.xml",
+                IsolateOnNavigate = false,
                 HighlightOnNavigate = true
             });
 
@@ -68,6 +69,7 @@ public sealed class ClashReportStorageTests
         Assert.Equal("Model A", loadedProfile.Name);
         Assert.Equal("C:/tmp/model-a.xml", loadedProfile.LastImportPath);
         Assert.True(loadedProfile.HighlightOnNavigate);
+        Assert.False(loadedProfile.IsolateOnNavigate);
     }
 
     [Fact]
@@ -96,6 +98,7 @@ public sealed class ClashReportStorageTests
         Assert.Equal("C:/tmp/legacy.xml", profile.LastImportPath);
         Assert.False(profile.HighlightOnNavigate);
 
+        Assert.True(profile.IsolateOnNavigate);
         storage.SaveProfile(profile);
         Assert.DoesNotContain("SectionBoxPaddingMm", File.ReadAllText(settingsPath));
     }

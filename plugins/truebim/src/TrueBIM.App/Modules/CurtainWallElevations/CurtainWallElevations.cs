@@ -82,7 +82,7 @@ public static class CurtainNaming
         if (typeId.HasValue && row.TypeId != typeId.Value) return false;
         if (onlyMarked && string.IsNullOrWhiteSpace(row.Mark)) return false;
         if (level.HasValue && row.LevelId != level.Value) return false;
-        if (onlyNew && !row.CanCreate) return false;
+        if (onlyNew && (!row.CanCreate || row.HasView)) return false;
         query = (query ?? "").Trim();
         return query.Length == 0 || new[] { row.Mark, row.Level, row.Type, row.Id.ToString(CultureInfo.InvariantCulture) }
             .Any(s => s.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0);
@@ -96,7 +96,13 @@ internal sealed class CurtainWindow : Window
     private readonly TextBox _search = new() { MinWidth = 160 };
     private readonly ComboBox _wallType = new() { MinWidth = 220, MaxWidth = 340 };
     private readonly CheckBox _onlyMarked = new() { Content = "Только с маркой", Margin = new Thickness(6, 8, 0, 0) };
-    private readonly CheckBox _onlyNew = new() { Content = "Только без видов (доступные)", Margin = new Thickness(6, 8, 0, 0) };
+    private readonly CheckBox _onlyNew = new() { Content = "Только доступные", Margin = new Thickness(6, 8, 0, 0) };
+    private readonly CheckBox _update = new() { Content = "Обновить существующие виды", Margin = new Thickness(0, 5, 10, 0) };
+    private readonly CheckBox _opening = new() { Content = "Расчётный контур проёма", Margin = new Thickness(0, 5, 10, 0) };
+    private readonly TextBox _left = new() { Text = "65", Width = 60 };
+    private readonly TextBox _right = new() { Text = "65", Width = 60 };
+    private readonly TextBox _top = new() { Text = "75", Width = 60 };
+    private readonly TextBox _bottom = new() { Text = "150", Width = 60 };
     private readonly ComboBox _type = new() { MinWidth = 190 };
     private readonly ComboBox _scale = new() { Width = 70, ItemsSource = new[] { 20, 25, 50, 100 }, SelectedIndex = 2 };
     private readonly ComboBox _side = new() { Width = 140, ItemsSource = new[] { "Снаружи", "Изнутри" }, SelectedIndex = 0 };
@@ -147,6 +153,14 @@ internal sealed class CurtainWindow : Window
         advanced.Content = advancedFields; settings.Children.Add(advanced);
         DockPanel.SetDock(settings, Dock.Bottom); main.Children.Add(settings);
 
+        var format = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        format.Children.Add(_update); format.Children.Add(_opening);
+        Field(format, "Слева, мм", _left); Field(format, "Справа, мм", _right);
+        Field(format, "Сверху, мм", _top); Field(format, "Снизу, мм", _bottom);
+        void GapState() { foreach (var box in new[] { _left, _right, _top, _bottom }) box.IsEnabled = _opening.IsChecked == true; }
+        _opening.Checked += (_, _) => GapState(); _opening.Unchecked += (_, _) => GapState(); GapState();
+        DockPanel.SetDock(format, Dock.Bottom); main.Children.Add(format);
+
         var selection = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
         var all = new Button { Content = "Выбрать видимые" };
         var none = new Button { Content = "Снять весь выбор", Margin = new Thickness(8, 0, 0, 0) };
@@ -167,9 +181,10 @@ internal sealed class CurtainWindow : Window
         Column("ID", nameof(CurtainRow.Id), 95);
         Column("Состояние", nameof(CurtainRow.Status), 220);
         _filtered = CollectionViewSource.GetDefaultView(rows);
-        _filtered.Filter = x => x is CurtainRow row && CurtainNaming.Matches(row,
+        _filtered.Filter = x => x is CurtainRow row && row.HasView == UpdateExisting &&
+            (_onlyNew.IsChecked != true || row.CanCreate) && CurtainNaming.Matches(row,
             (_level.SelectedItem as CurtainChoice)?.Id is long l && l != long.MinValue ? l : (long?)null,
-            _search.Text, _onlyNew.IsChecked == true,
+            _search.Text, false,
             (_wallType.SelectedItem as CurtainChoice)?.Id is long t && t != long.MinValue ? t : (long?)null,
             _onlyMarked.IsChecked == true);
         _grid.ItemsSource = _filtered; main.Children.Add(_grid);
@@ -180,6 +195,7 @@ internal sealed class CurtainWindow : Window
         _onlyMarked.Unchecked += (_, _) => Refresh();
         _onlyNew.Checked += (_, _) => Refresh();
         _onlyNew.Unchecked += (_, _) => Refresh();
+        _update.Checked += (_, _) => ChangeMode(); _update.Unchecked += (_, _) => ChangeMode();
         all.Click += (_, _) => { CommitGrid(); foreach (CurtainRow row in _filtered) row.Selected = true; Count(); };
         none.Click += (_, _) => { CommitGrid(); foreach (var row in rows) row.Selected = false; Count(); };
         foreach (var row in rows) row.PropertyChanged += (_, _) => Count();
@@ -187,7 +203,18 @@ internal sealed class CurtainWindow : Window
         Count();
     }
 
-    public IReadOnlyList<CurtainRow> SelectedRows => _rows.Where(r => r.Selected && r.CanCreate).ToList();
+    public IReadOnlyList<CurtainRow> SelectedRows => _rows.Where(r => r.Selected && r.CanCreate && r.HasView == UpdateExisting).ToList();
+    public bool UpdateExisting => _update.IsChecked == true;
+    public CurtainFormatOptions Format { get; private set; } = new(false, 0, 0, 0, 0);
+
+    private void ChangeMode()
+    {
+        CommitGrid();
+        foreach (var row in _rows) row.Selected = false;
+        _type.IsEnabled = !UpdateExisting; _scale.IsEnabled = !UpdateExisting; _side.IsEnabled = !UpdateExisting; _margin.IsEnabled = !UpdateExisting;
+        _create.Content = UpdateExisting ? "Обновить оформление" : "Создать виды";
+        Refresh();
+    }
     public long SectionTypeId => ((CurtainChoice)_type.SelectedItem).Id;
     public int ViewScale => (int)_scale.SelectedItem;
     public bool Outside => _side.SelectedIndex == 0;
@@ -203,13 +230,26 @@ internal sealed class CurtainWindow : Window
             System.Windows.MessageBox.Show(this, "Введите отступ от 50 до 10000 мм.", Title);
             return;
         }
+        var gaps = new double[4];
+        if (_opening.IsChecked == true)
+        {
+            var fields = new[] { _left, _right, _top, _bottom };
+            for (int i = 0; i < fields.Length; i++)
+                if (!double.TryParse(fields[i].Text, NumberStyles.Float, CultureInfo.CurrentCulture, out gaps[i]) || !CurtainFormatOptions.ValidGap(gaps[i]))
+                {
+                    System.Windows.MessageBox.Show(this, "Зазоры должны быть от 0 до 10000 мм. Проверьте проектные значения.", Title);
+                    return;
+                }
+        }
+        Format = new CurtainFormatOptions(_opening.IsChecked == true, gaps[0], gaps[1], gaps[2], gaps[3]);
+        if (UpdateExisting && System.Windows.MessageBox.Show(this, "Обновить оформление выбранных видов? Собственные аннотации TrueBIM будут заменены. Если контур не включён, ранее созданный TrueBIM контур и его размеры будут удалены.", Title, MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         MarginMm = margin; DialogResult = true;
     }
     private void CommitGrid() { _grid.CommitEdit(DataGridEditingUnit.Cell, true); _grid.CommitEdit(DataGridEditingUnit.Row, true); }
     private void Refresh() { CommitGrid(); _filtered.Refresh(); Count(); }
     private void Count()
     {
-        int count = _rows.Count(r => r.Selected);
+        int count = SelectedRows.Count;
         _count.Text = $"Выбрано: {count} из {_rows.Count} (включая скрытые фильтром)";
         _create.IsEnabled = count > 0;
     }
@@ -225,6 +265,8 @@ internal sealed class CurtainWindow : Window
 internal sealed class CurtainReport
 {
     public int Created { get; set; }
+    public int Updated { get; set; }
+    public int AnnotationWarnings { get; set; }
     public int Skipped { get; set; }
     public int Errors { get; set; }
     public List<string> Lines { get; } = new();
@@ -251,15 +293,17 @@ internal static class CurtainService
                 double width = (w.Location as LocationCurve)?.Curve.Length ?? 0;
                 var bb = w.get_BoundingBox(null);
                 double height = bb is null ? 0 : bb.Max.Z - bb.Min.Z;
-                string? reason = existing.Contains(w.UniqueId) ? "Вид уже создан" : Unsupported(w);
+                bool hasView = existing.ContainsKey(w.UniqueId);
+                string? reason = Unsupported(w);
+                if (reason is null && hasView && existing[w.UniqueId].Count != 1) reason = "Несколько связанных видов — проверьте вручную";
                 return new CurtainRow(id, w.UniqueId, mark, RevitElementIds.GetValue(levelId), level, w.WallType.Name,
-                    width * MmPerFoot, height * MmPerFoot, reason ?? "Готов к созданию", reason is null, selection.Contains(w.Id),
-                    RevitElementIds.GetValue(w.GetTypeId()), existing.Contains(w.UniqueId));
+                    width * MmPerFoot, height * MmPerFoot, reason ?? (hasView ? "Готов к обновлению" : "Готов к созданию"), reason is null, !hasView && selection.Contains(w.Id),
+                    RevitElementIds.GetValue(w.GetTypeId()), hasView);
             }).OrderBy(r => r.Level).ThenBy(r => r.Mark).ThenBy(r => r.Id).ToList();
     }
 
     public static CurtainReport Create(Document doc, IReadOnlyList<CurtainRow> rows, long sectionType,
-        int scale, bool outside, double marginMm, ITrueBimLogger logger)
+        int scale, bool outside, double marginMm, ITrueBimLogger logger, CurtainFormatOptions? format = null, bool updateExisting = false)
     {
         var report = new CurtainReport();
         var existing = ReadExisting(doc);
@@ -274,7 +318,8 @@ internal static class CurtainService
         foreach (var row in rows)
         {
             string label = $"{row.Mark} [ID {row.Id}]";
-            if (existing.Contains(row.UniqueId) || doc.GetElement(row.UniqueId) is not Wall wall || Unsupported(wall) is not null)
+            bool hasView = existing.TryGetValue(row.UniqueId, out var linked);
+            if (hasView != updateExisting || (hasView && linked!.Count != 1) || doc.GetElement(row.UniqueId) is not Wall wall || Unsupported(wall) is not null)
             {
                 report.Skipped++;
                 string line = $"{label}: уже обработан или недоступен.";
@@ -292,7 +337,20 @@ internal static class CurtainService
                 tx.SetFailureHandlingOptions(failure);
                 var keep = Components(doc, wall);
                 if (keep.Count < 2) throw new InvalidOperationException("Не найдено заполнение витража.");
-                var box = SectionBox(doc, wall, keep, outside, marginMm / MmPerFoot);
+                if (updateExisting)
+                {
+                    if (format is null) throw new InvalidOperationException("Не заданы настройки оформления.");
+                    var target = linked![0];
+                    var warnings = CurtainAnnotation.Apply(doc, target, wall, keep, format);
+                    if (tx.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("Revit не сохранил обновление.");
+                    report.Updated++; report.AnnotationWarnings += warnings.Count;
+                    string summary = $"{label}: обновлён «{target.Name}».";
+                    report.Lines.Add(summary); logger.Info(summary);
+                    foreach (string warning in warnings) { report.Lines.Add(label + ": " + warning); logger.Info(warning); }
+                    continue;
+                }
+                double effectiveMargin = format is null ? marginMm : Math.Max(marginMm, format.RequiredMarginMm(scale));
+                var box = SectionBox(doc, wall, keep, outside, effectiveMargin / MmPerFoot);
                 ViewSection view = ViewSection.CreateSection(doc, type.Id, box);
                 view.ViewTemplateId = ElementId.InvalidElementId;
                 string name = CurtainNaming.Unique(CurtainNaming.Build(row.Mark, row.Id), names);
@@ -312,12 +370,30 @@ internal static class CurtainService
                 if (!keep.Any(id => id != wall.Id && visible.Contains(id)))
                     throw new InvalidOperationException("Заполнение витража не найдено на виде; проверьте стадию и видимость.");
                 WriteSource(view, wall.UniqueId);
+                var annotationWarnings = new List<string>();
+                if (format is not null)
+                {
+                    using SubTransaction annotationTx = new(doc);
+                    try
+                    {
+                        if (annotationTx.Start() != TransactionStatus.Started) throw new InvalidOperationException("Не начато оформление.");
+                        annotationWarnings.AddRange(CurtainAnnotation.Apply(doc, view, wall, keep, format));
+                        if (annotationTx.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("Оформление не сохранено.");
+                    }
+                    catch (Exception ex)
+                    {
+                        if (annotationTx.GetStatus() == TransactionStatus.Started) annotationTx.RollBack();
+                        annotationWarnings.Clear(); annotationWarnings.Add("Вид без оформления: " + ex.Message);
+                    }
+                }
                 if (tx.Commit() != TransactionStatus.Committed)
                     throw new InvalidOperationException("Revit не подтвердил создание вида.");
-                existing.Add(row.UniqueId); names.Add(name);
+                existing.Add(row.UniqueId, new List<ViewSection> { view }); names.Add(name);
+                report.AnnotationWarnings += annotationWarnings.Count;
                 report.Created++;
                 string result = $"{label}: создан «{name}».";
                 report.Lines.Add(result); logger.Info(result);
+                foreach (string warning in annotationWarnings) { report.Lines.Add(label + ": " + warning); logger.Info(warning); }
             }
             catch (Exception ex)
             {
@@ -327,8 +403,8 @@ internal static class CurtainService
                 logger.Error($"Curtain wall elevation {row.Id} failed.", ex);
             }
         }
-        TransactionStatus status = report.Created == 0 ? group.RollBack() : group.Assimilate();
-        if (report.Created > 0 && status != TransactionStatus.Committed)
+        TransactionStatus status = report.Created + report.Updated == 0 ? group.RollBack() : group.Assimilate();
+        if (report.Created + report.Updated > 0 && status != TransactionStatus.Committed)
             throw new InvalidOperationException("Revit не подтвердил сохранение группы видов.");
         return report;
     }
@@ -445,9 +521,9 @@ internal static class CurtainService
         }
     }
 
-    private static HashSet<string> ReadExisting(Document doc)
+    private static Dictionary<string, List<ViewSection>> ReadExisting(Document doc)
     {
-        var result = new HashSet<string>(StringComparer.Ordinal);
+        var result = new Dictionary<string, List<ViewSection>>(StringComparer.Ordinal);
         Schema? schema = Schema.Lookup(SchemaId);
         if (schema is null) return result;
         foreach (ViewSection view in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>().Where(v => !v.IsTemplate))
@@ -455,7 +531,9 @@ internal static class CurtainService
             Entity entity = view.GetEntity(schema);
             if (!entity.IsValid()) continue;
             string id = entity.Get<string>(schema.GetField(SourceField));
-            if (!string.IsNullOrWhiteSpace(id)) result.Add(id);
+            if (string.IsNullOrWhiteSpace(id)) continue;
+            if (!result.TryGetValue(id, out var views)) result.Add(id, views = new List<ViewSection>());
+            views.Add(view);
         }
         return result;
     }

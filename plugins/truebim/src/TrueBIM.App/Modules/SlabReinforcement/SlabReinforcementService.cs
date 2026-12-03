@@ -98,7 +98,7 @@ internal static class SlabReinforcementService
                 {
                     var plan = plans[0];
                     stirrupShape ??= SlabOptions.Shape(d, "Х1");
-                    var tie = plan.Place(floor, stirrupShape, options.StirrupBar ?? options.EndType(i));
+                    var tie = plan.Place(floor, stirrupShape, options.StirrupBar ?? options.LargerLayerType(i));
                     if (plans.Count > 1)
                     {
                         var accessor = tie.GetShapeDrivenAccessor();

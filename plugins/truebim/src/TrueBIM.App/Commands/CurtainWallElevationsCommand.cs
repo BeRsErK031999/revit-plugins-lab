@@ -39,13 +39,13 @@ public sealed class CurtainWallElevationsCommand : IExternalCommand
             new WindowInteropHelper(window).Owner = commandData.Application.MainWindowHandle;
             if (window.ShowDialog() != true) return Result.Cancelled;
             var report = CurtainService.Create(doc, window.SelectedRows, window.SectionTypeId,
-                window.ViewScale, window.Outside, window.MarginMm, logger);
+                window.ViewScale, window.Outside, window.MarginMm, logger, window.Format, window.UpdateExisting);
             var dialog = new TaskDialog(Caption)
             {
-                MainInstruction = $"Создано: {report.Created}; пропущено: {report.Skipped}; ошибки: {report.Errors}.",
+                MainInstruction = $"Создано: {report.Created}; обновлено: {report.Updated}; пропущено: {report.Skipped}; ошибки: {report.Errors}; замечания: {report.AnnotationWarnings}.",
                 MainContent = string.Join("\n", report.Lines.Take(8)),
                 ExpandedContent = string.Join("\n", report.Lines.Take(100)),
-                FooterText = "Первая версия: виды без размеров и листов. Проверьте геометрию и видимость. Полный отчёт в логах."
+                FooterText = "Проверьте размерные ссылки и расчётные проёмы на копии модели. Полный отчёт в логах."
             };
             dialog.Show();
             return Result.Succeeded;

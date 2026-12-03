@@ -29,7 +29,10 @@ internal sealed class SlabWindow : TrueBimWindow
     private readonly ComboBox stirrup = new();
     private readonly ComboBox[] bars = new ComboBox[4];
     private readonly TextBox[] depths = new TextBox[4];
-    private readonly TextBox step = Number("200"), cover = Number("30"), manual = Number("650"), rbt = Number(""), rs = Number("435"), stepX = Number("1200"), stepY = Number("1200"), mark = Number("");
+    private readonly TextBox step = Number("200"), cover = Number("30"), manual = Number("650"), stepX = Number("1200"), stepY = Number("1200"), mark = Number("");
+    private readonly ComboBox concrete = GradeBox(SlabMaterialGrades.ConcreteNames);
+    private readonly ComboBox steel = GradeBox(SlabMaterialGrades.SteelNames);
+    private readonly TextBox concreteFactor = Number("1");
     private readonly ComboBox frame = new()
     {
         MinWidth = 250
@@ -148,14 +151,39 @@ internal sealed class SlabWindow : TrueBimWindow
         Note("Боковой отступ до оси крайнего ряда — 50 мм.");
         Heading("Торцевые стержни · форма 200");
         body.Children.Add(auto);
-        bool sampleConcrete = System.Text.RegularExpressions.Regex.IsMatch(floor.Name, @"(?i)(?:^|\W)[BВ]40(?:\W|$)");
-        if (sampleConcrete)
-            rbt.Text = "1,40";
         var calc = new StackPanel();
-        Row(calc, "Rbt бетона с учётом условий работы, МПа", rbt);
-        Row(calc, "Rs выбранной арматуры, МПа", rs);
+        concrete.Text = SlabMaterialGrades.ConcreteFromFloorName(floor.Name);
+        List<string> LayerGrades() => bars.Select(b => SlabMaterialGrades.SteelFromBarName((b.SelectedItem as BarChoice)?.Type.Name ?? "")).Distinct().ToList();
+        var grades = LayerGrades();
+        steel.Text = grades.Count == 1 ? grades[0] : "";
+        Row(calc, "Класс бетона", concrete);
+        Row(calc, "Класс арматуры для расчёта", steel);
+        var gradeNote = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        void UpdateGradeNote(string text)
+        {
+            string grade = SlabMaterialGrades.Normalize(text);
+            var notes = new List<string>();
+            var different = LayerGrades().Where(g => g.Length > 0 && g.TrimEnd('С') != grade.TrimEnd('С')).ToList();
+            if (SlabMaterialGrades.SteelNames.Contains(grade) && different.Count > 0)
+                notes.Add($"Для расчёта выбран класс {grade}. Проверьте типы стержней в слоях с классом {string.Join(", ", different)}.");
+            if (grade == "А240")
+                notes.Add("Для растянутой А240 предусмотрите анкеровку свободных концов по п. 10.3.22 СП 63. Команда строит форму 200 с прямыми концами ветвей.");
+            gradeNote.Text = string.Join(" ", notes);
+            gradeNote.Visibility = notes.Count > 0 ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+        }
+        steel.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, e) =>
+        {
+            if (e.OriginalSource is TextBox input)
+                UpdateGradeNote(input.Text);
+        }));
+        foreach (var bar in bars) bar.SelectionChanged += (_, _) => UpdateGradeNote(steel.Text);
+        UpdateGradeNote(steel.Text);
+        calc.Children.Add(gradeNote);
+        var conditions = new StackPanel();
+        Row(conditions, "Коэффициент условий работы для Rbt", concreteFactor);
+        conditions.Children.Add(new TextBlock { Text = "Тяжёлый бетон, α₂ = 2,0, отношение площадей 1,0.", TextWrapping = TextWrapping.Wrap });
+        calc.Children.Add(new Expander { Header = "Условия расчёта", Content = conditions });
         body.Children.Add(calc);
-        Note("Для автоматического режима приняты периодический профиль, η₁ = 2,5, α₂ = 2,0 и отношение площадей 1,0.");
         var length = new StackPanel();
         Row(length, "Длина одной ветви вручную, мм", manual);
         body.Children.Add(length);
@@ -209,6 +237,11 @@ internal sealed class SlabWindow : TrueBimWindow
         MinWidth = 80,
         Margin = new Thickness(0, 2, 2, 2)
     };
+    private static ComboBox GradeBox(IEnumerable<string> names) => new()
+    {
+        ItemsSource = names, IsEditable = true, IsTextSearchEnabled = false,
+        MinWidth = 100, Margin = new Thickness(0, 2, 2, 2)
+    };
     private void Heading(string s) => body.Children.Add(new TextBlock { Text = s, FontWeight = FontWeights.SemiBold, FontSize = 15, Margin = new Thickness(0, 9, 0, 4) });
     private void Note(string s) => body.Children.Add(new TextBlock { Text = s, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 6) });
     internal static void Cell(Grid grid, UIElement item, int row, int col)
@@ -240,8 +273,11 @@ internal sealed class SlabWindow : TrueBimWindow
         try
         {
             bool calc = auto.IsChecked == true, addFrames = frames.IsChecked == true;
-            var options = new SlabOptions(bars.Select(b => (b.SelectedItem as BarChoice)?.Type ?? throw new InvalidOperationException("Выберите четыре типа арматуры.")).ToArray(), depths.Select(Read).ToArray(), Read(step), Read(cover), calc ? null : Read(manual), calc ? Read(rbt) : 0, calc ? Read(rs) : 0)
+            double rbt = calc ? SlabMaterialGrades.ReadConcrete(concrete.Text) * Read(concreteFactor) : 0;
+            var steelGrade = calc ? SlabMaterialGrades.ReadSteel(steel.Text) : null;
+            var options = new SlabOptions(bars.Select(b => (b.SelectedItem as BarChoice)?.Type ?? throw new InvalidOperationException("Выберите четыре типа арматуры.")).ToArray(), depths.Select(Read).ToArray(), Read(step), Read(cover), calc ? null : Read(manual), rbt, steelGrade?.Rs ?? 0)
             {
+                BondFactor = steelGrade?.BondFactor ?? 2.5,
                 StirrupBar = (stirrup.SelectedItem as BarChoice)?.Type ?? throw new InvalidOperationException("Выберите типоразмер хомутов Х1."),
                 ReplaceManual = removeManual.IsChecked == true,
                 ReplaceFrames = replaceFrames.IsChecked == true,

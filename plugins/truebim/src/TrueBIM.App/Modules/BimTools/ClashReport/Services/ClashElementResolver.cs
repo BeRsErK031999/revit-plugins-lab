@@ -45,8 +45,7 @@ public sealed class ClashElementResolver
         item.IsElement2Resolved = second != null;
         item.SelectionId1 = first == null ? null : RevitElementIds.GetValue(first.HostId);
         item.SelectionId2 = second == null ? null : RevitElementIds.GetValue(second.HostId);
-        item.Element1Name = Label(first, item.Element1SourceName, item.Object1Description);
-        item.Element2Name = Label(second, item.Element2SourceName, item.Object2Description);
+        item.UpdateElementInfo(Describe(first, item.ReportElement1), Describe(second, item.ReportElement2));
         item.Message = item.ResolvedDisplay + (first == null || second == null
             ? ". Проверьте имена моделей, загрузку и количество экземпляров связи."
             : ". Оба элемента найдены.");
@@ -100,10 +99,13 @@ public sealed class ClashElementResolver
         return name;
     }
 
-    private static string Label(ClashEndpoint? endpoint, string source, string description)
+    private static ClashElementInfo Describe(ClashEndpoint? endpoint, ClashElementInfo reported)
     {
-        if (description.Length == 0 && endpoint != null)
-            description = string.Join(" · ", new[] { endpoint.Element.Category?.Name, endpoint.Element.Name }.Where(s => !string.IsNullOrWhiteSpace(s)));
-        return string.Join(" · ", new[] { source, description }.Where(s => s.Length > 0));
+        if (endpoint == null) return reported;
+        Element element = endpoint.Element;
+        return new ClashElementInfo(
+            reported.Name.Length > 0 ? reported.Name : element.Name,
+            reported.Type.Length > 0 ? reported.Type : element.Document.GetElement(element.GetTypeId())?.Name ?? element.Category?.Name ?? "",
+            reported.Document.Length > 0 ? reported.Document : element.Document.Title);
     }
 }
