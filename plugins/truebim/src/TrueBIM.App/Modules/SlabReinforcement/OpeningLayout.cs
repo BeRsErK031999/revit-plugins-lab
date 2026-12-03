@@ -15,23 +15,32 @@ public sealed record OpeningBox(double X0, double X1, double Y0, double Y1)
 }
 
 public sealed record OpeningRow(double Station, double Start, double End);
+public sealed record OpeningGroup(OpeningBox Box, List<int> Members)
+{
+    public bool RequiresBars => Math.Max(Box.X1 - Box.X0, Box.Y1 - Box.Y0) > 300.001;
+}
 public static class OpeningLayout
 {
     private const double Noise = 0.001;
 
-    public static List<OpeningBox> Groups(IReadOnlyList<OpeningBox> holes, Func<int, int, double> distance)
+    public static List<OpeningBox> Groups(IReadOnlyList<OpeningBox> holes, Func<int, int, double> distance) =>
+        ConnectedGroups(holes, distance).Where(g => g.RequiresBars).Select(g => g.Box).ToList();
+
+    public static List<OpeningGroup> ConnectedGroups(IReadOnlyList<OpeningBox> holes, Func<int, int, double> distance)
     {
         var pending = new HashSet<int>(Enumerable.Range(0, holes.Count));
-        var groups = new List<OpeningBox>();
+        var groups = new List<OpeningGroup>();
         for (int seed = 0; seed < holes.Count; seed++)
         {
             if (!pending.Remove(seed)) continue;
             var members = new Queue<int>();
+            var indices = new List<int>();
             members.Enqueue(seed);
             var box = holes[seed];
             while (members.Count > 0)
             {
                 int member = members.Dequeue();
+                indices.Add(member);
                 foreach (int next in pending.ToArray())
                 {
                     if (holes[member].Gap(holes[next]) >= 150 - Noise || distance(member, next) >= 150 - Noise) continue;
@@ -40,7 +49,7 @@ public static class OpeningLayout
                     box = box.Union(holes[next]);
                 }
             }
-            if (Math.Max(box.X1 - box.X0, box.Y1 - box.Y0) > 300 + Noise) groups.Add(box);
+            groups.Add(new(box, indices));
         }
         return groups;
     }

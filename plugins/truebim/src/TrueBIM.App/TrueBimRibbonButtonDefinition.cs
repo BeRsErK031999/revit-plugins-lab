@@ -498,6 +498,14 @@ public static class TrueBimRibbon
             "Меню проёмов: создание BIM_Opening_* с crop box по полной геометрии и CSV-отчётом; оформление двери/окна по reference planes, витража — по крайним граням конструкции.",
             PulldownItems: OpeningViewsPulldownItems),
         new(
+            BimViewsPanelName,
+            "TrueBIM_CurtainWallElevations",
+            "Схемы витражей",
+            $"TrueBIM.App.Commands.{nameof(CurtainWallElevationsCommand)}",
+            TrueBimIcon.OpeningViews,
+            "Создаёт индивидуальные виды прямолинейных витражей по маркам и уровням текущего проекта.",
+            "Выберите экземпляры, масштаб, сторону и отступ. Одинаковые марки не объединяются. Первая версия создаёт модельные виды без размерных цепочек и размещения на листах."),
+        new(
             BimCoordinationPanelName,
             "TrueBIM_ReplaceFamilies",
             "Замена\nсемейств",
@@ -645,7 +653,8 @@ public static class TrueBimRibbon
             InPanel("TrueBIM_ViewVisibility", BimViewsPanelName),
             InPanel("TrueBIM_SelectionBox", BimViewsPanelName),
             InPanel("TrueBIM_DatumExtents", BimViewsPanelName),
-            InPanel("TrueBIM_OpeningViews", BimViewsPanelName)
+            InPanel("TrueBIM_OpeningViews", BimViewsPanelName),
+            InPanel("TrueBIM_CurtainWallElevations", BimViewsPanelName)
         ], IsStacked: true),
         new(ToolsPanelName,
         [

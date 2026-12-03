@@ -73,7 +73,7 @@ internal static class SlabReinforcementService
         var warnings = new List<string>();
         var review = new HashSet<ElementId>();
         var checks = new List<SlabEndCheck>();
-        var stirrups = new List<(SlabStirrup Plan, Rebar Bar)>();
+        var stirrups = new List<(List<SlabStirrup> Plans, Rebar Bar)>();
         var backgrounds = new List<(SlabBackground Plan, IList<AreaReinforcement> Areas)>();
         RebarShape? stirrupShape = null;
         using var group = new TransactionGroup(d, "Армирование выбранной плиты");
@@ -94,12 +94,19 @@ internal static class SlabReinforcementService
                 var area = background.Create();
                 backgrounds.Add((background, area));
                 empty += background.ShortSpans.Empty;
-                foreach (var plan in background.ShortSpans.Stirrups)
+                foreach (var plans in SlabStirrup.Sets(background.ShortSpans.Stirrups, geometry, options.Step * SlabGeometry.Mm))
                 {
+                    var plan = plans[0];
                     stirrupShape ??= SlabOptions.Shape(d, "Х1");
                     var tie = plan.Place(floor, stirrupShape, options.StirrupBar ?? options.EndType(i));
+                    if (plans.Count > 1)
+                    {
+                        var accessor = tie.GetShapeDrivenAccessor();
+                        XYZ delta = plans[1].Origin - plan.Origin;
+                        accessor.SetLayoutAsNumberWithSpacing(plans.Count, delta.GetLength(), accessor.Normal.DotProduct(delta) > 0, true, true);
+                    }
                     Tag(tie, schema, floor);
-                    stirrups.Add((plan, tie));
+                    stirrups.Add((plans, tie));
                 }
                 foreach (var part in area)
                     Tag(part, schema, floor);
@@ -140,14 +147,14 @@ internal static class SlabReinforcementService
                     throw new InvalidOperationException("Revit не принял размеры торцевых деталей. " + failure.Message);
             }
 
-            var shiftedTies = stirrups.Where(t => t.Plan.Mismatch(geometry, t.Bar) != null).ToList();
+            var shiftedTies = stirrups.Where(t => t.Plans[0].Mismatch(geometry, t.Bar) != null).ToList();
             if (shiftedTies.Count > 0)
             {
                 using var correction = new Transaction(d, "Размеры и положение хомутов Х1");
                 correction.Start();
-                foreach (var t in shiftedTies) t.Plan.RestoreDimensions(geometry, t.Bar);
+                foreach (var t in shiftedTies) t.Plans[0].RestoreDimensions(geometry, t.Bar);
                 d.Regenerate();
-                foreach (var t in shiftedTies) t.Plan.RestorePosition(geometry, t.Bar);
+                foreach (var t in shiftedTies) t.Plans[0].RestorePosition(geometry, t.Bar);
                 correction.SetFailureHandlingOptions(correction.GetFailureHandlingOptions()
                     .SetFailuresPreprocessor(failure).SetClearAfterRollback(true));
                 if (correction.Commit() != TransactionStatus.Committed)
@@ -162,10 +169,11 @@ internal static class SlabReinforcementService
             }
             foreach (var background in backgrounds) background.Plan.CheckRetained(background.Areas);
             foreach (var tie in stirrups)
-                if (tie.Plan.Mismatch(geometry, tie.Bar) is string mismatch)
-                    throw new InvalidOperationException($"Хомут Х1 {tie.Bar.Id}. {mismatch} Операция отменена.");
+                for (int i = 0; i < tie.Plans.Count; i++)
+                    if (tie.Plans[i].Mismatch(geometry, tie.Bar, i) is string mismatch)
+                        throw new InvalidOperationException($"Хомут Х1 {tie.Bar.Id}, позиция {i + 1}. {mismatch} Операция отменена.");
             group.Assimilate();
-            return new(areaCount, sets, count, stirrups.Count, empty, frameCount, remove.Count, warnings, review);
+            return new(areaCount, sets, count, stirrups.Sum(t => t.Plans.Count), empty, frameCount, remove.Count, warnings, review);
         }
         catch
         {

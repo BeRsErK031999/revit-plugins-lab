@@ -76,7 +76,8 @@ public sealed class App : IExternalApplication
         RibbonPanel panel,
         IReadOnlyList<TrueBimRibbonButtonDefinition> buttons)
     {
-        if (buttons.Count == 4)
+        // Keep the existing first stack; the Views panel now has a third item in its second stack.
+        if (buttons.Count is 4 or 5)
         {
             AddStackedButtons(panel, buttons.Take(2).ToArray());
             AddStackedButtons(panel, buttons.Skip(2).ToArray());

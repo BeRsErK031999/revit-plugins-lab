@@ -15,8 +15,34 @@ internal sealed record SlabStirrup(XYZ Origin, XYZ Axis, XYZ Up, double Length, 
         return bar;
     }
 
-    private static IList<Curve> Centerlines(Rebar bar) => bar.GetTransformedCenterlineCurves(
-        false, false, false, MultiplanarOption.IncludeAllMultiplanarCurves, 0);
+    internal static IEnumerable<List<SlabStirrup>> Sets(List<SlabStirrup> plans, SlabGeometry g, double maximumPitch)
+    {
+        // All plans in this call belong to the same direction and use the same bar type.
+        foreach (var group in plans.GroupBy(p => (Math.Round(g.Coord(p.Origin, p.Axis) / Tolerance),
+                     Math.Round(g.Coord(p.Origin, p.Up) / Tolerance), p.Length, p.Height)))
+        {
+            var first = group.First();
+            XYZ cross = first.Up.CrossProduct(first.Axis);
+            var sorted = group.OrderBy(p => g.Coord(p.Origin, cross)).ToList();
+            for (int i = 0; i < sorted.Count;)
+            {
+                int j = i + 1;
+                if (j < sorted.Count)
+                {
+                    double pitch = (sorted[j].Origin - sorted[i].Origin).DotProduct(cross);
+                    if (pitch > Tolerance && pitch <= maximumPitch + Tolerance)
+                        while (j < sorted.Count && j - i < 1000 &&
+                               sorted[j].Origin.DistanceTo(sorted[i].Origin + cross * ((j - i) * pitch)) <= Tolerance)
+                            j++;
+                }
+                yield return sorted.GetRange(i, j - i);
+                i = j;
+            }
+        }
+    }
+
+    private static IList<Curve> Centerlines(Rebar bar, int index = 0) => bar.GetTransformedCenterlineCurves(
+        false, false, false, MultiplanarOption.IncludeAllMultiplanarCurves, index);
 
     internal void RestoreDimensions(SlabGeometry g, Rebar bar)
     {
@@ -58,9 +84,11 @@ internal sealed record SlabStirrup(XYZ Origin, XYZ Axis, XYZ Up, double Length, 
         if (delta.GetLength() > Tolerance) ElementTransformUtils.MoveElement(bar.Document, bar.Id, delta);
     }
 
-    internal string? Mismatch(SlabGeometry g, Rebar bar)
+    internal string? Mismatch(SlabGeometry g, Rebar bar, int index = 0)
     {
-        var curves = Centerlines(bar);
+        if (index >= bar.NumberOfBarPositions || !bar.DoesBarExistAtPosition(index))
+            return "В наборе отсутствует расчётная позиция.";
+        var curves = Centerlines(bar, index);
         if (curves.Count == 0) return "Revit не вернул осевые линии хомута.";
         string? Deviation(XYZ axis, double min, double max, string dimension)
         {
