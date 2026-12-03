@@ -6,9 +6,12 @@ namespace TrueBIM.App.Tests.Modules.CurtainWallElevations;
 public sealed class CurtainNamingTests
 {
     [Fact]
-    public void SameMark_DifferentInstances_HaveDifferentNames()
+    public void SameMark_UsesShortNameAndUniqueSuffix()
     {
-        Assert.NotEqual(CurtainNaming.Build("В1-1", 1), CurtainNaming.Build("В1-1", 2));
+        Assert.Equal("В1-1", CurtainNaming.Build("В1-1", 1));
+        Assert.Equal("В1-1", CurtainNaming.Build("В1-1", 2));
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "В1-1" };
+        Assert.Equal("В1-1 (2)", CurtainNaming.Unique(CurtainNaming.Build("В1-1", 2), names));
     }
 
     [Fact]
@@ -33,6 +36,17 @@ public sealed class CurtainNamingTests
         Assert.True(CurtainNaming.Matches(a, 10, "в1", true));
         Assert.False(CurtainNaming.Matches(b, 10, "в1", true));
         Assert.True(b.Selected);
+    }
+
+    [Fact]
+    public void TypeFilterUsesTypeIdentityAndMarkFilterIsOptional()
+    {
+        var a = new CurtainRow(1, "a", "В1", 10, "Этаж", "Тип", 100, 100, "", true, true, 21);
+        var b = new CurtainRow(2, "b", "", 10, "Этаж", "Тип", 100, 100, "", true, false, 22);
+        Assert.True(CurtainNaming.Matches(a, null, "", false, 21, true));
+        Assert.False(CurtainNaming.Matches(b, null, "", false, 21));
+        Assert.False(CurtainNaming.Matches(b, null, "", false, null, true));
+        Assert.True(CurtainNaming.Matches(b, null, "", false));
     }
 
     [Fact]

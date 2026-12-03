@@ -18,10 +18,10 @@ namespace TrueBIM.App.Modules.CurtainWallElevations;
 public sealed class CurtainRow : INotifyPropertyChanged
 {
     public CurtainRow(long id, string uniqueId, string mark, long levelId, string level,
-        string type, double width, double height, string status, bool canCreate, bool selected)
+        string type, double width, double height, string status, bool canCreate, bool selected, long typeId = 0, bool hasView = false)
     {
         Id = id; UniqueId = uniqueId; Mark = mark; LevelId = levelId; Level = level;
-        Type = type; Size = $"{width:0} × {height:0}"; Status = status; CanCreate = canCreate;
+        Type = type; TypeId = typeId; HasView = hasView; Size = $"{width:0} × {height:0}"; Status = status; CanCreate = canCreate;
         Selected = selected;
     }
     public long Id { get; }
@@ -30,6 +30,8 @@ public sealed class CurtainRow : INotifyPropertyChanged
     public long LevelId { get; }
     public string Level { get; }
     public string Type { get; }
+    public long TypeId { get; }
+    public bool HasView { get; }
     public string Size { get; }
     public string Status { get; }
     public bool CanCreate { get; }
@@ -64,7 +66,7 @@ public static class CurtainNaming
         const string forbidden = "\\/:{}[]|;<>?~`";
         safe = new string(safe.Select(c => forbidden.IndexOf(c) >= 0 || char.IsControl(c) ? '_' : c).ToArray());
         if (safe.Length > 100) safe = safe.Substring(0, 100);
-        return "TB — Витраж " + safe + " — " + id.ToString(CultureInfo.InvariantCulture);
+        return string.IsNullOrWhiteSpace(mark) ? safe + " " + id.ToString(CultureInfo.InvariantCulture) : safe;
     }
     public static string Unique(string name, ISet<string> existing)
     {
@@ -75,8 +77,10 @@ public static class CurtainNaming
             if (!existing.Contains(candidate)) return candidate;
         }
     }
-    public static bool Matches(CurtainRow row, long? level, string query, bool onlyNew)
+    public static bool Matches(CurtainRow row, long? level, string query, bool onlyNew, long? typeId = null, bool onlyMarked = false)
     {
+        if (typeId.HasValue && row.TypeId != typeId.Value) return false;
+        if (onlyMarked && string.IsNullOrWhiteSpace(row.Mark)) return false;
         if (level.HasValue && row.LevelId != level.Value) return false;
         if (onlyNew && !row.CanCreate) return false;
         query = (query ?? "").Trim();
@@ -89,8 +93,10 @@ internal sealed class CurtainWindow : Window
 {
     private readonly IReadOnlyList<CurtainRow> _rows;
     private readonly ComboBox _level = new() { MinWidth = 210 };
-    private readonly TextBox _search = new() { MinWidth = 200 };
-    private readonly CheckBox _onlyNew = new() { Content = "Только доступные", Margin = new Thickness(6, 8, 0, 0) };
+    private readonly TextBox _search = new() { MinWidth = 160 };
+    private readonly ComboBox _wallType = new() { MinWidth = 220, MaxWidth = 340 };
+    private readonly CheckBox _onlyMarked = new() { Content = "Только с маркой", Margin = new Thickness(6, 8, 0, 0) };
+    private readonly CheckBox _onlyNew = new() { Content = "Только без видов (доступные)", Margin = new Thickness(6, 8, 0, 0) };
     private readonly ComboBox _type = new() { MinWidth = 190 };
     private readonly ComboBox _scale = new() { Width = 70, ItemsSource = new[] { 20, 25, 50, 100 }, SelectedIndex = 2 };
     private readonly ComboBox _side = new() { Width = 140, ItemsSource = new[] { "Снаружи", "Изнутри" }, SelectedIndex = 0 };
@@ -103,7 +109,7 @@ internal sealed class CurtainWindow : Window
     public CurtainWindow(IReadOnlyList<CurtainRow> rows, IReadOnlyList<CurtainChoice> types)
     {
         _rows = rows;
-        Title = "TrueBIM — Схемы витражей (MVP)";
+        Title = "TrueBIM — Схемы витражей";
         Width = 1050; Height = 650; MinWidth = 800; MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var main = new DockPanel { Margin = new Thickness(14) };
@@ -115,6 +121,11 @@ internal sealed class CurtainWindow : Window
         _level.ItemsSource = levels; _level.SelectedIndex = 0;
         Field(filters, "Уровень", _level);
         Field(filters, "Марка / тип / ID", _search);
+        var wallTypes = new List<CurtainChoice> { new(long.MinValue, "Все типоразмеры") };
+        wallTypes.AddRange(rows.GroupBy(r => r.TypeId).Select(g => new CurtainChoice(g.Key, g.First().Type)).OrderBy(x => x.Name));
+        _wallType.ItemsSource = wallTypes; _wallType.SelectedIndex = 0;
+        Field(filters, "Типоразмер витража", _wallType);
+        filters.Children.Add(_onlyMarked);
         filters.Children.Add(_onlyNew);
         DockPanel.SetDock(filters, Dock.Top); main.Children.Add(filters);
 
@@ -128,7 +139,12 @@ internal sealed class CurtainWindow : Window
         var settings = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
         _type.ItemsSource = types; _type.SelectedIndex = 0;
         Field(settings, "Тип разреза", _type); Field(settings, "Масштаб 1:", _scale);
-        Field(settings, "Сторона", _side); Field(settings, "Отступ, мм", _margin);
+        Field(settings, "Сторона", _side);
+        var advanced = new Expander { Header = "Доп. настройки вида", Margin = new Thickness(0, 8, 0, 0) };
+        var advancedFields = new WrapPanel();
+        Field(advancedFields, "Запас обрезки вида, мм", _margin);
+        _margin.ToolTip = "Расстояние от геометрии до границы вида; не монтажный зазор.";
+        advanced.Content = advancedFields; settings.Children.Add(advanced);
         DockPanel.SetDock(settings, Dock.Bottom); main.Children.Add(settings);
 
         var selection = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
@@ -153,10 +169,15 @@ internal sealed class CurtainWindow : Window
         _filtered = CollectionViewSource.GetDefaultView(rows);
         _filtered.Filter = x => x is CurtainRow row && CurtainNaming.Matches(row,
             (_level.SelectedItem as CurtainChoice)?.Id is long l && l != long.MinValue ? l : (long?)null,
-            _search.Text, _onlyNew.IsChecked == true);
+            _search.Text, _onlyNew.IsChecked == true,
+            (_wallType.SelectedItem as CurtainChoice)?.Id is long t && t != long.MinValue ? t : (long?)null,
+            _onlyMarked.IsChecked == true);
         _grid.ItemsSource = _filtered; main.Children.Add(_grid);
         _level.SelectionChanged += (_, _) => Refresh();
         _search.TextChanged += (_, _) => Refresh();
+        _wallType.SelectionChanged += (_, _) => Refresh();
+        _onlyMarked.Checked += (_, _) => Refresh();
+        _onlyMarked.Unchecked += (_, _) => Refresh();
         _onlyNew.Checked += (_, _) => Refresh();
         _onlyNew.Unchecked += (_, _) => Refresh();
         all.Click += (_, _) => { CommitGrid(); foreach (CurtainRow row in _filtered) row.Selected = true; Count(); };
@@ -232,7 +253,8 @@ internal static class CurtainService
                 double height = bb is null ? 0 : bb.Max.Z - bb.Min.Z;
                 string? reason = existing.Contains(w.UniqueId) ? "Вид уже создан" : Unsupported(w);
                 return new CurtainRow(id, w.UniqueId, mark, RevitElementIds.GetValue(levelId), level, w.WallType.Name,
-                    width * MmPerFoot, height * MmPerFoot, reason ?? "Готов к созданию", reason is null, selection.Contains(w.Id));
+                    width * MmPerFoot, height * MmPerFoot, reason ?? "Готов к созданию", reason is null, selection.Contains(w.Id),
+                    RevitElementIds.GetValue(w.GetTypeId()), existing.Contains(w.UniqueId));
             }).OrderBy(r => r.Level).ThenBy(r => r.Mark).ThenBy(r => r.Id).ToList();
     }
 
