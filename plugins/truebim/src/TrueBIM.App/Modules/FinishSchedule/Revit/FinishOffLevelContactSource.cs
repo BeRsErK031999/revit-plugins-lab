@@ -10,7 +10,7 @@ internal static class FinishOffLevelContactSource
     private const double Thickness = FinishCandidateSearchRules.HorizontalToleranceInternal;
 
     public static void AddContacts(Document document, FinishQuantityRequest request,
-        FinishRoomGeometryCache roomCache, FinishOccurrenceAccumulator contacts)
+        FinishRoomGeometryCache roomCache, FinishWallPlanFilter wallPlanFilter, FinishOccurrenceAccumulator contacts)
     {
         HashSet<long> assigned = new(contacts.Build().Select(item => item.ElementId));
         foreach (FinishClassifiedElement item in request.Elements)
@@ -25,13 +25,13 @@ internal static class FinishOffLevelContactSource
             if (!rooms.Any(room => room.LevelId != item.Element.LevelId)) continue;
             if (document.GetElement(RevitElementIds.Create(item.Element.ElementId)) is not HostObject host) continue;
 
-            FinishOccurrence? owner = FindOwner(host, item, rooms, roomCache);
+            FinishOccurrence? owner = FindOwner(host, item, rooms, roomCache, wallPlanFilter);
             if (owner is not null) contacts.KeepLargest(owner);
         }
     }
 
     private static FinishOccurrence? FindOwner(HostObject host, FinishClassifiedElement item,
-        IEnumerable<FinishRoomCandidateSnapshot> rooms, FinishRoomGeometryCache roomCache)
+        IEnumerable<FinishRoomCandidateSnapshot> rooms, FinishRoomGeometryCache roomCache, FinishWallPlanFilter wallPlanFilter)
     {
         List<FaceProbe> probes = [];
         try
@@ -54,6 +54,7 @@ internal static class FinishOffLevelContactSource
             foreach (FinishRoomCandidateSnapshot room in rooms)
             {
                 if (!roomCache.TryGet(room.ElementId, out var geometry, out _) || geometry is null) return null;
+                if (host is Wall && !wallPlanFilter.CanTouch(room.ElementId, geometry, item.Element.ElementId)) continue;
                 double largest = 0;
                 foreach (var side in probes.GroupBy(probe => probe.Side))
                 {

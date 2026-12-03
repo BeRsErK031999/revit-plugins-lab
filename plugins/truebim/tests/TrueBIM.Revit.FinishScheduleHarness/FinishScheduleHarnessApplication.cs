@@ -100,9 +100,15 @@ public sealed class FinishScheduleHarnessApplication : IExternalApplication
             room.get_Parameter(BuiltInParameter.ROOM_FINISH_FLOOR).Set("2,00\r\n10,00");
             transaction.Commit();
         }
+        string? testCase = Environment.GetEnvironmentVariable("TRUEBIM_FINISH_HARNESS_CASE");
+        if (testCase == "wall-plan-gap")
+        {
+            DuplicateRoomIdentifierChecks.Run(document, new TestLogger(Progress), Check, wallPlanGapOnly: true);
+            return;
+        }
         RoomIdentifierChecks.Run(document, new TestLogger(Progress), Check);
         DuplicateRoomIdentifierChecks.Run(document, new TestLogger(Progress), Check);
-        if (Environment.GetEnvironmentVariable("TRUEBIM_FINISH_HARNESS_CASE") == "room-identifiers") return;
+        if (testCase == "room-identifiers") return;
         FinishRoomScheduleBuilder builder = new(metadata, new TestLogger(Progress));
         FinishRoomSchedulePlan plan = Plan("Finish regression");
         Check(!new FilteredElementCollector(document).OfClass(typeof(ViewSchedule))

@@ -145,6 +145,23 @@ public sealed class FinishScheduleSettingsValidatorTests
         Assert.Contains(result.Issues, issue => issue.Code == "schedule_width.area.invalid");
     }
 
+    [Fact]
+    public void Validate_WithoutScheduleOnlyDescriptionWidthAffectsRoomOutput()
+    {
+        TestProfile profile = CreateProfile();
+        FinishScheduleSettings settings = profile.Settings with
+        {
+            CreateSchedule = false,
+            ScheduleName = string.Empty,
+            ColumnWidths = new FinishScheduleColumnWidths(0, 80, 0)
+        };
+        Assert.True(CreateValidator().Validate(settings, profile.Catalog, Categories).IsValid);
+
+        FinishScheduleSettings invalid = settings with { ColumnWidths = new FinishScheduleColumnWidths(0, 0, 0) };
+        Assert.Equal("schedule_width.description.invalid",
+            Assert.Single(CreateValidator().Validate(invalid, profile.Catalog, Categories).Issues).Code);
+    }
+
     private static FinishScheduleSettingsValidator CreateValidator()
     {
         return new FinishScheduleSettingsValidator(new ParameterCatalogMatcher());

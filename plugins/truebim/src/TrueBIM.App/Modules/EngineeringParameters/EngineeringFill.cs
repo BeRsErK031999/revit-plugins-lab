@@ -23,29 +23,43 @@ internal sealed class EngineeringFill(FillOptions options)
         if (tx.Start() != TransactionStatus.Started) throw new InvalidOperationException("Revit не начал запись.");
         foreach (Element element in elements)
         {
+            if (element is PipeInsulation pipeInsulation)
+            {
+                FillPipeInsulation(pipeInsulation);
+                continue;
+            }
             if (options.Size is { } size && element is Pipe or Duct or FamilyInstance)
                 Field(element, size.Label, () => WriteSize(element, size));
-            if (options.Dimensions && element is Pipe or Duct or PipeInsulation)
+            if (options.Dimensions && element is Pipe or Duct)
                 Numeric(element, Linear, Quantity.Metres, () => EngineeringRules.LengthMetres(
                     LengthM(element), element is Pipe ? options.PipeReserve : 1));
-            if (options.Dimensions && element is PipeInsulation insulation)
-            {
-                Numeric(element, Diameter, Quantity.Millimetres, () => EngineeringUnits.InsulationDiameter(element));
-                Numeric(element, Wall, Quantity.Millimetres, () => insulation.Thickness * 304.8);
-            }
             if (options.Mass && element is Pipe pipe)
                 Numeric(element, Mass, Quantity.MassPerMetre, () => PipeMass(pipe));
-            if (options.Mass && element is PipeInsulation)
-                Numeric(element, Mass, Quantity.MassPerMetre, () => EngineeringRules.InsulationMass(
-                    EngineeringUnits.NonNegative(element.get_Parameter(BuiltInParameter.RBS_INSULATION_LINING_VOLUME), "Объём")
-                        * 0.3048 * 0.3048 * 0.3048, LengthM(element)));
-            if (options.Area && element is DuctInsulation)
+            if (options.Area && element is DuctInsulation ductInsulation)
                 Numeric(element, Area, Quantity.SquareMetres, () => EngineeringRules.Round(
-                    EngineeringUnits.NonNegative(element.get_Parameter(BuiltInParameter.RBS_CURVE_SURFACE_AREA)
-                        ?? element.get_Parameter(BuiltInParameter.HOST_AREA_COMPUTED), "Площадь") * 0.3048 * 0.3048, 2));
+                    DuctInsulationArea.SquareFeet(ductInsulation) * 0.3048 * 0.3048, 2));
         }
         if (tx.Commit() != TransactionStatus.Committed)
             throw new InvalidOperationException("Revit не подтвердил запись параметров.");
+    }
+
+    private void FillPipeInsulation(PipeInsulation insulation)
+    {
+        if (!options.Dimensions && !options.Mass) return;
+        bool onFitting = insulation.Document.GetElement(insulation.HostElementId)?.Category?.Id
+            == new ElementId(BuiltInCategory.OST_PipeFitting);
+        if (options.Dimensions)
+        {
+            Numeric(insulation, Linear, Quantity.Metres,
+                () => onFitting ? 0 : EngineeringRules.LengthMetres(LengthM(insulation), 1));
+            Numeric(insulation, Diameter, Quantity.Millimetres,
+                () => onFitting ? 0 : EngineeringUnits.InsulationDiameter(insulation));
+            Numeric(insulation, Wall, Quantity.Millimetres, () => onFitting ? 0 : insulation.Thickness * 304.8);
+        }
+        if (options.Mass)
+            Numeric(insulation, Mass, Quantity.MassPerMetre, () => onFitting ? 0 : EngineeringRules.InsulationMass(
+                EngineeringUnits.NonNegative(insulation.get_Parameter(BuiltInParameter.RBS_INSULATION_LINING_VOLUME), "Объём")
+                    * 0.3048 * 0.3048 * 0.3048, LengthM(insulation)));
     }
 
     private static double LengthM(Element e) =>
