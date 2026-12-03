@@ -28,6 +28,8 @@ internal static class EngineeringUnits
     private static bool Accepts(Parameter p, Unit unit) => UnitUtils.IsValidDisplayUnit(p.Definition.UnitType, unit);
     private static bool IsNumber(Parameter p) => p.Definition.ParameterType == ParameterType.Number;
 #endif
+    internal static bool IsArea(Parameter p) => p.StorageType == StorageType.Double && Accepts(p, M2);
+
     public static double ForWrite(Parameter p, double metric, Quantity quantity)
     {
         if (p.StorageType != StorageType.Double || double.IsNaN(metric) || double.IsInfinity(metric))

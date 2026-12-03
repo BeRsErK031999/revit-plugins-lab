@@ -189,9 +189,9 @@ public sealed class FinishScheduleReportBuilder
                 + $"изменений {preview.OwnershipPlan.Changes.Count}; "
                 + $"без изменений {preview.OwnershipPlan.UnchangedCount}; "
                 + $"заблокировано {preview.OwnershipPlan.BlockedCount}.");
-        report.AppendLine(
-            $"Спецификация: {preview.Schedule.Plan?.ScheduleName ?? "не определена"}; "
-                + $"действие {preview.Schedule.Action}.");
+        report.AppendLine(preview.Schedule.Action == FinishRoomScheduleAction.Skipped
+            ? "Создание спецификации отключено."
+            : $"Спецификация: {preview.Schedule.Plan?.ScheduleName ?? "не определена"}; действие {preview.Schedule.Action}.");
     }
 
     private static void AppendPerformance(

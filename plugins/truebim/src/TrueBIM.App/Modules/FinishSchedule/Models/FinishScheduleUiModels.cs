@@ -57,7 +57,7 @@ public sealed record FinishScheduleLaunchState(
         return new FinishScheduleLaunchState(
             IsConfigurationValid: true,
             CanGenerate: true,
-            StatusText: "Настройки совместимы. Можно сформировать новую версию ведомости отделки.",
-            GenerateToolTip: "Рассчитать отделку, записать изменившиеся параметры и создать новую версию ведомости с сохранением прежних данных.");
+            StatusText: "Настройки совместимы. Можно выполнить расчёт.",
+            GenerateToolTip: "Рассчитать отделку и записать результат с выбранными настройками.");
     }
 }

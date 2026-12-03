@@ -17,16 +17,16 @@
                   ToolTip="Общий или проектный текстовый параметр экземпляра"
                   IsEnabled="{Binding IsChecked, ElementName=SizeBox}"/>
         <CheckBox x:Name="DimensionBox" Content="Длину, толщину и диаметр" IsChecked="True"
-                  ToolTip="Длина — трубы, воздуховоды и изоляция труб. Толщина и диаметр — изоляция труб."/>
+                  ToolTip="Длина — трубы, воздуховоды и изоляция труб. Толщина и диаметр — изоляция труб. На соединительных деталях труб все три поля изоляции заполняются нулём."/>
         <StackPanel Orientation="Horizontal" Margin="19,5,0,8" IsEnabled="{Binding IsChecked, ElementName=DimensionBox}">
             <TextBlock Text="Коэффициент запаса длины труб" VerticalAlignment="Center"/>
             <TextBox x:Name="ReserveBox" Text="1.1" Width="64" Margin="10,0,0,0" Padding="3,1"
                      ToolTip="Применяется к длине трубы перед округлением до 0,1 м."/>
         </StackPanel>
         <CheckBox x:Name="MassBox" Content="Массу" IsChecked="True" Margin="0,0,0,8"
-                  ToolTip="Масса на единицу длины труб и изоляции труб."/>
+                  ToolTip="Масса на единицу длины труб и изоляции труб. Для изоляции на соединительных деталях труб записывается 0."/>
         <CheckBox x:Name="AreaBox" Content="Площадь" IsChecked="True"
-                  ToolTip="Площадь поверхности изоляции воздуховодов."/>
+                  ToolTip="На фитинге воздуховода источник — его параметр «• Площадь поверхности». При отсутствии значения команда пропускает поле и показывает предупреждение после обработки."/>
         <TextBlock x:Name="ErrorText" TextWrapping="Wrap" Foreground="Firebrick" Margin="0,8,0,0"/>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
             <Button Content="Заполнить" IsDefault="True" Padding="14,4" Click="Run"/>

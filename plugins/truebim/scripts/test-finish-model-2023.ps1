@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string] $ModelPath,
     [ValidateRange(60, 1800)][int] $TimeoutSeconds = 600,
-    [switch] $AllowRunningRevit
+    [switch] $AllowRunningRevit,
+    [ValidateSet('all', 'optional-schedule')][string] $Case = 'all'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,12 +30,14 @@ $assembly = [Security.SecurityElement]::Escape((Join-Path $binaryRoot 'TrueBIM.R
 $manifest = '<?xml version="1.0" encoding="utf-8"?><RevitAddIns><AddIn Type="Application"><Name>TrueBIM Finish Regression</Name><Assembly>' + $assembly + '</Assembly><AddInId>96CA279B-0CB2-4D58-90F6-FEF27B615690</AddInId><FullClassName>TrueBIM.Revit.FinishScheduleHarness.FinishScheduleHarnessApplication</FullClassName><VendorId>TRBM</VendorId><VendorDescription>TrueBIM isolated regression test</VendorDescription></AddIn></RevitAddIns>'
 $previousReport = $env:TRUEBIM_FINISH_HARNESS_REPORT
 $previousModel = $env:TRUEBIM_FINISH_HARNESS_MODEL
+$previousCase = $env:TRUEBIM_FINISH_HARNESS_CASE
 $regressionProcess = $null
 $completedSuccessfully = $false
 try {
     [IO.File]::WriteAllText($manifestPath, $manifest, [Text.UTF8Encoding]::new($false))
     $env:TRUEBIM_FINISH_HARNESS_REPORT = $reportPath
     $env:TRUEBIM_FINISH_HARNESS_MODEL = $copyPath
+    $env:TRUEBIM_FINISH_HARNESS_CASE = $Case
     $regressionProcess = Start-Process -FilePath 'C:\Program Files\Autodesk\Revit 2023\Revit.exe' -ArgumentList '/language ENU' -WindowStyle Hidden -PassThru
     [pscustomobject]@{ ProcessId=$regressionProcess.Id; Manifest=$manifestPath; Report=$reportPath; Copy=$copyPath } |
         ConvertTo-Json | Set-Content (Join-Path $reportRoot 'active-harness.json')
@@ -63,4 +66,5 @@ finally {
     if (Test-Path -LiteralPath $manifestPath) { Remove-Item -LiteralPath $manifestPath -Force }
     $env:TRUEBIM_FINISH_HARNESS_REPORT = $previousReport
     $env:TRUEBIM_FINISH_HARNESS_MODEL = $previousModel
+    $env:TRUEBIM_FINISH_HARNESS_CASE = $previousCase
 }
