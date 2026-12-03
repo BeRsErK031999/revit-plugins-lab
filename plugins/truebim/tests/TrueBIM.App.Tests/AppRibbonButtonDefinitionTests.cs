@@ -339,7 +339,7 @@ public sealed class AppRibbonButtonDefinitionTests
         Dictionary<string, int> maxButtonCountByPanel = new(StringComparer.Ordinal)
         {
             [TrueBimRibbon.QuickAccessPanelName] = 3,
-            [TrueBimRibbon.BimViewsPanelName] = 4,
+            [TrueBimRibbon.BimViewsPanelName] = 5,
             [TrueBimRibbon.ToolsPanelName] = 4,
             [TrueBimRibbon.HelpPanelName] = 2
         };
@@ -393,9 +393,32 @@ public sealed class AppRibbonButtonDefinitionTests
         Assert.Equal(new[] { TrueBimRibbon.QuickAccessPanelName, TrueBimRibbon.BimViewsPanelName, TrueBimRibbon.HelpPanelName }, stacks.Select(panel => panel.Name));
         foreach (TrueBimRibbonPanelDefinition stack in stacks)
         {
-            Assert.Equal(stack.Name == TrueBimRibbon.BimViewsPanelName ? 4 : stack.Name == TrueBimRibbon.HelpPanelName ? 2 : 3, stack.Buttons.Count);
+            Assert.Equal(stack.Name == TrueBimRibbon.BimViewsPanelName ? 5 : stack.Name == TrueBimRibbon.HelpPanelName ? 2 : 3, stack.Buttons.Count);
             Assert.All(stack.Buttons, button => Assert.DoesNotContain('\n', button.Text));
         }
+    }
+
+    [Fact]
+    public void CurtainWallElevations_IsSeparateButtonImmediatelyAfterOpeningViews()
+    {
+        var panel = Assert.Single(TrueBimRibbon.Panels, p => p.Name == TrueBimRibbon.BimViewsPanelName);
+        Assert.Equal(new[]
+        {
+            "TrueBIM_ViewVisibility",
+            "TrueBIM_SelectionBox",
+            "TrueBIM_DatumExtents",
+            "TrueBIM_OpeningViews",
+            "TrueBIM_CurtainWallElevations"
+        }, panel.Buttons.Select(b => b.Name));
+        Assert.True(panel.IsStacked);
+        var openings = panel.Buttons[3];
+        Assert.True(openings.IsPulldown);
+        var curtains = Assert.Single(TrueBimRibbon.Buttons, b => b.Name == "TrueBIM_CurtainWallElevations");
+        Assert.Equal("Схемы витражей", curtains.Text);
+        Assert.Equal(TrueBimRibbon.BimViewsPanelName, curtains.PanelName);
+        Assert.Equal($"TrueBIM.App.Commands.{nameof(CurtainWallElevationsCommand)}", curtains.CommandClassName);
+        Assert.False(curtains.IsPulldown);
+        Assert.Empty(curtains.Items);
     }
 
     [Fact]
