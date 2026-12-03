@@ -47,6 +47,13 @@ internal sealed record OpeningPier(XYZ First, XYZ Second, CurveLoop FirstOutline
                 if (Projection(first, q) is XYZ onFirst) Consider(onFirst, q);
             }
             if (first is Line && second is Line) continue;
+            // Revit may omit the interior normal of a bounded line and a semicircle.
+            if (first is Line firstLine && second is Arc secondArc &&
+                Projection(firstLine, secondArc.Center) is XYZ onFirstLine && Projection(secondArc, onFirstLine) is XYZ onSecondArc)
+                Consider(onFirstLine, onSecondArc);
+            if (first is Arc firstArc && second is Line secondLine &&
+                Projection(secondLine, firstArc.Center) is XYZ onSecondLine && Projection(firstArc, onSecondLine) is XYZ onFirstArc)
+                Consider(onFirstArc, onSecondLine);
             try
             {
                 IList<ClosestPointsPairBetweenTwoCurves> pairs = new List<ClosestPointsPairBetweenTwoCurves>();

@@ -198,7 +198,7 @@ internal static class SlabOpeningService
                 checks.Add((new(bar, new List<XYZ[]> { detail.Points }), shape));
             }
             if (plan.Piers.Count > 0 || OpeningPierFrames.HasFrames(floor))
-                frames = OpeningPierFrames.Place(floor, g, o.FrameType, o.Cover * Mm, plan.Piers, warnings);
+                frames = OpeningPierFrames.Place(floor, g, o, plan.Piers, warnings);
             Commit(tx);
         }
         var shifted = checks.Where(c => !c.Check.Matches()).ToList();

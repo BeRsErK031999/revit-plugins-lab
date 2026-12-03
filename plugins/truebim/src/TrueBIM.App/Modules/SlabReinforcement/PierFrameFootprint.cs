@@ -42,9 +42,17 @@ internal sealed class PierFrameFootprint : IDisposable
     internal (double Left, double Right) Gaps(XYZ move)
     {
         // Moving the two reveals in the opposite direction leaves the bar silhouettes reusable.
-        var transform = Transform.CreateTranslation(-move);
-        return (Gap(CurveLoop.CreateViaTransform(pier.FirstOutline, transform)),
-                Gap(CurveLoop.CreateViaTransform(pier.SecondOutline, transform)));
+        using var transform = Transform.CreateTranslation(-move);
+        using var left = CurveLoop.CreateViaTransform(pier.FirstOutline, transform);
+        using var right = CurveLoop.CreateViaTransform(pier.SecondOutline, transform);
+        return (Gap(left), Gap(right));
+    }
+
+    internal (double Min, double Max) TransverseRange(SlabGeometry g)
+    {
+        var range = g.Range(across, outlines.SelectMany(l => l));
+        double center = g.Coord(pier.Center, across);
+        return (range.Min - center, range.Max - center);
     }
 
     private double Gap(CurveLoop hole)
@@ -82,7 +90,7 @@ internal sealed class PierFrameFootprint : IDisposable
         return true;
     }
 
-    internal XYZ Center(SlabGeometry g, XYZ along)
+    internal XYZ Center(SlabGeometry g, XYZ along, double middle)
     {
         var edges = outlines.SelectMany(loop => loop).ToList();
         double Offset(XYZ axis)
@@ -90,7 +98,7 @@ internal sealed class PierFrameFootprint : IDisposable
             var span = g.Range(axis, edges);
             return g.Coord(pier.Center, axis) - (span.Min + span.Max) / 2;
         }
-        XYZ initial = across * Offset(across) + along * Offset(along);
+        XYZ initial = across * Offset(across) + along * (Offset(along) + middle);
         // For parallel, overlapping reveals this already gives equal surface clearances.
         // For a circle or a corner the closest point can be away from the narrowest section.
         double low = -pier.Width / 2, high = pier.Width / 2, offset = 0;

@@ -31,10 +31,14 @@ internal sealed class SlabOpeningWindow : TrueBimWindow
             Row(body, "Между осями стержней b, мм", b);
         }
         Row(body, "Защитный слой у торцов и отверстий, мм", cover);
+        bool needsAnchors = needsBars || pierCount > 0;
+        if (needsAnchors)
+        {
+            Row(body, "Rs арматуры, МПа", rs);
+            Row(body, "Rbt бетона с учётом условий работы, МПа", rbt);
+        }
         var barPanel = new StackPanel();
         if (needsBars) body.Children.Add(barPanel);
-        Row(barPanel, "Rs арматуры, МПа", rs);
-        Row(barPanel, "Rbt бетона с учётом условий работы, МПа", rbt);
         barPanel.Children.Add(new TextBlock { Text = "Фоновые стержни · диаметр и расстояние до оси от соответствующей грани плиты",
             FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,12,0,6) });
         var grid = new Grid(); barPanel.Children.Add(grid);
@@ -70,14 +74,15 @@ internal sealed class SlabOpeningWindow : TrueBimWindow
         if (pierCount > 0)
         {
             var symbols = new FilteredElementCollector(floor.Document).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>()
-                .Where(s => s.Family.FamilyPlacementType == FamilyPlacementType.WorkPlaneBased && !s.Family.IsInPlace)
+                .Where(OpeningPierFrames.IsMetreType)
                 .OrderByDescending(s => s.FamilyName.IndexOf("каркас", StringComparison.OrdinalIgnoreCase) >= 0)
                 .ThenBy(s => s.FamilyName).ThenBy(s => s.Name)
                 .Select(s => new { Symbol = s, Name = s.FamilyName + " · " + s.Name }).ToList();
             frame.ItemsSource = symbols;
             var previous = OpeningPierFrames.PreviousDefault(floor);
             if (previous != null) frame.SelectedItem = symbols.FirstOrDefault(s => s.Symbol.Id == previous.Id);
-            Row(body, $"Каркас в перешейках < 150 мм ({pierCount})", frame);
+            Row(body, $"Погонный каркас в перешейках < 150 мм ({pierCount})", frame);
+            if (symbols.Count == 0) body.Children.Add(new TextBlock { Text = "Загрузите семейство погонного каркаса, например «(Сборка) Каркас • 201п».", TextWrapping = TextWrapping.Wrap });
         }
         var error = new TextBlock { Foreground = System.Windows.Media.Brushes.DarkRed, TextWrapping = TextWrapping.Wrap };
         body.Children.Add(error);
@@ -93,7 +98,7 @@ internal sealed class SlabOpeningWindow : TrueBimWindow
                 if (pierCount > 0 && frame.SelectedValue == null)
                     throw new InvalidOperationException("Выберите семейство и тип каркаса для перешейков.");
                 Settings = new OpeningSettings(needsBars ? Read(a) : 0, needsBars ? Read(b) : 0, Read(cover),
-                    needsBars ? Read(rs) : 0, needsBars ? Read(rbt) : 0, layers.Select(read => read()).ToArray())
+                    needsAnchors ? Read(rs) : 0, needsAnchors ? Read(rbt) : 0, layers.Select(read => read()).ToArray())
                     { FrameType = frame.SelectedValue as FamilySymbol };
                 DialogResult = true;
             }

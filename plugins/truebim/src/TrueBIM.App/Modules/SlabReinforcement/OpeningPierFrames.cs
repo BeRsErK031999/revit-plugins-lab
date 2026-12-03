@@ -9,6 +9,13 @@ internal static class OpeningPierFrames
 {
     private static readonly Guid SchemaId = new("A38F3AC7-F91B-4A01-8DDA-60F90DB59205");
     private const string Host = "SlabUniqueId", Pair = "OpeningPair", DefaultType = "DefaultType";
+    private static readonly Guid ByLength = new("6983869e-6c04-47b4-9823-7c33e90575a5");
+    private static readonly Guid InstanceLength = new("28a4b6e8-067a-4dec-9956-6f954a30a774");
+    private const double Cover = 20 * Mm;
+
+    internal static bool IsMetreType(FamilySymbol type) =>
+        type.Family.FamilyPlacementType == FamilyPlacementType.WorkPlaneBased && !type.Family.IsInPlace &&
+        type.get_Parameter(ByLength)?.AsInteger() == 1;
 
     private static List<FamilyInstance> Existing(Floor floor) =>
         SlabReinforcementService.Tagged(floor, SchemaId).OfType<FamilyInstance>().ToList();
@@ -41,12 +48,14 @@ internal static class OpeningPierFrames
         frame.SetEntity(entity);
     }
 
-    internal static int Place(Floor floor, SlabGeometry g, FamilySymbol? selected, double cover,
+    internal static int Place(Floor floor, SlabGeometry g, OpeningSettings settings,
         List<(string Source, OpeningPier Pier)> piers, List<string> warnings)
     {
         var doc = floor.Document;
         var old = Existing(floor);
         var reference = HostObjectUtils.GetTopFaces(floor).Single();
+        var selected = settings.FrameType;
+        var concrete = new Lazy<Solid>(() => SlabBands.CoveredSolid(g, Cover));
         int count = 0;
         foreach (var (source, pier) in piers)
         {
@@ -56,7 +65,8 @@ internal static class OpeningPierFrames
                 .OrderBy(f => g.OnTop(((LocationPoint)f.Location).Point).DistanceTo(pier.Center)).FirstOrDefault();
             if (previous != null) old.Remove(previous);
             var previousId = previous?.Id;
-            var symbol = previous != null && previous.Symbol.UniqueId != Value(previous, DefaultType) ? previous.Symbol : selected;
+            var symbol = previous != null && previous.Symbol.UniqueId != Value(previous, DefaultType) && IsMetreType(previous.Symbol)
+                ? previous.Symbol : selected;
             string location = $"Перешеек {pier.Width / Mm:F1} мм, центр ({g.Coord(pier.Center, g.X) / Mm:F0}, {g.Coord(pier.Center, g.Y) / Mm:F0}) мм";
             using var tx = new SubTransaction(doc);
             tx.Start();
@@ -64,8 +74,7 @@ internal static class OpeningPierFrames
             {
                 if (previous != null && (previous.Pinned || previous.GroupId != ElementId.InvalidElementId))
                     throw new InvalidOperationException("Прежний каркас закреплён или входит в группу.");
-                double vertical = Math.Max(cover, 20 * Mm);
-                if (g.Thickness <= 2 * vertical) throw new ClearanceException("По толщине плиты не обеспечивается защитный слой.");
+                if (!IsMetreType(symbol)) throw new InvalidOperationException("Выберите тип каркаса с учётом в погонных метрах.");
                 XYZ across = (pier.Second - pier.First).Normalize(), along = g.N.CrossProduct(across);
                 if (!symbol.IsActive) { symbol.Activate(); doc.Regenerate(); }
                 FamilyInstance frame;
@@ -77,6 +86,10 @@ internal static class OpeningPierFrames
                     frame = doc.Create.NewFamilyInstance(reference, pier.Center, along, symbol);
                 }
                 var geometry = new FrameGeometry(frame, g.N);
+                var availableHeight = g.Thickness - 2 * Cover;
+                double height = geometry.Span(g.N);
+                if (height > availableHeight + Tolerance)
+                    throw new ClearanceException($"Высота каркаса {height / Mm:F1} мм. В плите {g.Thickness / Mm:F1} мм при слое 20 мм сверху и снизу доступно {availableHeight / Mm:F1} мм.");
                 var origin = ((LocationPoint)frame.Location).Point;
                 var direction = geometry.LongAxis;
                 double angle = Math.Atan2(g.N.DotProduct(direction.CrossProduct(along)), direction.DotProduct(along));
@@ -88,33 +101,25 @@ internal static class OpeningPierFrames
                     geometry = new FrameGeometry(frame, g.N);
                 }
                 var offset = frame.get_Parameter(BuiltInParameter.INSTANCE_FREE_HOST_OFFSET_PARAM);
-                double dz = -g.Thickness + vertical - geometry.Vertices.Min(p => g.Coord(p, g.N));
+                double dz = -g.Thickness + Cover - geometry.Vertices.Min(p => g.Coord(p, g.N));
                 if (Math.Abs(dz) > Tolerance && (offset == null || offset.IsReadOnly || !offset.Set(offset.AsDouble() + dz)))
                     throw new InvalidOperationException("У типоразмера недоступно смещение по высоте.");
-                geometry = new FrameGeometry(frame, g.N);
-                XYZ shift;
-                using (var footprint = new PierFrameFootprint(geometry.Solids, g, pier))
-                    shift = footprint.Center(g, along);
-                if (shift.GetLength() > Tolerance) ElementTransformUtils.MoveElement(doc, frame.Id, shift);
-                geometry = new FrameGeometry(frame, g.N);
-                using var positioned = new PierFrameFootprint(geometry.Solids, g, pier);
-                var gaps = positioned.Gaps(XYZ.Zero);
-                if (Math.Min(gaps.Left, gaps.Right) < 20 * Mm - 1e-8)
-                    throw new ClearanceException($"Зазоры до стержней {gaps.Left / Mm:F2} и {gaps.Right / Mm:F2} мм, требуется не менее 20 мм.");
-                if (Math.Abs(gaps.Left - gaps.Right) > Tolerance)
-                    throw new InvalidOperationException("Привязки семейства не позволяют уравнять зазоры до поверхностей стержней.");
-                if (geometry.Vertices.Any(p => g.Coord(p, g.N) > -vertical + Tolerance ||
-                    g.Coord(p, g.N) < -g.Thickness + vertical - Tolerance) || !positioned.FitsSlab(g, vertical))
-                    throw new ClearanceException("Не обеспечен защитный слой каркаса у границы бетона.");
+                double anchor = SlabLayoutRules.OpeningAnchor(geometry.LongDiameter / Mm, settings.Rs, settings.Rbt) * Mm;
+                var span = FitLength(frame, g, pier, along, across, anchor, concrete);
                 Remember(frame, floor, source, selected);
                 tx.Commit();
                 count++;
+                if (span.Trimmed)
+                    warnings.Add($"{location}. Каркас подрезан до {span.Length / Mm:F1} мм. Укорочение концов {(span.Start - span.RequestedStart) / Mm:F1} и {(span.RequestedEnd - span.End) / Mm:F1} мм, защитный слой 20 мм.");
             }
             catch (Exception ex) when (ex is InvalidOperationException || ex is Autodesk.Revit.Exceptions.InvalidOperationException ||
                 ex is Autodesk.Revit.Exceptions.ArgumentException)
             {
                 tx.RollBack();
                 if (ex is ClearanceException && previousId != null) doc.Delete(previousId);
+                // Rolling back a hosted family can invalidate the native geometry of its floor.
+                g = new SlabGeometry(floor, g.X);
+                reference = HostObjectUtils.GetTopFaces(floor).Single();
                 warnings.Add(location + $" · {symbol.FamilyName} / {symbol.Name}. {ex.Message}" +
                     (previousId != null && ex is not ClearanceException ? " Сохранён прежний каркас." : " Каркас пропущен."));
             }
@@ -130,11 +135,61 @@ internal static class OpeningPierFrames
 
     private sealed class ClearanceException(string message) : InvalidOperationException(message) { }
 
+    private static PierFrameSpan FitLength(FamilyInstance frame, SlabGeometry g, OpeningPier pier, XYZ along,
+        XYZ across, double anchor, Lazy<Solid> concrete)
+    {
+        var length = frame.get_Parameter(InstanceLength);
+        if (length == null || length.IsReadOnly || length.Definition.GetDataType() != SpecTypeId.Length)
+            throw new InvalidOperationException("У экземпляра недоступен параметр «• Сборка • Длина».");
+        var span = PierFrameSpan.Anchored(g, pier, along, anchor);
+        // A shorter family may redistribute its transverse bars and shift the balanced position.
+        // Recheck the regenerated solids before accepting either the full length or a trim.
+        for (int attempt = 0; ; attempt++)
+        {
+            if (Math.Abs(length.AsDouble() - span.Length) > Tolerance && !length.Set(span.Length))
+                throw new InvalidOperationException("Revit не принял расчётную длину каркаса.");
+            var geometry = new FrameGeometry(frame, g.N);
+            if (Math.Abs(geometry.Span(along) - span.Length) > Tolerance)
+                throw new InvalidOperationException("Фактическая длина стержней отличается от расчётной длины каркаса.");
+            XYZ shift;
+            using (var footprint = new PierFrameFootprint(geometry.Solids, g, pier))
+                shift = footprint.Center(g, along, span.Middle);
+            if (shift.GetLength() > Tolerance)
+            {
+                ElementTransformUtils.MoveElement(frame.Document, frame.Id, shift);
+                geometry = new FrameGeometry(frame, g.N);
+            }
+            if (geometry.Vertices.Any(p => g.Coord(p, g.N) > -Cover + Tolerance ||
+                g.Coord(p, g.N) < -g.Thickness + Cover - Tolerance))
+                throw new ClearanceException("Не обеспечен защитный слой по высоте каркаса.");
+            using var positioned = new PierFrameFootprint(geometry.Solids, g, pier);
+            var gaps = positioned.Gaps(XYZ.Zero);
+            if (Math.Abs(gaps.Left - gaps.Right) > Tolerance)
+                throw new InvalidOperationException("Привязки семейства не позволяют уравнять зазоры до поверхностей стержней.");
+            bool fitsPier = Math.Min(gaps.Left, gaps.Right) >= Cover - 1e-8;
+            if (fitsPier && positioned.FitsSlab(g, Cover)) return span;
+            if (attempt < 2)
+            {
+                var shorter = span.Trim(g, pier.Center, along, across, positioned.TransverseRange(g), concrete.Value);
+                if (shorter.Length > frame.Document.Application.ShortCurveTolerance && shorter.Length < span.Length - Tolerance)
+                {
+                    span = shorter;
+                    continue;
+                }
+            }
+            if (!fitsPier)
+                throw new ClearanceException($"Зазоры до стержней {gaps.Left / Mm:F2} и {gaps.Right / Mm:F2} мм, требуется не менее 20 мм.");
+            throw new ClearanceException("Не обеспечен защитный слой каркаса у границы бетона.");
+        }
+    }
+
     private sealed class FrameGeometry
     {
         internal List<Solid> Solids { get; } = new();
         internal List<XYZ> Vertices { get; } = new();
         internal XYZ LongAxis { get; }
+        internal double LongDiameter { get; }
+        internal double Span(XYZ axis) => Vertices.Max(p => p.DotProduct(axis)) - Vertices.Min(p => p.DotProduct(axis));
 
         internal FrameGeometry(FamilyInstance frame, XYZ normal)
         {
@@ -146,6 +201,8 @@ internal static class OpeningPierFrames
             if (longitudinal == null || !cylinders.Any(c => Math.Abs(c.Axis.DotProduct(normal)) > .99999))
                 throw new InvalidOperationException("В семействе не определены оси продольных и поперечных стержней плоского каркаса.");
             LongAxis = longitudinal.Axis;
+            LongDiameter = 2 * cylinders.Where(c => Math.Abs(c.Axis.DotProduct(LongAxis)) > .99999)
+                .Max(c => c.get_Radius(0).GetLength());
             foreach (var solid in Solids)
             foreach (Edge edge in solid.Edges) Vertices.AddRange(edge.Tessellate());
         }
