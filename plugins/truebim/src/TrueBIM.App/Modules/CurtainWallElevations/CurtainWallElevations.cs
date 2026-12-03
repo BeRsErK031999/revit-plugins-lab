@@ -304,9 +304,10 @@ internal static class CurtainService
                 double height = bb is null ? 0 : bb.Max.Z - bb.Min.Z;
                 bool hasView = existing.ContainsKey(w.UniqueId);
                 string? reason = Unsupported(w);
+                string groupLabel = w.GroupId != ElementId.InvalidElementId ? " (в группе)" : "";
                 if (reason is null && hasView && existing[w.UniqueId].Count != 1) reason = "Несколько связанных видов — проверьте вручную";
                 return new CurtainRow(id, w.UniqueId, mark, RevitElementIds.GetValue(levelId), level, w.WallType.Name,
-                    width * MmPerFoot, height * MmPerFoot, reason ?? (hasView ? "Готов к обновлению" : "Готов к созданию"), reason is null, !hasView && selection.Contains(w.Id),
+                    width * MmPerFoot, height * MmPerFoot, reason ?? ((hasView ? "Готов к обновлению" : "Готов к созданию") + groupLabel), reason is null, !hasView && selection.Contains(w.Id),
                     RevitElementIds.GetValue(w.GetTypeId()), hasView);
             }).OrderBy(r => r.Level).ThenBy(r => r.Mark).ThenBy(r => r.Id).ToList();
     }
@@ -376,7 +377,7 @@ internal static class CurtainService
                 var isolation = new HashSet<ElementId>(keep);
                 if (wall.CurtainGrid is CurtainGrid sourceGrid)
                     isolation.UnionWith(sourceGrid.GetUGridLineIds().Concat(sourceGrid.GetVGridLineIds()));
-                Isolate(doc, view, isolation);
+                Isolate(doc, view, isolation, wall.GroupId != ElementId.InvalidElementId);
                 doc.Regenerate();
                 var visible = new HashSet<ElementId>(new FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType().ToElementIds());
                 if (!keep.Any(id => id != wall.Id && visible.Contains(id)))
@@ -434,8 +435,10 @@ internal static class CurtainService
         if (wall.get_Parameter(BuiltInParameter.WALL_CROSS_SECTION)?.AsInteger() is int section && section != verticalCrossSection)
             return "Наклонный витраж";
 #endif
-        if (wall.GroupId != ElementId.InvalidElementId || wall.DesignOption is not null)
-            return "Группа / вариант: требуется отдельная проверка";
+        // Model group membership alone does not require modifying the group to create a section.
+        // Design options remain unsupported until their per-view visibility is handled explicitly.
+        if (wall.DesignOption is not null)
+            return "Вариант конструкции: требуется отдельная проверка";
         if (wall.CurtainGrid is null || wall.get_BoundingBox(null) is null) return "Нет геометрии";
         return null;
     }
@@ -520,12 +523,25 @@ internal static class CurtainService
         }
     }
 
-    private static void Isolate(Document doc, ViewSection view, HashSet<ElementId> keep)
+    private static void Isolate(Document doc, ViewSection view, HashSet<ElementId> keep, bool grouped)
     {
-        var other = new FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType()
-            .Where(e => !keep.Contains(e.Id) && e.CanBeHidden(view) && !e.IsHidden(view))
+        var visibleElements = new FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType().ToElements();
+        // Group containers cannot reliably be hidden as a single element. For a grouped target,
+        // never hide a container; hide only individual, non-target members on the new view.
+        var other = visibleElements
+            .Where(e => !keep.Contains(e.Id) && (!grouped || e is not Group) && e.CanBeHidden(view) && !e.IsHidden(view))
             .Select(e => e.Id).ToList();
         if (other.Count != 0) view.HideElements(other);
+        if (grouped)
+        {
+            doc.Regenerate();
+            var remaining = new FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType()
+                .Where(e => !keep.Contains(e.Id) && e is not Group && !e.IsHidden(view))
+                .Where(e => e is Wall || e is Mullion || e.Category?.Id == new ElementId(BuiltInCategory.OST_CurtainWallPanels))
+                .Select(e => e.Id).ToList();
+            if (remaining.Count > 0)
+                throw new InvalidOperationException("Не удалось изолировать витраж в группе: на виде остались посторонние стены или элементы витражей (" + remaining.Count + "). Вид не создан; группа не изменена.");
+        }
         foreach (BuiltInCategory key in new[] { BuiltInCategory.OST_Levels, BuiltInCategory.OST_Grids, BuiltInCategory.OST_Sections })
         {
             var id = new ElementId(key);
