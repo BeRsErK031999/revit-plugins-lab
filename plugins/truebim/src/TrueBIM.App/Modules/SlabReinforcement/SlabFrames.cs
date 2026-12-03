@@ -165,23 +165,27 @@ internal static class SlabFrames
     private static double Span(IEnumerable<XYZ> points, XYZ axis) => points.Max(p => p.DotProduct(axis)) - points.Min(p => p.DotProduct(axis));
     private static void CollectFrame(FamilyInstance family, List<XYZ> points)
     {
-        var geometry = family.get_Geometry(new Options { DetailLevel = ViewDetailLevel.Fine });
-        if (geometry != null)
-            CollectVertices(geometry, points);
-        foreach (var id in family.GetSubComponentIds())
-            if (family.Document.GetElement(id)is FamilyInstance child)
-                CollectFrame(child, points);
+        foreach (var solid in Solids(family))
+        foreach (Edge edge in solid.Edges) points.AddRange(edge.Tessellate());
     }
 
-    private static void CollectVertices(GeometryElement geometry, List<XYZ> points)
+    internal static IEnumerable<Solid> Solids(FamilyInstance family)
+    {
+        var geometry = family.get_Geometry(new Options { DetailLevel = ViewDetailLevel.Fine });
+        if (geometry != null)
+            foreach (var solid in Solids(geometry)) yield return solid;
+        foreach (var id in family.GetSubComponentIds())
+            if (family.Document.GetElement(id)is FamilyInstance child)
+                foreach (var solid in Solids(child)) yield return solid;
+    }
+
+    private static IEnumerable<Solid> Solids(GeometryElement geometry)
     {
         foreach (var item in geometry)
         {
             if (item is GeometryInstance gi)
-                CollectVertices(gi.GetInstanceGeometry(), points);
-            if (item is Solid s && s.Volume > 0)
-                foreach (Edge edge in s.Edges)
-                    points.AddRange(edge.Tessellate());
+                foreach (var solid in Solids(gi.GetInstanceGeometry())) yield return solid;
+            if (item is Solid s && s.Volume > 0) yield return s;
         }
     }
 }

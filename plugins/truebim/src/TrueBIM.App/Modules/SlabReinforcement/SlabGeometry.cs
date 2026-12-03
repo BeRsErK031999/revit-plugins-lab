@@ -106,6 +106,9 @@ internal sealed class SlabGeometry
     {
         boxes ??= Loops.SelectMany(l => l).Select(c =>
         {
+            // Freeform cutouts are physical obstacles even when they are ineligible for opening reinforcement.
+            if (c is not Line && c is not Arc)
+                return new EdgeBox(c, double.NegativeInfinity, double.PositiveInfinity, double.NegativeInfinity, double.PositiveInfinity);
             var horizontal = Range(X, new[] { c });
             var vertical = Range(Y, new[] { c });
             return new EdgeBox(c, horizontal.Min - Tolerance, horizontal.Max + Tolerance,
