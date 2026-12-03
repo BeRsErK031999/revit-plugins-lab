@@ -45,7 +45,7 @@ internal sealed class SlabOpeningPlan
     internal IEnumerable<OpeningBarRun> Runs(SlabGeometry g, int dir, OpeningSettings settings, double anchor)
     {
         XYZ axis = dir == 0 ? g.X : g.Y, cross = dir == 0 ? g.Y : g.X;
-        foreach (var row in OpeningLayout.Rows(boxGroups, dir == 1, settings.A, settings.B, anchor))
+        foreach (var row in OpeningLayout.ExteriorRows(boxGroups, dir == 1, settings.A, settings.B, anchor))
             yield return new(axis, cross, row);
         foreach (var corners in shaped)
         for (int i = 0; i < corners.Count; i++)
@@ -66,7 +66,7 @@ internal sealed class SlabOpeningPlan
             bool insetAtEnd = edge.CrossProduct(corners[(i + 2) % n] - end).DotProduct(g.N) > 0;
             foreach (double offset in new[] { settings.A, settings.A + settings.B })
                 yield return new(along, across, new(station + sign * offset, Math.Min(p,q), Math.Max(p,q)),
-                    p < q ? insetAtStart : insetAtEnd, p < q ? insetAtEnd : insetAtStart, true);
+                    p < q ? insetAtStart : insetAtEnd, p < q ? insetAtEnd : insetAtStart);
         }
     }
 }
