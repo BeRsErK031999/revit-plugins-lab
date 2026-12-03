@@ -8,6 +8,7 @@ namespace TrueBIM.App.Modules.SlabReinforcement;
 internal static class OpeningPierFrames
 {
     private static readonly Guid SchemaId = new("A38F3AC7-F91B-4A01-8DDA-60F90DB59205");
+    private static readonly Guid FloorChoiceId = new("FC9FB6A8-3EEE-4546-B2D1-8B116A2F0C1C");
     private const string Host = "SlabUniqueId", Pair = "OpeningPair", DefaultType = "DefaultType";
     private static readonly Guid ByLength = new("6983869e-6c04-47b4-9823-7c33e90575a5");
     private static readonly Guid InstanceLength = new("28a4b6e8-067a-4dec-9956-6f954a30a774");
@@ -24,8 +25,39 @@ internal static class OpeningPierFrames
 
     internal static FamilySymbol? PreviousDefault(Floor floor)
     {
+        var schema = Schema.Lookup(FloorChoiceId);
+        if (schema != null)
+        {
+            var choice = floor.GetEntity(schema);
+            if (choice.IsValid() && floor.Document.GetElement(choice.Get<ElementId>(DefaultType)) is FamilySymbol type)
+                return type;
+        }
+        // Older files only recorded the default type on successfully placed frames.
         var old = Existing(floor).FirstOrDefault();
         return old == null ? null : floor.Document.GetElement(Value(old, DefaultType)) as FamilySymbol;
+    }
+
+    private static void RememberFloorChoice(Floor floor, FamilySymbol selected, List<string> warnings)
+    {
+        var schema = Schema.Lookup(FloorChoiceId);
+        if (schema == null)
+        {
+            using var builder = new SchemaBuilder(FloorChoiceId);
+            builder.SetSchemaName("TrueBIMSlabPierFrameChoice");
+            builder.AddSimpleField(DefaultType, typeof(ElementId));
+            schema = builder.Finish();
+        }
+        var choice = floor.GetEntity(schema);
+        if (choice.IsValid() && choice.Get<ElementId>(DefaultType) == selected.Id) return;
+        var doc = floor.Document;
+        if (doc.IsWorkshared && WorksharingUtils.GetCheckoutStatus(doc, floor.Id) == CheckoutStatus.OwnedByOtherUser)
+        {
+            warnings.Add($"Выбор типа каркаса для плиты {floor.Id} не записан: плитой владеет другой пользователь.");
+            return;
+        }
+        var entity = new Entity(schema);
+        entity.Set(DefaultType, selected.Id);
+        floor.SetEntity(entity);
     }
 
     private static string Value(FamilyInstance frame, string field) =>
@@ -130,6 +162,7 @@ internal static class OpeningPierFrames
                 warnings.Add($"Каркас {obsolete.Id} закреплён или входит в группу. Проверьте прежний перешеек.");
             else doc.Delete(obsolete.Id);
         }
+        if (selected != null && piers.Count > 0) RememberFloorChoice(floor, selected, warnings);
         return count;
     }
 
