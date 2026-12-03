@@ -251,7 +251,7 @@ internal static class CurtainAnnotation
                 if (positions.Count == 0) return;
                 Optional(role, () =>
                 {
-                    var style = AxisStyle(doc);
+                    var style = AxisStyle(doc, warnings);
                     var chosen = new List<Candidate> { first };
                     foreach (double pos in positions)
                     {
@@ -369,30 +369,70 @@ internal static class CurtainAnnotation
         }
     }
 
-    private static GraphicsStyle AxisStyle(Document doc)
+    private static GraphicsStyle AxisStyle(Document doc, List<string> warnings)
     {
         const string styleName = "TrueBIM — Ось импоста";
-        const string patternName = "TrueBIM — Осевая 2-0.6-0.3-0.6";
+        const string patternName = "TrueBIM — Осевая 2-1-точка-1";
         var lines = doc.Settings.Categories.get_Item(BuiltInCategory.OST_Lines);
         foreach (Category sub in lines.SubCategories)
             if (sub.Name == styleName) return sub.GetGraphicsStyle(GraphicsStyleType.Projection);
-        var pattern = new FilteredElementCollector(doc).OfClass(typeof(LinePatternElement)).Cast<LinePatternElement>()
-            .FirstOrDefault(p => p.Name == patternName);
-        if (pattern is null)
+
+        // Creating a line pattern is a cosmetic operation, never a prerequisite for dimensions.
+        // Revit 2024 rejected the previous 0.3 mm dash / 0.6 mm space pattern.
+        // Try a proper dot (zero length) with larger spaces, then the already working 2/1 dash pattern.
+        GraphicsStyle MakeStyle(ElementId patternId)
         {
-            var lp = new LinePattern(patternName);
-            lp.SetSegments(new List<LinePatternSegment>
-            {
-                new(LinePatternSegmentType.Dash, 2 / Mm), new(LinePatternSegmentType.Space, 0.6 / Mm),
-                new(LinePatternSegmentType.Dash, 0.3 / Mm), new(LinePatternSegmentType.Space, 0.6 / Mm)
-            });
-            pattern = LinePatternElement.Create(doc, lp);
+            var category = doc.Settings.Categories.NewSubcategory(lines, styleName);
+            category.SetLinePatternId(patternId, GraphicsStyleType.Projection);
+            category.SetLineWeight(1, GraphicsStyleType.Projection);
+            category.LineColor = new Autodesk.Revit.DB.Color(0, 0, 0);
+            return category.GetGraphicsStyle(GraphicsStyleType.Projection);
         }
-        var category = doc.Settings.Categories.NewSubcategory(lines, styleName);
-        category.SetLinePatternId(pattern.Id, GraphicsStyleType.Projection);
-        category.SetLineWeight(1, GraphicsStyleType.Projection);
-        category.LineColor = new Autodesk.Revit.DB.Color(0, 0, 0);
-        return category.GetGraphicsStyle(GraphicsStyleType.Projection);
+
+        GraphicsStyle? TryPattern(string name, List<LinePatternSegment> segments)
+        {
+            using SubTransaction trial = new(doc);
+            try
+            {
+                if (trial.Start() != TransactionStatus.Started) throw new InvalidOperationException("Не начато создание стиля.");
+                var pattern = new FilteredElementCollector(doc).OfClass(typeof(LinePatternElement)).Cast<LinePatternElement>()
+                    .FirstOrDefault(p => p.Name == name);
+                if (pattern is null)
+                {
+                    var lp = new LinePattern(name);
+                    lp.SetSegments(segments);
+                    pattern = LinePatternElement.Create(doc, lp);
+                }
+                var style = MakeStyle(pattern.Id);
+                if (trial.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("Стиль не сохранён.");
+                return style;
+            }
+            catch
+            {
+                if (trial.GetStatus() == TransactionStatus.Started) trial.RollBack();
+                return null;
+            }
+        }
+
+        var axis = TryPattern(patternName, new List<LinePatternSegment>
+        {
+            new(LinePatternSegmentType.Dash, 2 / Mm), new(LinePatternSegmentType.Space, 1 / Mm),
+            new(LinePatternSegmentType.Dot, 0), new(LinePatternSegmentType.Space, 1 / Mm)
+        });
+        if (axis is not null) return axis;
+        axis = TryPattern(PatternName, new List<LinePatternSegment>
+        {
+            new(LinePatternSegmentType.Dash, 2 / Mm), new(LinePatternSegmentType.Space, 1 / Mm)
+        });
+        if (axis is not null)
+        {
+            warnings.Add("Для осей использован резервный штриховой стиль.");
+            return axis;
+        }
+        // Built-in solid pattern does not require creation of a custom LinePatternElement.
+        var solid = MakeStyle(LinePatternElement.GetSolidPatternId());
+        warnings.Add("Для осей использован резервный тонкий сплошной стиль.");
+        return solid;
     }
 
     private static GraphicsStyle OpeningStyle(Document doc)
