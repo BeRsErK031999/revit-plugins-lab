@@ -12,7 +12,7 @@ public sealed class NavisworksReport
     private readonly List<Entry> entries = [];
 
     private sealed record Entry(string Key, ClashItem Item, ClashStatus Status, string Comment);
-    private sealed record Endpoint(long? Id, string Source, string Description);
+    private sealed record Endpoint(long? Id, ClashElementInfo Info);
 
     private NavisworksReport(string path) => this.path = path;
 
@@ -36,13 +36,13 @@ public sealed class NavisworksReport
             string id = Field(result, "guid", "id");
             ClashItem item = new(id.Length > 0 ? id : name, name, first.Id, second.Id,
                 Coordinate(point, "x") * feet, Coordinate(point, "y") * feet, Coordinate(point, "z") * feet,
-                ReadStatus(result), ReadComment(result), first.Source, second.Source, source: Path.GetFileName(path))
+                ReadStatus(result), ReadComment(result), source: Path.GetFileName(path))
             {
                 CheckName = Field(test, "name"),
                 Level = Field(result, "gridlocation", "level"),
                 ImageReference = Field(result, "href", "image"),
-                Object1Description = first.Description,
-                Object2Description = second.Description,
+                ReportElement1 = first.Info,
+                ReportElement2 = second.Info,
                 CommentHistory = ReadHistory(result)
             };
             report.entries.Add(new Entry(Key(result), item, item.Status, item.Comment));
@@ -146,7 +146,7 @@ public sealed class NavisworksReport
 
     private static Endpoint ReadEndpoint(XElement? element)
     {
-        if (element == null) return new Endpoint(null, "", "");
+        if (element == null) return new Endpoint(null, new ClashElementInfo("", "", ""));
         List<string> path = element.Descendants().Where(e => Is(e, "node"))
             .Select(e => e.Value.Trim()).Where(v => v.Length > 0).ToList();
         string source = path.LastOrDefault(v => v.EndsWith(".rvt", StringComparison.OrdinalIgnoreCase)
@@ -167,8 +167,7 @@ public sealed class NavisworksReport
             if (source.Length == 0 && (key.EndsWith("source file", StringComparison.Ordinal) || key.EndsWith("исходный файл", StringComparison.Ordinal))) source = value;
         }
         if (name.Length == 0 && path.LastOrDefault() != source) name = path.LastOrDefault() ?? "";
-        string description = string.Join(" · ", new[] { name, type }.Where(s => s.Length > 0));
-        return new Endpoint(id, source, description);
+        return new Endpoint(id, new ClashElementInfo(name, type, source));
     }
 
     private static double? FeetPerUnit(string units) => units.Trim().ToLowerInvariant() switch

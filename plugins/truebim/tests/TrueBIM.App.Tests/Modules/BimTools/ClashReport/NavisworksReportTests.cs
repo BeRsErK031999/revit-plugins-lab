@@ -20,7 +20,8 @@ public sealed class NavisworksReportTests : IDisposable
                 <clashpoint><pos3f x="3.048" y="6.096" z="-0.3048"/></clashpoint>
                 <clashobjects><clashobject><pathlink><node>АР.nwc</node></pathlink>
                   <objectattribute><name>Element ID</name><value>1001</value></objectattribute>
-                  <objectattribute><name>Item Name</name><value>Стена</value></objectattribute></clashobject>
+                  <objectattribute><name>Item Name</name><value>Стена</value></objectattribute>
+                  <objectattribute><name>Item Type</name><value>Бетон · 200</value></objectattribute></clashobject>
                   <clashobject><pathlink><node>ИОС.nwc</node></pathlink>
                   <objectattribute><name>Код элемента</name><value>1001</value></objectattribute></clashobject></clashobjects>
                 <comments><comment id="1"><user>Автор</user><body>Проверить</body></comment></comments>
@@ -45,7 +46,8 @@ public sealed class NavisworksReportTests : IDisposable
         Assert.Equal(1001, row.ElementId2);
         Assert.Equal("АР.nwc", row.Element1SourceName);
         Assert.Equal("ИОС.nwc", row.Element2SourceName);
-        Assert.Equal("Стена", row.Object1Description);
+        Assert.Equal(new ClashElementInfo("Стена", "Бетон · 200", "АР.nwc"), row.Element1Info);
+        Assert.Equal(new ClashElementInfo("", "", "ИОС.nwc"), row.Element2Info);
         Assert.Equal(10, row.X!.Value, 8);
         Assert.Equal(20, row.Y!.Value, 8);
         Assert.Equal(-1, row.Z!.Value, 8);

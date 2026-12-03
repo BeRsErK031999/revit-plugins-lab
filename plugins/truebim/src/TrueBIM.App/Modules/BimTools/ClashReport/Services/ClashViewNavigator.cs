@@ -37,13 +37,56 @@ public sealed class ClashViewNavigator
             return new ClashNavigationResult(false, "Нет найденных элементов или координат для построения section box.", string.Empty, 0);
         }
 
+        bool isolate = profile.IsolateOnNavigate && pair.Count > 0;
+        List<ClashLinkPreview.Batch> previews = new();
+        string note = "";
+        if (isolate)
+        {
+            try
+            {
+                foreach (var endpoint in pair.Where(p => p.Link != null))
+                {
+                    var color = !profile.HighlightOnNavigate ? new RevitColor(165, 165, 165)
+                        : endpoint == pair[0] ? new RevitColor(220, 100, 75) : new RevitColor(90, 145, 210);
+                    var geometry = ClashLinkPreview.Build(endpoint, color);
+                    if (geometry.Count == 0)
+                    {
+                        isolate = false;
+                        previews.Clear();
+                        note = "Для элемента связи нет поверхностей. Показано окружение внутри рамки.";
+                        break;
+                    }
+                    previews.AddRange(geometry);
+                }
+                if (previews.Count > 0) ClashLinkPreview.Register(document);
+            }
+            catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException or InvalidOperationException or ArgumentException)
+            {
+                logger.Warning($"Clash link preview unavailable: {ex.Message}");
+                previews.Clear();
+                isolate = false;
+                note = "Revit не смог построить геометрию элемента связи. Показано окружение внутри рамки.";
+            }
+        }
+
         View3D? view = null;
         using (Transaction transaction = new(document, "TrueBIM: показать коллизию"))
         {
             transaction.Start();
             view = FindOrCreateView(document);
+            if (view.IsTemporaryHideIsolateActive())
+                view.DisableTemporaryViewMode(TemporaryViewMode.TemporaryHideIsolate);
             view.IsSectionBoxActive = true;
             view.SetSectionBox(sectionBox);
+
+            if (isolate)
+            {
+                document.Regenerate();
+                var visible = new FilteredElementCollector(document, view.Id)
+                    .OfCategory(BuiltInCategory.OST_SectionBox).ToElementIds().ToList();
+                visible.AddRange(pair.Where(p => p.Link == null).Select(p => p.Element.Id));
+                view.IsolateElementsTemporary(visible.Distinct().ToList());
+            }
 
             if (previousViewId == view.UniqueId)
                 foreach (var saved in previousOverrides.Where(p => document.GetElement(p.Key) != null))
@@ -71,7 +114,9 @@ public sealed class ClashViewNavigator
 
         try
         {
+            ClashLinkPreview.Set(view, sectionBox, previews);
             uiDocument.ActiveView = view;
+            uiDocument.RefreshActiveView();
             ClashElementResolver.Select(uiDocument, pair);
             uiDocument.GetOpenUIViews().FirstOrDefault(open => open.ViewId == view.Id)?.ZoomToFit();
         }
@@ -82,7 +127,10 @@ public sealed class ClashViewNavigator
         }
 
         logger.Info($"Clash '{item.ClashId}' focused in '{view.Name}' with {pair.Count} resolved elements.");
-        return new ClashNavigationResult(true, "Открыт 3D-вид с section box вокруг коллизии.", view.Name, pair.Count);
+        string message = note.Length > 0 ? note : isolate
+            ? $"В рамке изолировано элементов: {pair.Count}."
+            : "Открыта секущая рамка вокруг коллизии.";
+        return new ClashNavigationResult(true, message, view.Name, pair.Count);
     }
 
     private static View3D FindOrCreateView(Document document)

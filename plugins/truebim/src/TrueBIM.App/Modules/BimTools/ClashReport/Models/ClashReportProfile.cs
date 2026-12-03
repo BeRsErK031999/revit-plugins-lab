@@ -6,5 +6,7 @@ public sealed class ClashReportProfile
 
     public string LastImportPath { get; set; } = string.Empty;
 
+    public bool IsolateOnNavigate { get; set; } = true;
+
     public bool HighlightOnNavigate { get; set; } = true;
 }

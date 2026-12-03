@@ -51,6 +51,11 @@ public sealed class ClashReportWindow : TrueBimWindow
         IsChecked = true,
         ToolTip = "При переходе в 3D подсвечивать найденные элементы коллизии служебными overrides."
     };
+    private readonly CheckBox isolateInput = new()
+    {
+        Content = "Изолировать в 3D",
+        ToolTip = "При переходе показать только найденных участников внутри секущей рамки."
+    };
     private readonly TextBlock fileText = new();
     private readonly DataGrid clashGrid = new();
     private readonly DataGrid reportGrid = new();
@@ -115,6 +120,7 @@ public sealed class ClashReportWindow : TrueBimWindow
         profileNameInput.Text = profile.Name;
         currentImportPath = profile.LastImportPath;
         highlightInput.IsChecked = profile.HighlightOnNavigate;
+        isolateInput.IsChecked = profile.IsolateOnNavigate;
         UpdateFileText();
     }
 
@@ -183,10 +189,6 @@ public sealed class ClashReportWindow : TrueBimWindow
         importButton.Click += (_, _) => ImportFile();
         actions.Children.Add(importButton);
 
-        Button refreshButton = CreateButton("Проверить", TrueBimIcon.Preview, 115);
-        refreshButton.Click += (_, _) => ResolveRows();
-        actions.Children.Add(refreshButton);
-
         selectButton.Click += (_, _) => SelectSelectedClashElements(showDialogWhenMissing: true);
         actions.Children.Add(selectButton);
 
@@ -199,7 +201,6 @@ public sealed class ClashReportWindow : TrueBimWindow
         actions.Children.Add(CreateGuideButton());
 
         Button closeButton = CreateButton("Закрыть", TrueBimIcon.Close, 110);
-        closeButton.IsCancel = true;
         closeButton.Click += (_, _) => Close();
         actions.Children.Add(closeButton);
 
@@ -216,11 +217,13 @@ public sealed class ClashReportWindow : TrueBimWindow
         WpfGrid.SetColumn(fileText, 1);
         root.Children.Add(fileText);
 
-        highlightInput.Margin = new Thickness(12, 0, 6, 8);
-        highlightInput.VerticalAlignment = VerticalAlignment.Center;
-        WpfGrid.SetRow(highlightInput, 1);
-        WpfGrid.SetColumn(highlightInput, 2);
-        root.Children.Add(highlightInput);
+        StackPanel displayOptions = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 0, 8) };
+        highlightInput.Margin = new Thickness(0, 0, 10, 0);
+        displayOptions.Children.Add(highlightInput);
+        displayOptions.Children.Add(isolateInput);
+        WpfGrid.SetRow(displayOptions, 1);
+        WpfGrid.SetColumn(displayOptions, 2);
+        root.Children.Add(displayOptions);
         return root;
     }
 
@@ -323,15 +326,29 @@ public sealed class ClashReportWindow : TrueBimWindow
         clashGrid.CanUserAddRows = false;
         clashGrid.CanUserDeleteRows = false;
         clashGrid.IsReadOnly = false;
+        clashGrid.ClipboardCopyMode = DataGridClipboardCopyMode.ExcludeHeader;
         clashGrid.SelectionMode = DataGridSelectionMode.Extended;
         clashGrid.SelectionUnit = DataGridSelectionUnit.FullRow;
         clashGrid.ItemsSource = clashRows;
         clashGrid.Columns.Add(CreateTextColumn("Коллизия", nameof(ClashItem.Name), new DataGridLength(1, DataGridLengthUnitType.Star)));
-        clashGrid.Columns.Add(CreateTextColumn("Уровень", nameof(ClashItem.Level), 145));
         clashGrid.Columns.Add(CreateStatusColumn());
-        clashGrid.Columns.Add(CreateEditableTextColumn("Комментарий", nameof(ClashItem.Comment), 220));
-        clashGrid.Columns.Add(CreateTextColumn("Элемент 1", nameof(ClashItem.ElementId1Text), 95));
-        clashGrid.Columns.Add(CreateTextColumn("Элемент 2", nameof(ClashItem.ElementId2Text), 95));
+        var firstId = CreateIdColumn("ID 1", nameof(ClashItem.ElementId1Text));
+        var secondId = CreateIdColumn("ID 2", nameof(ClashItem.ElementId2Text));
+        var fileWidth = new DataGridLength(1, DataGridLengthUnitType.Star);
+        clashGrid.Columns.Add(firstId);
+        clashGrid.Columns.Add(CreateTextColumn("Документ 1", "Element1Info.Document", fileWidth));
+        clashGrid.Columns.Add(secondId);
+        clashGrid.Columns.Add(CreateTextColumn("Документ 2", "Element2Info.Document", fileWidth));
+        clashGrid.CopyingRowClipboardContent += (_, e) =>
+        {
+            if (clashGrid.SelectedItems.Count != 1 || (clashGrid.CurrentColumn != firstId && clashGrid.CurrentColumn != secondId))
+                return;
+            var column = clashGrid.CurrentColumn;
+            var item = (ClashItem)e.Item;
+            var id = new DataGridClipboardCellContent(item, column, column == firstId ? item.ElementId1Text : item.ElementId2Text);
+            e.ClipboardRowContent.Clear();
+            e.ClipboardRowContent.Add(id);
+        };
         clashGrid.Columns.Add(CreateTextColumn("Найдено", nameof(ClashItem.ResolvedDisplay), 82));
         clashGrid.Columns[0].MinWidth = 160;
         clashGrid.SelectionChanged += (_, _) =>
@@ -342,7 +359,7 @@ public sealed class ClashReportWindow : TrueBimWindow
         clashGrid.MouseDoubleClick += (_, e) =>
         {
             if (e.OriginalSource is DependencyObject origin && ItemsControl.ContainerFromElement(clashGrid, origin) is DataGridRow
-                && clashGrid.CurrentColumn?.IsReadOnly == true)
+                && clashGrid.CurrentColumn?.IsReadOnly == true && clashGrid.CurrentColumn != firstId && clashGrid.CurrentColumn != secondId)
                 NavigateToSelectedClash();
         };
 
@@ -410,6 +427,7 @@ public sealed class ClashReportWindow : TrueBimWindow
 
     private void ImportFileInRevitContext(string importPath)
     {
+        if (!IsVisible || !ActiveModel()) return;
         try
         {
             ClashImportResult result = importService.Import(importPath);
@@ -466,25 +484,6 @@ public sealed class ClashReportWindow : TrueBimWindow
         }
     }
 
-    private void ResolveRows()
-    {
-        UpdateStatus("Проверка элементов поставлена в очередь Revit.");
-        revitActions.Raise(ResolveRowsInRevitContext);
-    }
-
-    private void ResolveRowsInRevitContext()
-    {
-        CommitGridEdits();
-        elementResolver.Refresh(document);
-        foreach (ClashItem item in clashRows)
-        {
-            elementResolver.Resolve(document, item);
-        }
-
-        AddReport("Проверка", string.Empty, string.Empty, "OK", $"Обновлено строк: {clashRows.Count}.");
-        UpdateStatus();
-    }
-
     private void SelectSelectedClashElements(bool showDialogWhenMissing)
     {
         UpdateStatus("Выбор элементов поставлен в очередь Revit.");
@@ -509,7 +508,7 @@ public sealed class ClashReportWindow : TrueBimWindow
         var pair = elementResolver.ResolvePair(document, item);
         if (pair.Count == 0)
         {
-            string message = "Нет найденных ElementId для выбора. Нажмите «Проверить» или используйте строку с координатами для перехода в 3D.";
+            string message = "Нет найденных ElementId для выбора. Проверьте исходные документы и загрузку связей. Если в отчёте есть координаты, нажмите «Показать в 3D».";
             AddReport("Выбор", item.ClashId, item.Name, "Error", message);
             UpdateStatus();
             if (showDialogWhenMissing)
@@ -571,7 +570,7 @@ public sealed class ClashReportWindow : TrueBimWindow
                 ? result.Message
                 : $"{result.Message} Вид: {result.ViewName}, элементов: {result.SelectedElementCount}.");
 
-        UpdateStatus();
+        UpdateStatus(result.Message);
         if (!result.Succeeded)
         {
             TaskDialog("Отчёт коллизий", result.Message);
@@ -639,7 +638,8 @@ public sealed class ClashReportWindow : TrueBimWindow
         {
             Name = profileNameInput.Text,
             LastImportPath = currentImportPath,
-            HighlightOnNavigate = highlightInput.IsChecked == true
+            HighlightOnNavigate = highlightInput.IsChecked == true,
+            IsolateOnNavigate = isolateInput.IsChecked == true
         });
     }
 
@@ -672,8 +672,9 @@ public sealed class ClashReportWindow : TrueBimWindow
             || Contains(ClashStatuses.RussianName(item.Status), filter)
             || Contains(item.ElementId1Text, filter)
             || Contains(item.ElementId2Text, filter)
-            || Contains(item.Element1Name, filter)
-            || Contains(item.Element2Name, filter)
+            || Contains(item.Element1Info.Document, filter) || Contains(item.Element2Info.Document, filter)
+            || Contains(item.Element1Info.Name, filter) || Contains(item.Element2Info.Name, filter)
+            || Contains(item.Element1Info.Type, filter) || Contains(item.Element2Info.Type, filter)
             || Contains(item.PointText, filter)
             || Contains(item.StatusDisplay, filter)
             || Contains(item.Comment, filter)
@@ -777,17 +778,23 @@ public sealed class ClashReportWindow : TrueBimWindow
         };
     }
 
-    private static DataGridTextColumn CreateEditableTextColumn(string header, string bindingPath, double width)
+    private static DataGridTemplateColumn CreateIdColumn(string header, string bindingPath)
     {
-        return new DataGridTextColumn
+        var binding = new WpfBinding(bindingPath) { Mode = BindingMode.OneWay };
+        var text = new FrameworkElementFactory(typeof(TextBox));
+        text.SetBinding(TextBox.TextProperty, binding);
+        text.SetValue(TextBox.IsReadOnlyProperty, true);
+        text.SetValue(Control.BorderThicknessProperty, new Thickness(0));
+        text.SetValue(Control.BackgroundProperty, Brushes.Transparent);
+        text.SetValue(Control.PaddingProperty, new Thickness(2, 0, 0, 0));
+        return new DataGridTemplateColumn
         {
             Header = header,
-            Binding = new WpfBinding(bindingPath)
-            {
-                Mode = BindingMode.TwoWay,
-                UpdateSourceTrigger = UpdateSourceTrigger.LostFocus
-            },
-            Width = new DataGridLength(width)
+            IsReadOnly = true,
+            SortMemberPath = bindingPath,
+            ClipboardContentBinding = binding,
+            CellTemplate = new DataTemplate { VisualTree = text },
+            Width = 88
         };
     }
 
