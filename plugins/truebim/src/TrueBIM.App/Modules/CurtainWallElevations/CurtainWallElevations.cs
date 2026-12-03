@@ -1,13 +1,10 @@
-using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.ExtensibleStorage;
-using Autodesk.Revit.UI;
 using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
-using System.Windows.Interop;
 using TrueBIM.App.Services;
 using TrueBIM.App.Services.Logging;
 using WpfBinding = System.Windows.Data.Binding;
@@ -17,59 +14,6 @@ using Control = System.Windows.Controls.Control;
 using Button = System.Windows.Controls.Button;
 
 namespace TrueBIM.App.Modules.CurtainWallElevations;
-
-// Experimental command; shared ribbon integration is a separate coordinated change.
-[Transaction(TransactionMode.Manual)]
-public sealed class CurtainWallElevationsCommand : IExternalCommand
-{
-    private const string Caption = "Схемы витражей";
-
-    public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
-    {
-        FileTrueBimLogger logger = new(new TrueBimLogPaths());
-        try
-        {
-            UIDocument? ui = commandData.Application.ActiveUIDocument;
-            if (ui is null || ui.Document.IsFamilyDocument || ui.Document.IsReadOnly)
-            {
-                TaskDialog.Show(Caption, "Откройте редактируемый проект Revit.");
-                return Result.Cancelled;
-            }
-            Document doc = ui.Document;
-            var rows = CurtainService.Collect(doc, ui.Selection.GetElementIds());
-            var types = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType))
-                .Cast<ViewFamilyType>().Where(t => t.ViewFamily == ViewFamily.Section)
-                .OrderBy(t => t.Name)
-                .Select(t => new CurtainChoice(RevitElementIds.GetValue(t.Id), t.Name)).ToList();
-            if (rows.Count == 0 || types.Count == 0)
-            {
-                TaskDialog.Show(Caption, rows.Count == 0 ? "В проекте нет витражных стен." : "В проекте нет типа разреза.");
-                return Result.Cancelled;
-            }
-            var window = new CurtainWindow(rows, types);
-            new WindowInteropHelper(window).Owner = commandData.Application.MainWindowHandle;
-            if (window.ShowDialog() != true) return Result.Cancelled;
-            var report = CurtainService.Create(doc, window.SelectedRows, window.SectionTypeId,
-                window.ViewScale, window.Outside, window.MarginMm, logger);
-            var dialog = new TaskDialog(Caption)
-            {
-                MainInstruction = $"Создано: {report.Created}; пропущено: {report.Skipped}; ошибки: {report.Errors}.",
-                MainContent = string.Join("\n", report.Lines.Take(8)),
-                ExpandedContent = string.Join("\n", report.Lines.Take(100)),
-                FooterText = "Первая версия: виды без размеров и листов. Проверьте геометрию и видимость. Полный отчёт в логах."
-            };
-            dialog.Show();
-            return Result.Succeeded;
-        }
-        catch (Exception ex)
-        {
-            logger.Error("Curtain wall elevations command failed.", ex);
-            message = ex.Message;
-            TaskDialog.Show(Caption, $"Не удалось выполнить команду: {ex.Message}");
-            return Result.Failed;
-        }
-    }
-}
 
 public sealed class CurtainRow : INotifyPropertyChanged
 {
@@ -116,7 +60,7 @@ public static class CurtainNaming
 {
     public static string Build(string? mark, long id)
     {
-        string safe = string.IsNullOrWhiteSpace(mark) ? "Без марки" : mark.Trim();
+        string safe = string.IsNullOrWhiteSpace(mark) ? "Без марки" : mark!.Trim();
         const string forbidden = "\\/:{}[]|;<>?~`";
         safe = new string(safe.Select(c => forbidden.IndexOf(c) >= 0 || char.IsControl(c) ? '_' : c).ToArray());
         if (safe.Length > 100) safe = safe.Substring(0, 100);

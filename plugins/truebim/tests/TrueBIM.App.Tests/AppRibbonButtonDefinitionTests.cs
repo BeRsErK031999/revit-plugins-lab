@@ -1,5 +1,4 @@
 using TrueBIM.App.Commands;
-using TrueBIM.App.Modules.CurtainWallElevations;
 using TrueBIM.App.UI;
 using Xunit;
 
@@ -417,7 +416,7 @@ public sealed class AppRibbonButtonDefinitionTests
         var curtains = Assert.Single(TrueBimRibbon.Buttons, b => b.Name == "TrueBIM_CurtainWallElevations");
         Assert.Equal("Схемы витражей", curtains.Text);
         Assert.Equal(TrueBimRibbon.BimViewsPanelName, curtains.PanelName);
-        Assert.Equal($"TrueBIM.App.Modules.CurtainWallElevations.{nameof(CurtainWallElevationsCommand)}", curtains.CommandClassName);
+        Assert.Equal($"TrueBIM.App.Commands.{nameof(CurtainWallElevationsCommand)}", curtains.CommandClassName);
         Assert.False(curtains.IsPulldown);
         Assert.Empty(curtains.Items);
     }

@@ -1,5 +1,4 @@
 using TrueBIM.App.Commands;
-using TrueBIM.App.Modules.CurtainWallElevations;
 using TrueBIM.App.UI;
 
 namespace TrueBIM.App;
@@ -502,7 +501,7 @@ public static class TrueBimRibbon
             BimViewsPanelName,
             "TrueBIM_CurtainWallElevations",
             "Схемы витражей",
-            $"TrueBIM.App.Modules.CurtainWallElevations.{nameof(CurtainWallElevationsCommand)}",
+            $"TrueBIM.App.Commands.{nameof(CurtainWallElevationsCommand)}",
             TrueBimIcon.OpeningViews,
             "Создаёт индивидуальные виды прямолинейных витражей по маркам и уровням текущего проекта.",
             "Выберите экземпляры, масштаб, сторону и отступ. Одинаковые марки не объединяются. Первая версия создаёт модельные виды без размерных цепочек и размещения на листах."),
