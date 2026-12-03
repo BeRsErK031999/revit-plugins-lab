@@ -316,8 +316,13 @@ internal static class CurtainService
         if (wall.WallType.Kind != WallKind.Curtain) return "Не витраж";
         if (wall.Location is not LocationCurve lc || lc.Curve is not Line line || !line.IsBound
             || Math.Abs(line.Direction.Z) > 1e-6) return "Нужен прямолинейный витраж";
-#if REVIT2021_OR_GREATER
+#if REVIT2022_OR_GREATER
         if (wall.CrossSection != WallCrossSection.Vertical) return "Наклонный витраж";
+#elif REVIT2021_OR_GREATER
+        // Revit 2021 exposes the cross-section as an integer parameter.
+        const int verticalCrossSection = 1;
+        if (wall.get_Parameter(BuiltInParameter.WALL_CROSS_SECTION)?.AsInteger() is int section && section != verticalCrossSection)
+            return "Наклонный витраж";
 #endif
         if (wall.GroupId != ElementId.InvalidElementId || wall.DesignOption is not null)
             return "Группа / вариант: требуется отдельная проверка";
