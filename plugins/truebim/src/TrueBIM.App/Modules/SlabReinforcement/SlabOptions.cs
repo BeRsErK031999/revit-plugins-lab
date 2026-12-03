@@ -16,6 +16,7 @@ internal sealed class SlabOptions
     internal double? ManualLeg { get; }
     internal double Rbt { get; }
     internal double Rs { get; }
+    internal double BondFactor { get; init; } = 2.5;
     internal bool ReplaceManual { get; set; }
     internal bool PlaceFrames { get; set; }
     internal bool ReplaceFrames { get; set; }
@@ -78,7 +79,7 @@ internal sealed class SlabOptions
     {
         if (ManualLeg is double mm)
             return mm;
-        return SlabLayoutRules.LegLength(type.BarNominalDiameter / SlabGeometry.Mm, Rs, Rbt);
+        return SlabLayoutRules.LegLength(type.BarNominalDiameter / SlabGeometry.Mm, Rs, Rbt, BondFactor);
     }
 
     internal static bool IsBackground(Element? type)
