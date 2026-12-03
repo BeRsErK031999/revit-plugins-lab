@@ -1,0 +1,103 @@
+#if REVIT2024_OR_GREATER && NET48
+using Autodesk.Revit.DB;
+
+namespace TrueBIM.App.Modules.SlabReinforcement;
+
+internal sealed record SlabOpeningContour(CurveLoop Outline, string Source);
+
+internal static class SlabOpeningContours
+{
+    internal static List<SlabOpeningContour> Read(Floor floor, SlabGeometry g)
+    {
+        var result = new List<SlabOpeningContour>();
+        var bottomSides = new HashSet<int>(InnerLoops(g.Bottom)
+            .SelectMany(loop => loop.Edges.Select(e => Side(e, g.Bottom).Id)));
+        foreach (var loop in InnerLoops(g.Top))
+        {
+            var owners = new HashSet<ElementId>();
+            bool through = true;
+            foreach (var edge in loop.Edges)
+            {
+                var side = Side(edge, g.Top);
+                var cutters = Sources(floor, side);
+                if (cutters.Count == 0 || !ReachesBottom(floor, side, cutters, bottomSides, g))
+                {
+                    through = false;
+                    break;
+                }
+                owners.UnionWith(cutters);
+            }
+            if (through && IsRectangleOrCircle(loop.Outline))
+                result.Add(new(loop.Outline, string.Join("+", owners.Select(id => floor.Document.GetElement(id).UniqueId).OrderBy(s => s))));
+        }
+        return result;
+    }
+
+    private static bool IsRectangleOrCircle(CurveLoop outline)
+    {
+        var curves = outline.ToList();
+        if (curves[0] is Arc first)
+            return curves.All(c => c is Arc a && a.Center.DistanceTo(first.Center) <= SlabGeometry.Tolerance &&
+                Math.Abs(a.Radius - first.Radius) <= SlabGeometry.Tolerance) &&
+                Math.Abs(curves.Sum(c => c.Length) - 2 * Math.PI * first.Radius) <= SlabGeometry.Tolerance;
+
+        if (curves.Any(c => c is not Line)) return false;
+        // A side can consist of several collinear Revit edges, including across the loop seam.
+        var directions = curves.Cast<Line>().Select(l => l.Direction).ToList();
+        var sides = directions.Where((d, i) => !d.IsAlmostEqualTo(directions[(i + directions.Count - 1) % directions.Count], 1e-7)).ToList();
+        return sides.Count == 4 && Math.Abs(sides[0].DotProduct(sides[1])) < 1e-7 &&
+            sides[0].IsAlmostEqualTo(-sides[2], 1e-7) && sides[1].IsAlmostEqualTo(-sides[3], 1e-7);
+    }
+
+    private static IEnumerable<(List<Edge> Edges, CurveLoop Outline)> InnerLoops(PlanarFace face)
+    {
+        // On both faces the outer boundary follows the face normal counterclockwise.
+        foreach (EdgeArray array in face.EdgeLoops)
+        {
+            var edges = array.Cast<Edge>().ToList();
+            var loop = CurveLoop.Create(edges.Select(e => e.AsCurveFollowingFace(face)).ToList());
+            if (!loop.IsCounterclockwise(face.FaceNormal))
+                yield return (edges, loop);
+        }
+    }
+
+    private static Face Side(Edge edge, Face face) =>
+        edge.GetFace(0).Id == face.Id ? edge.GetFace(1) : edge.GetFace(0);
+
+    private static HashSet<ElementId> Sources(Floor floor, Face face)
+    {
+        var ids = new HashSet<ElementId>();
+        foreach (var id in floor.GetGeneratingElementIds(face))
+        {
+            var element = floor.Document.GetElement(id);
+            if (element is Sketch sketch) element = floor.Document.GetElement(sketch.OwnerId);
+            if (element is Opening || element is FamilyInstance family &&
+                family.Category?.Id.Value == (long)BuiltInCategory.OST_GenericModel)
+                ids.Add(element.Id);
+        }
+        return ids;
+    }
+
+    private static bool ReachesBottom(Floor floor, Face side, HashSet<ElementId> sources, HashSet<int> bottomSides, SlabGeometry g)
+    {
+        if (bottomSides.Contains(side.Id)) return true;
+        // A stepped cut or a layered slab can split the reveal into several faces.
+        var pending = new Queue<Face>();
+        var seen = new HashSet<int> { side.Id, g.Top.Id, g.Bottom.Id };
+        pending.Enqueue(side);
+        while (pending.Count > 0)
+        {
+            var face = pending.Dequeue();
+            foreach (EdgeArray loop in face.EdgeLoops)
+            foreach (Edge edge in loop)
+            {
+                var other = Side(edge, face);
+                if (!seen.Add(other.Id) || !Sources(floor, other).Overlaps(sources)) continue;
+                if (bottomSides.Contains(other.Id)) return true;
+                pending.Enqueue(other);
+            }
+        }
+        return false;
+    }
+}
+#endif

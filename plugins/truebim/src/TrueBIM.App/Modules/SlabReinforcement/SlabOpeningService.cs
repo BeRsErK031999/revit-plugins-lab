@@ -6,8 +6,14 @@ using static TrueBIM.App.Modules.SlabReinforcement.SlabGeometry;
 namespace TrueBIM.App.Modules.SlabReinforcement;
 
 internal sealed record OpeningLayer(double Diameter, double Depth);
-internal sealed record OpeningSettings(double A, double B, double Cover, double Rs, double Rbt, OpeningLayer[] Layers);
-internal sealed record OpeningResult(int Groups, int Straight, int Bends, int Replaced, List<string> Warnings);
+internal sealed record OpeningSettings(double A, double B, double Cover, double Rs, double Rbt, OpeningLayer[] Layers)
+{
+    internal FamilySymbol? FrameType { get; init; }
+}
+internal sealed record OpeningResult(int Groups, int Straight, int Bends, int Replaced, List<string> Warnings)
+{
+    internal int Frames { get; init; }
+}
 
 internal static class SlabOpeningService
 {
@@ -54,45 +60,15 @@ internal static class SlabOpeningService
         return layers;
     }
 
-    private static double Distance(CurveLoop a, CurveLoop b)
-    {
-        double best = double.MaxValue;
-        foreach (var first in a)
-            foreach (var second in b)
-            {
-                for (int i = 0; i < 2; i++)
-                    best = Math.Min(best, Math.Min(first.Distance(second.GetEndPoint(i)), second.Distance(first.GetEndPoint(i))));
-                if (best / Mm < 149.999) return best / Mm;
-                if (first is Line && second is Line) continue; // Disjoint planar line segments reach their minimum at an endpoint.
-                try
-                {
-                    // Revit 2024 requires an allocated result list even though its API declares this parameter as out.
-                    IList<ClosestPointsPairBetweenTwoCurves> closest = new List<ClosestPointsPairBetweenTwoCurves>();
-                    first.ComputeClosestPoints(second, true, true, false, out closest);
-                    foreach (var point in closest) best = Math.Min(best, point.Distance);
-                }
-                catch (Autodesk.Revit.Exceptions.InvalidOperationException)
-                {
-                    // Parallel/concentric curves have non-unique minima; their bounded endpoints were tested above.
-                }
-            }
-        return best / Mm;
-    }
-
     private sealed record Detail(RebarBarType Type, bool Bend, XYZ Normal, XYZ[] Points);
 
-    internal static OpeningResult Apply(Floor floor, SlabGeometry g, OpeningSettings o)
+    internal static OpeningResult Apply(Floor floor, SlabGeometry g, OpeningSettings o, SlabOpeningPlan plan)
     {
         var doc = floor.Document;
-        if (o.A <= 0 || o.B <= 0 || o.Cover <= 0 || o.Layers.Length != 4)
+        if (o.Cover <= 0 || plan.Groups.Count > 0 && (o.A <= 0 || o.B <= 0 || o.Layers.Length != 4))
             throw new InvalidOperationException("Проверьте размеры обрамления и данные четырёх слоёв.");
         var contours = g.Loops.OrderByDescending(l => GeometryCreationUtilities.CreateExtrusionGeometry(new[] { l }, g.N, 1).Volume).ToList();
-        var holes = contours.Skip(1).ToList();
-        var boxes = holes.Select(l => {
-            var x = g.Range(g.X, l); var y = g.Range(g.Y, l);
-            return new OpeningBox(x.Min / Mm, x.Max / Mm, y.Min / Mm, y.Max / Mm);
-        }).ToList();
-        var groups = OpeningLayout.Groups(boxes, (i, j) => Distance(holes[i], holes[j]));
+        var groups = plan.Groups;
         var old = SlabReinforcementService.Tagged(floor, SlabReinforcementService.OpeningSchemaId);
         var warnings = new List<string>();
         var details = new List<Detail>();
@@ -131,7 +107,7 @@ internal static class SlabOpeningService
             {
                 XYZ origin = g.Origin + cross * (row.Station * Mm);
                 XYZ Point(double along, int layer) => origin + axis * (along * Mm) - g.N * depths[layer];
-                var range = g.Range(axis);
+                var range = g.Range(axis, contours[0]);
                 double radius = bars.Max(t => t.BarModelDiameter) / 2;
                 if (!solids.TryGetValue(radius, out var solid))
                 {
@@ -185,9 +161,18 @@ internal static class SlabOpeningService
                 details.Add(new(type, true, axis.CrossProduct(g.N), points));
             }
         }
+        if (details.Count == 0 && warnings.Count > 0 && old.Count > 0)
+        {
+            warnings.Add("Новые стержни построить не удалось. Сохранено прежнее обрамление плиты.");
+            old.Clear();
+        }
         if (old.Any(e => e.Pinned || e.GroupId != ElementId.InvalidElementId))
             throw new InvalidOperationException("Существующее обрамление закреплено или входит в группу.");
-        if (details.Count == 0 && (old.Count == 0 || warnings.Count > 0)) return new(groups.Count, 0, 0, 0, warnings);
+        if (plan.Piers.Count > 0 && o.FrameType == null)
+            throw new InvalidOperationException("Выберите семейство и тип каркаса для перешейков.");
+        if (details.Count == 0 && plan.Piers.Count == 0 && old.Count == 0 && !OpeningPierFrames.HasFrames(floor))
+            return new(groups.Count, 0, 0, 0, warnings);
+        int frames = 0;
         using var group = new TransactionGroup(doc, "Обрамление отверстий плиты");
         group.Start();
         var checks = new List<(SlabEndCheck Check, RebarShape Shape)>();
@@ -212,6 +197,8 @@ internal static class SlabOpeningService
                 SlabReinforcementService.Tag(bar, schema, floor);
                 checks.Add((new(bar, new List<XYZ[]> { detail.Points }), shape));
             }
+            if (plan.Piers.Count > 0 || OpeningPierFrames.HasFrames(floor))
+                frames = OpeningPierFrames.Place(floor, g, o, plan.Piers, warnings);
             Commit(tx);
         }
         var shifted = checks.Where(c => !c.Check.Matches()).ToList();
@@ -227,7 +214,7 @@ internal static class SlabOpeningService
             if (wrong != null) throw new InvalidOperationException($"Привязки Revit изменили обрамляющий стержень {wrong.Bar.Id}. Операция отменена.");
         }
         group.Assimilate();
-        return new(groups.Count, details.Count(d => !d.Bend), details.Count(d => d.Bend), old.Count, warnings);
+        return new(groups.Count, details.Count(d => !d.Bend), details.Count(d => d.Bend), old.Count, warnings) { Frames = frames };
     }
 }
 #endif
