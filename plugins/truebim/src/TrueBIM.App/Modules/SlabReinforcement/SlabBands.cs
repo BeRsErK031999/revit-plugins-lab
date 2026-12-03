@@ -53,11 +53,15 @@ internal static class SlabBands
         }
     }
 
-    internal static Solid CoveredSolid(SlabGeometry g, double cover)
+    internal static Solid CoveredSolid(SlabGeometry g, double cover, double bottomOffset = 0, double height = 1)
     {
         var loops = g.Loops.OrderByDescending(loop => Area(loop, g.N)).ToList();
-        Solid Extrude(CurveLoop loop, bool outer) => GeometryCreationUtilities.CreateExtrusionGeometry(
-            new[] { Offset(loop, g.N, cover, outer) }, g.N, 1);
+        Solid Extrude(CurveLoop loop, bool outer)
+        {
+            var profile = Offset(loop, g.N, cover, outer);
+            if (bottomOffset != 0) profile.Transform(Transform.CreateTranslation(g.N * bottomOffset));
+            return GeometryCreationUtilities.CreateExtrusionGeometry(new[] { profile }, g.N, height);
+        }
         var solid = Extrude(loops[0], true);
         foreach (var hole in loops.Skip(1))
             solid = BooleanOperationsUtils.ExecuteBooleanOperation(solid, Extrude(hole, false), BooleanOperationsType.Difference);
