@@ -68,15 +68,23 @@ public sealed class CurtainNamingTests
     }
 
     [Fact]
-    public void TextOffsetUsesPaperScaleAndDoorSettingsAreExplicit()
+    public void TextOffsetUsesPaperScaleAndStyleSettingsRemainSelectable()
     {
         Assert.True(CurtainFormatOptions.NeedsTextOffset(65, 50));
         Assert.False(CurtainFormatOptions.NeedsTextOffset(400, 50));
-        Assert.False(new CurtainFormatOptions(false, 0, 0, 0, 0).DoorEnabled);
-        var o = new CurtainFormatOptions(true, 65, 65, 75, 150, 12, 13, " L ", "R", "Clear width");
-        Assert.True(o.DoorEnabled); Assert.Equal("L", o.DoorLeft);
-        Assert.Equal(12L, o.DimensionTypeId); Assert.Equal(13L, o.TextTypeId);
-        Assert.Equal(1950d, o.RequiredMarginMm(50));
+        var o = new CurtainFormatOptions(true, 65, 65, 75, 150, 12, 13);
+        Assert.Equal(12L, o.DimensionTypeId);
+        Assert.Equal(13L, o.TextTypeId);
+        Assert.Equal(1550d, o.RequiredMarginMm(50));
+    }
+
+    [Fact]
+    public void MullionAxesExcludePerimeterProfilesAndMergeCoincidentSegments()
+    {
+        Assert.False(CurtainFormatOptions.IsInteriorAxis(25, 0, 50, 0, 3270, 0.5));
+        Assert.False(CurtainFormatOptions.IsInteriorAxis(3245, 3220, 3270, 0, 3270, 0.5));
+        Assert.True(CurtainFormatOptions.IsInteriorAxis(1000, 975, 1025, 0, 3270, 0.5));
+        Assert.Equal(new[] { 1000d, 2300d }, CurtainFormatOptions.UniqueAxes(new[] { 2300d, 1000.04, 1000d }, 0.1));
     }
 
     [Fact]

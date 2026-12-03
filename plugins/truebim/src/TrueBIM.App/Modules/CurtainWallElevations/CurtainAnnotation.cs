@@ -6,29 +6,33 @@ namespace TrueBIM.App.Modules.CurtainWallElevations;
 
 public sealed class CurtainFormatOptions
 {
-    public CurtainFormatOptions(bool opening, double left, double right, double top, double bottom, long? dimensionType = null, long? textType = null,
-        string doorLeft = "", string doorRight = "", string doorWidth = "")
+    public CurtainFormatOptions(bool opening, double left, double right, double top, double bottom, long? dimensionType = null, long? textType = null)
     {
         if (new[] { left, right, top, bottom }.Any(x => !ValidGap(x))) throw new ArgumentOutOfRangeException(nameof(left));
         Opening = opening; Left = opening ? left : 0; Right = opening ? right : 0;
         Top = opening ? top : 0; Bottom = opening ? bottom : 0;
         DimensionTypeId = dimensionType; TextTypeId = textType;
-        DoorLeft = doorLeft.Trim(); DoorRight = doorRight.Trim(); DoorWidth = doorWidth.Trim();
     }
     public bool Opening { get; }
     public long? DimensionTypeId { get; }
     public long? TextTypeId { get; }
-    public string DoorLeft { get; }
-    public string DoorRight { get; }
-    public string DoorWidth { get; }
-    public bool DoorEnabled => DoorLeft.Length > 0 && DoorRight.Length > 0 && DoorWidth.Length > 0;
+    // All coordinates and tolerance in the same units. Boundary profiles must not create inner divisions.
+    public static bool IsInteriorAxis(double position, double profileMin, double profileMax, double min, double max, double tolerance)
+        => position > min + tolerance && position < max - tolerance && profileMin > min + tolerance && profileMax < max - tolerance;
+    public static List<double> UniqueAxes(IEnumerable<double> positions, double tolerance)
+    {
+        var result = new List<double>();
+        foreach (double p in positions.OrderBy(x => x))
+            if (result.Count == 0 || p - result[result.Count - 1] > tolerance) result.Add(p);
+        return result;
+    }
     public static bool NeedsTextOffset(double lengthMm, int scale) => scale > 0 && lengthMm / scale < 5.0;
     public double Left { get; }
     public double Right { get; }
     public double Top { get; }
     public double Bottom { get; }
     public static bool ValidGap(double mm) => !double.IsNaN(mm) && !double.IsInfinity(mm) && mm >= 0 && mm <= 10000;
-    public double RequiredMarginMm(int scale) => (DoorEnabled ? 36.0 : 28.0) * scale + Math.Max(Math.Max(Left, Right), Math.Max(Top, Bottom));
+    public double RequiredMarginMm(int scale) => 28.0 * scale + Math.Max(Math.Max(Left, Right), Math.Max(Top, Bottom));
 }
 
 internal static class CurtainAnnotation
@@ -52,7 +56,8 @@ internal static class CurtainAnnotation
     {
         var warnings = new List<string>();
         var failed = new HashSet<string>(StringComparer.Ordinal);
-        var old = FindOwned(doc, view);
+        // Retiring the optional door UI must not remove already created door dimensions.
+        var old = FindOwned(doc, view).Where(x => !x.Item2.StartsWith("Дверь в свету ", StringComparison.Ordinal)).ToList();
         var oldRoles = new HashSet<string>(old.Select(x => x.Item2), StringComparer.Ordinal);
         XYZ right = view.RightDirection.Normalize(), up = view.UpDirection.Normalize(), origin = view.Origin;
         if (wall.Location is not LocationCurve lc || lc.Curve is not Line axis ||
@@ -86,8 +91,7 @@ internal static class CurtainAnnotation
         double ol = l.Position - options.Left / Mm, oright = r.Position + options.Right / Mm;
         double ob = b.Position - options.Bottom / Mm, ot = t.Position + options.Top / Mm;
 
-        double doorReserve = options.DoorEnabled ? 8 : 0;
-        ExpandCrop(view, P(ol - paper(12), ob - paper(28 + doorReserve)), P(oright + paper(28), ot + paper(14)));
+        ExpandCrop(view, P(ol - paper(12), ob - paper(28)), P(oright + paper(28), ot + paper(14)));
         DimensionType? dimensionType = options.DimensionTypeId.HasValue ? doc.GetElement(RevitElementIds.Create(options.DimensionTypeId.Value)) as DimensionType : null;
         if (options.DimensionTypeId.HasValue && (dimensionType is null || dimensionType.StyleType != DimensionStyleType.Linear))
             throw new InvalidOperationException("Выбранный тип линейного размера недоступен.");
@@ -184,143 +188,96 @@ internal static class CurtainAnnotation
         var textOptions = new TextNoteOptions(textType) { HorizontalAlignment = HorizontalTextAlignment.Center, VerticalAlignment = VerticalTextAlignment.Bottom };
         Add(TextNote.Create(doc, view.Id, P((l.Position + r.Position) / 2, ot + paper(5)), mark, textOptions), "Марка");
 
-        double chainY = ob - paper(5 + doorReserve), overallY = ob - paper(12 + doorReserve), openingY = ob - paper(19 + doorReserve);
+        double chainY = ob - paper(5), overallY = ob - paper(12), openingY = ob - paper(19);
         double chainX = oright + paper(5), overallX = oright + paper(12), openingX = oright + paper(19);
         Optional("Габарит по ширине", () => Dim(new[] { l, r }, true, overallY, "Габарит по ширине"));
         Optional("Габарит по высоте", () => Dim(new[] { b, t }, false, overallX, "Габарит по высоте"));
 
-        // Obtain genuine curve/edge references from the grid geometry, even if the grid is not drawn in this view.
-        // Never pass new Reference(gridLine), which is an element-level reference rejected by NewDimension.
-        var gx = new List<List<Candidate>>(); var gy = new List<List<Candidate>>();
-        var modelOptions = new Options { ComputeReferences = true, IncludeNonVisibleObjects = true, DetailLevel = ViewDetailLevel.Fine };
-        if (wall.CurtainGrid is CurtainGrid grid)
+        // Dimension actual model mullion axes through short view-owned detail lines.
+        // The dimensions follow these lines; rerun Update after a model geometry change.
+        var axesX = new List<Tuple<double, double>>();
+        var axesY = new List<Tuple<double, double>>();
+        var grid = wall.CurtainGrid;
+        var mullionIds = grid is null ? new List<ElementId>() : grid.GetMullionIds().ToList();
+        var modelOptions = new Options { DetailLevel = ViewDetailLevel.Fine, IncludeNonVisibleObjects = false };
+        double borderTolerance = 0.5 / Mm;
+        int unread = 0;
+        double wallX0 = (axis.GetEndPoint(0) - origin).DotProduct(right);
+        double wallX1 = (axis.GetEndPoint(1) - origin).DotProduct(right);
+        foreach (var id in mullionIds)
         {
-            foreach (var id in grid.GetUGridLineIds().Concat(grid.GetVGridLineIds()).Distinct())
+            if (doc.GetElement(id) is not Mullion mullion) { unread++; continue; }
+            if (mullion.IsHidden(view)) { unread++; continue; }
+            try
             {
-                if (doc.GetElement(id) is not CurtainGridLine gl || gl.FullCurve is not Line line || !line.IsBound) continue;
-                var segments = gl.ExistingSegmentCurves.Cast<Curve>().OfType<Line>().Where(x => x.IsBound).ToList();
-                if (segments.Count == 0) continue;
-                XYZ direction = line.Direction;
-                bool isX = Math.Abs(direction.DotProduct(up)) > 0.99999;
-                bool isY = Math.Abs(direction.DotProduct(right)) > 0.99999;
-                if (!isX && !isY) { warnings.Add("Наклонная сетка: цепочки требуют ручной проверки."); continue; }
-                XYZ measure = isX ? right : up;
-                double pos = (line.Evaluate(0.5, true) - origin).DotProduct(measure);
-                if (isX ? pos <= l.Position + Tol || pos >= r.Position - Tol : pos <= b.Position + Tol || pos >= t.Position - Tol) continue;
-                var candidates = new List<Candidate>();
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                void Accept(Reference? reference, double actual)
-                {
-                    if (reference is null || Math.Abs(actual - pos) > Tol || reference.ElementReferenceType == ElementReferenceType.REFERENCE_TYPE_NONE) return;
-                    try
-                    {
-                        if (seen.Add(reference.ConvertToStableRepresentation(doc))) candidates.Add(new Candidate(reference, pos));
-                    }
-                    catch { }
-                }
-                void CurveRef(Curve curve, Transform tr, Reference? explicitRef = null)
-                {
-                    if (curve is not Line cl || !cl.IsBound) return;
-                    if (Math.Abs(tr.OfVector(cl.Direction).Normalize().DotProduct(direction)) < 0.99999) return;
-                    XYZ p0 = tr.OfPoint(cl.GetEndPoint(0)), p1 = tr.OfPoint(cl.GetEndPoint(1));
-                    double a = Math.Min(p0.DotProduct(direction), p1.DotProduct(direction));
-                    double b0 = Math.Max(p0.DotProduct(direction), p1.DotProduct(direction));
-                    // Skip geometry belonging only to removed grid segments.
-                    if (!segments.Any(seg =>
-                    {
-                        double u = seg.GetEndPoint(0).DotProduct(direction), v = seg.GetEndPoint(1).DotProduct(direction);
-                        return Math.Min(b0, Math.Max(u, v)) - Math.Max(a, Math.Min(u, v)) > Tol;
-                    })) return;
-                    Accept(explicitRef ?? cl.Reference, (tr.OfPoint(cl.Evaluate(0.5, true)) - origin).DotProduct(measure));
-                }
-                void Walk(GeometryElement geometry, Transform tr)
-                {
-                    foreach (GeometryObject obj in geometry)
-                    {
-                        if (obj is Curve curve) CurveRef(curve, tr);
-                        else if (obj is GeometryInstance instance) Walk(instance.GetSymbolGeometry(), tr.Multiply(instance.Transform));
-                        else if (obj is Solid solid)
-                            foreach (Edge edge in solid.Edges) CurveRef(edge.AsCurve(), tr, edge.Reference);
-                    }
-                }
-                foreach (Options opt in new[] { modelOptions, geometryOptions })
-                    try { var g = gl.get_Geometry(opt); if (g is not null) Walk(g, Transform.Identity); } catch { }
-                foreach (var seg in segments) CurveRef(seg, Transform.Identity);
-                CurveRef(line, Transform.Identity);
-                // A real face exactly coincident with the grid plane is a valid alternative; never use an offset face.
-                foreach (var face in (isX ? horizontal : vertical).OrderByDescending(x => x.Area))
-                    Accept(face.Ref, face.Position);
-                (isX ? gx : gy).Add(candidates);
+                if (mullion.LocationCurve is not Line line || !line.IsBound) { unread++; continue; }
+                bool isX = Math.Abs(line.Direction.DotProduct(up)) > 0.99999;
+                bool isY = Math.Abs(line.Direction.DotProduct(right)) > 0.99999;
+                if (!isX && !isY) { unread++; continue; }
+                XYZ measure = isX ? right : up, along = isX ? up : right;
+                XYZ q0 = line.GetEndPoint(0) - origin, q1 = line.GetEndPoint(1) - origin;
+                double pos = (q0.DotProduct(measure) + q1.DotProduct(measure)) / 2;
+                double min = isX ? l.Position : b.Position, max = isX ? r.Position : t.Position;
+                if (pos <= min + borderTolerance || pos >= max - borderTolerance) continue;
+                if (isX && (Math.Abs(pos - wallX0) <= borderTolerance || Math.Abs(pos - wallX1) <= borderTolerance)) continue;
+
+                // Use actual projected profile geometry, not a world-axis bounding box, to exclude perimeter mullions.
+                var points = new List<XYZ>();
+                var geometry = mullion.get_Geometry(modelOptions);
+                if (geometry is not null) ProfilePoints(geometry, Transform.Identity, points);
+                if (points.Count == 0) { unread++; continue; }
+                var cross = points.Select(point => (point - origin).DotProduct(measure)).ToList();
+                double profileMin = cross.Min(), profileMax = cross.Max();
+                if (pos < profileMin - borderTolerance || pos > profileMax + borderTolerance)
+                { unread++; continue; }
+                if (!CurtainFormatOptions.IsInteriorAxis(pos, profileMin, profileMax, min, max, borderTolerance)) continue;
+                double endpoint = isX ? Math.Min(q0.DotProduct(along), q1.DotProduct(along))
+                    : Math.Max(q0.DotProduct(along), q1.DotProduct(along));
+                (isX ? axesX : axesY).Add(Tuple.Create(pos, endpoint));
             }
+            catch { unread++; }
         }
-
-        void Chain(List<List<Candidate>> groups, Candidate first, Candidate last, bool isHorizontal, double at, string role)
+        if (unread > 0)
         {
-            if (groups.Count == 0) return;
-            Optional(role, () =>
-            {
-                if (groups.Any(g => g.Count == 0)) throw new InvalidOperationException("Не найдены геометрические ссылки на " + groups.Count(g => g.Count == 0) + " осей. Проверьте сетку.");
-                // Test each candidate against a known outer reference and the measured distance. Roll back every probe.
-                var chosen = new List<Candidate> { first };
-                foreach (var group in groups)
-                {
-                    Candidate? match = null;
-                    foreach (var candidate in group.Take(24))
-                    {
-                        using SubTransaction probe = new(doc);
-                        try
-                        {
-                            if (probe.Start() != TransactionStatus.Started) throw new InvalidOperationException("Не начата проверка ссылки.");
-                            Dim(new[] { first, candidate }, isHorizontal, at, "Проверка ссылки");
-                            match = candidate;
-                        }
-                        catch { }
-                        finally { if (probe.GetStatus() == TransactionStatus.Started) probe.RollBack(); }
-                        if (match is not null) break;
-                    }
-                    if (match is null) throw new InvalidOperationException("Revit не принял геометрические ссылки на ось. Размер не подменён текстом.");
-                    chosen.Add(match);
-                }
-                chosen.Add(last);
-                Dim(chosen, isHorizontal, at, role);
-            });
+            warnings.Add("Не удалось определить оси " + unread + " импостов; цепочки требуют проверки.");
+            // Do not publish a potentially incomplete dimension chain or overwrite a previously correct chain.
+            failed.Add("Горизонтальная цепочка"); failed.Add("Вертикальная цепочка");
         }
-        Chain(gx, l, r, true, chainY, "Горизонтальная цепочка");
-        Chain(gy, b, t, false, chainX, "Вертикальная цепочка");
-
-        if (options.DoorEnabled)
+        else
         {
-            foreach (var id in keep)
+            void Chain(List<Tuple<double, double>> axes, Candidate first, Candidate last, bool isHorizontal, double at, string role)
             {
-                if (doc.GetElement(id) is not FamilyInstance door || door.Category?.Id != new ElementId(BuiltInCategory.OST_Doors)) continue;
-                if (!visible.Contains(id)) continue;
-                string role = "Дверь в свету " + door.UniqueId;
+                var positions = CurtainFormatOptions.UniqueAxes(axes.Select(x => x.Item1), Tol);
+                if (positions.Count == 0) return;
                 Optional(role, () =>
                 {
-                    var a = door.GetReferenceByName(options.DoorLeft);
-                    var z = door.GetReferenceByName(options.DoorRight);
-                    var ps = door.GetParameters(options.DoorWidth).ToList();
-                    if (ps.Count == 0) ps = door.Symbol.GetParameters(options.DoorWidth).ToList();
-                    if (a is null || z is null || ps.Count != 1 || ps[0].StorageType != StorageType.Double)
-                        throw new InvalidOperationException("Не найдены указанные опорные плоскости/однозначный параметр ширины в свету: " + door.Symbol.Name);
-#if REVIT2022_OR_GREATER
-                    if (!ps[0].Definition.GetDataType().Equals(SpecTypeId.Length)) throw new InvalidOperationException("Параметр ширины должен иметь тип Длина.");
-#else
-                    if (ps[0].Definition.ParameterType != ParameterType.Length) throw new InvalidOperationException("Параметр ширины должен иметь тип Длина.");
-#endif
-                    double expected = ps[0].AsDouble();
-                    if (expected <= Tol || expected > r.Position - l.Position + Tol) throw new InvalidOperationException("Недопустимая ширина в свету.");
-                    var ra = new ReferenceArray(); ra.Append(a); ra.Append(z);
-                    double at = ob - paper(5);
-                    Dimension? dim = NewDim(Line.CreateBound(P(l.Position, at), P(r.Position, at)), ra);
-                    if (dim is null) throw new InvalidOperationException("Размер не создан.");
-                    doc.Regenerate();
-                    if (!dim.Value.HasValue || Math.Abs(Math.Abs(dim.Value.Value) - expected) > 0.5 / Mm)
-                        throw new InvalidOperationException("Размер между опорными плоскостями не совпадает с параметром ширины в свету.");
-                    dim.Below = "в свету";
-                    Add(dim, role);
+                    var style = AxisStyle(doc);
+                    var chosen = new List<Candidate> { first };
+                    foreach (double pos in positions)
+                    {
+                        var endpoints = axes.Where(x => Math.Abs(x.Item1 - pos) <= Tol).Select(x => x.Item2);
+                        double end = isHorizontal ? endpoints.Min() : endpoints.Max();
+                        // Four millimetres on paper; one mark per axis, near the actual lower/right endpoint.
+                        double half = Math.Max(paper(2), doc.Application.ShortCurveTolerance);
+                        XYZ start = isHorizontal ? P(pos, end - half) : P(end - half, pos);
+                        XYZ finish = isHorizontal ? P(pos, end + half) : P(end + half, pos);
+                        DetailCurve markLine = doc.Create.NewDetailCurve(view, Line.CreateBound(start, finish));
+                        if (markLine is null) throw new InvalidOperationException("Не создан осевой штрих.");
+                        markLine.LineStyle = style;
+                        Add(markLine, role + " — осевой штрих");
+                        doc.Regenerate();
+                        var reference = markLine.GeometryCurve.Reference ?? new Reference(markLine);
+                        chosen.Add(new Candidate(reference, pos));
+                    }
+                    chosen.Add(last);
+                    Dim(chosen, isHorizontal, at, role);
                 });
             }
+            Chain(axesX, l, r, true, chainY, "Горизонтальная цепочка");
+            Chain(axesY, b, t, false, chainX, "Вертикальная цепочка");
+            // Do not silently report success if there are no mullions at all.
+            if (mullionIds.Count == 0)
+                warnings.Add("В витраже нет импостов: размерные цепочки по их осям не создавались.");
         }
 
         if (options.Opening)
@@ -340,8 +297,8 @@ internal static class CurtainAnnotation
             doc.Regenerate();
             Candidate Ref(DetailCurve edge, double pos) => new(edge.GeometryCurve.Reference ?? new Reference(edge), pos);
             var cl = Ref(left, ol); var cr = Ref(rightEdge, oright); var cb = Ref(bottom, ob); var ct = Ref(top, ot);
-            Optional("Ширина проёма", () => Dim(new[] { cl, cr }, true, openingY, "Ширина проёма", "Проём (расч.)"));
-            Optional("Высота проёма", () => Dim(new[] { cb, ct }, false, openingX, "Высота проёма", "Проём (расч.)"));
+            Optional("Ширина проёма", () => Dim(new[] { cl, cr }, true, openingY, "Ширина проёма", "Проём"));
+            Optional("Высота проёма", () => Dim(new[] { cb, ct }, false, openingX, "Высота проёма", "Проём"));
             if (options.Left > 0) Optional("Зазор слева", () => Dim(new[] { cl, l }, true, chainY, "Зазор слева"));
             if (options.Right > 0) Optional("Зазор справа", () => Dim(new[] { r, cr }, true, chainY, "Зазор справа"));
             if (options.Bottom > 0) Optional("Зазор снизу", () => Dim(new[] { cb, b }, false, chainX, "Зазор снизу"));
@@ -396,6 +353,46 @@ internal static class CurtainAnnotation
         crop.Min = new XYZ(minX, minY, crop.Min.Z);
         crop.Max = new XYZ(maxX, maxY, crop.Max.Z);
         view.CropBox = crop;
+    }
+
+    private static void ProfilePoints(GeometryElement geometry, Transform tr, List<XYZ> points)
+    {
+        foreach (GeometryObject obj in geometry)
+        {
+            if (obj is GeometryInstance instance)
+                ProfilePoints(instance.GetSymbolGeometry(), tr.Multiply(instance.Transform), points);
+            else if (obj is Solid solid)
+                foreach (Edge edge in solid.Edges)
+                    foreach (XYZ point in edge.Tessellate()) points.Add(tr.OfPoint(point));
+            else if (obj is Mesh mesh)
+                foreach (XYZ point in mesh.Vertices) points.Add(tr.OfPoint(point));
+        }
+    }
+
+    private static GraphicsStyle AxisStyle(Document doc)
+    {
+        const string styleName = "TrueBIM — Ось импоста";
+        const string patternName = "TrueBIM — Осевая 2-0.6-0.3-0.6";
+        var lines = doc.Settings.Categories.get_Item(BuiltInCategory.OST_Lines);
+        foreach (Category sub in lines.SubCategories)
+            if (sub.Name == styleName) return sub.GetGraphicsStyle(GraphicsStyleType.Projection);
+        var pattern = new FilteredElementCollector(doc).OfClass(typeof(LinePatternElement)).Cast<LinePatternElement>()
+            .FirstOrDefault(p => p.Name == patternName);
+        if (pattern is null)
+        {
+            var lp = new LinePattern(patternName);
+            lp.SetSegments(new List<LinePatternSegment>
+            {
+                new(LinePatternSegmentType.Dash, 2 / Mm), new(LinePatternSegmentType.Space, 0.6 / Mm),
+                new(LinePatternSegmentType.Dash, 0.3 / Mm), new(LinePatternSegmentType.Space, 0.6 / Mm)
+            });
+            pattern = LinePatternElement.Create(doc, lp);
+        }
+        var category = doc.Settings.Categories.NewSubcategory(lines, styleName);
+        category.SetLinePatternId(pattern.Id, GraphicsStyleType.Projection);
+        category.SetLineWeight(1, GraphicsStyleType.Projection);
+        category.LineColor = new Autodesk.Revit.DB.Color(0, 0, 0);
+        return category.GetGraphicsStyle(GraphicsStyleType.Projection);
     }
 
     private static GraphicsStyle OpeningStyle(Document doc)

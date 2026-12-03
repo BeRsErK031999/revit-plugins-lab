@@ -106,10 +106,6 @@ internal sealed class CurtainWindow : Window
     private readonly ComboBox _type = new() { MinWidth = 190 };
     private readonly ComboBox _dimType = new() { MinWidth = 180, MaxWidth = 240 };
     private readonly ComboBox _textType = new() { MinWidth = 180, MaxWidth = 240 };
-    private readonly TextBox _doorLeft = new() { Width = 145 };
-    private readonly TextBox _doorRight = new() { Width = 145 };
-    private readonly TextBox _doorWidth = new() { Width = 180 };
-    private readonly CheckBox _doorEnabled = new() { Content = "Размеры дверей в свету", Margin = new Thickness(0, 5, 10, 0) };
     private readonly ComboBox _scale = new() { Width = 70, ItemsSource = new[] { 20, 25, 50, 100 }, SelectedIndex = 2 };
     private readonly ComboBox _side = new() { Width = 140, ItemsSource = new[] { "Снаружи", "Изнутри" }, SelectedIndex = 0 };
     private readonly TextBox _margin = new() { Text = "600", Width = 75 };
@@ -171,14 +167,6 @@ internal sealed class CurtainWindow : Window
         _dimType.ItemsSource = dimTypes; _dimType.SelectedIndex = 0;
         _textType.ItemsSource = textTypes; _textType.SelectedIndex = 0;
         Field(styles, "Тип линейного размера", _dimType); Field(styles, "Тип текста марки", _textType);
-        var doorPanel = new WrapPanel(); doorPanel.Children.Add(_doorEnabled);
-        Field(doorPanel, "Имя левой опорной плоскости", _doorLeft);
-        Field(doorPanel, "Имя правой опорной плоскости", _doorRight);
-        Field(doorPanel, "Параметр ширины в свету", _doorWidth);
-        _doorWidth.ToolTip = "Точное имя параметра длины семейства; не габаритная ширина двери.";
-        void DoorState() { foreach (var box in new[] { _doorLeft, _doorRight, _doorWidth }) box.IsEnabled = _doorEnabled.IsChecked == true; }
-        _doorEnabled.Checked += (_, _) => DoorState(); _doorEnabled.Unchecked += (_, _) => DoorState(); DoorState();
-        styles.Children.Add(new Expander { Header = "Двери в свету", Content = doorPanel, Margin = new Thickness(0, 8, 0, 0) });
         DockPanel.SetDock(styles, Dock.Bottom); main.Children.Add(styles);
 
         var selection = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
@@ -261,16 +249,9 @@ internal sealed class CurtainWindow : Window
                     return;
                 }
         }
-        bool door = _doorEnabled.IsChecked == true;
-        if (door && (new[] { _doorLeft.Text, _doorRight.Text, _doorWidth.Text }.Any(string.IsNullOrWhiteSpace) || _doorLeft.Text.Trim() == _doorRight.Text.Trim()))
-        {
-            System.Windows.MessageBox.Show(this, "Укажите разные имена опорных плоскостей и точное имя параметра ширины в свету из семейства двери.", Title);
-            return;
-        }
         long? Choice(ComboBox box) => (box.SelectedItem as CurtainChoice)?.Id is long i && i != long.MinValue ? i : (long?)null;
-        Format = new CurtainFormatOptions(_opening.IsChecked == true, gaps[0], gaps[1], gaps[2], gaps[3], Choice(_dimType), Choice(_textType),
-            door ? _doorLeft.Text : "", door ? _doorRight.Text : "", door ? _doorWidth.Text : "");
-        if (UpdateExisting && System.Windows.MessageBox.Show(this, "Обновить оформление выбранных видов? Собственные аннотации TrueBIM будут заменены. Если контур или размеры дверей не включены, соответствующие ранее созданные TrueBIM аннотации будут удалены.", Title, MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        Format = new CurtainFormatOptions(_opening.IsChecked == true, gaps[0], gaps[1], gaps[2], gaps[3], Choice(_dimType), Choice(_textType));
+        if (UpdateExisting && System.Windows.MessageBox.Show(this, "Обновить оформление выбранных видов? Собственные аннотации TrueBIM будут заменены. Если контур не включён, ранее созданные TrueBIM контур и его размеры будут удалены. Осевые штрихи и цепочки будут перестроены по текущей геометрии.", Title, MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         MarginMm = margin; DialogResult = true;
     }
     private void CommitGrid() { _grid.CommitEdit(DataGridEditingUnit.Cell, true); _grid.CommitEdit(DataGridEditingUnit.Row, true); }

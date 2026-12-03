@@ -52,7 +52,7 @@ public sealed class CurtainWallElevationsCommand : IExternalCommand
                 MainInstruction = $"Создано: {report.Created}; обновлено: {report.Updated}; пропущено: {report.Skipped}; ошибки: {report.Errors}; замечания: {report.AnnotationWarnings}.",
                 MainContent = string.Join("\n", report.Lines.Take(8)),
                 ExpandedContent = string.Join("\n", report.Lines.Take(100)),
-                FooterText = "Проверьте размерные ссылки и расчётные проёмы на копии модели. Полный отчёт в логах."
+                FooterText = "Контур проёма расчётный. Цепочки привязаны к осевым штрихам; после изменения модели обновите оформление. Полный отчёт в логах."
             };
             dialog.Show();
             return Result.Succeeded;
