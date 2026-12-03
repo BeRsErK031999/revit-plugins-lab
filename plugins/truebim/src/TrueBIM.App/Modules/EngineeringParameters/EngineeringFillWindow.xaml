@@ -26,7 +26,7 @@
         <CheckBox x:Name="MassBox" Content="Массу" IsChecked="True" Margin="0,0,0,8"
                   ToolTip="Масса на единицу длины труб и изоляции труб. Для изоляции на соединительных деталях труб записывается 0."/>
         <CheckBox x:Name="AreaBox" Content="Площадь" IsChecked="True"
-                  ToolTip="Площадь изоляции воздуховодов. На соединительных деталях и арматуре при отсутствии площади изоляции используется готовая площадь детали, затем геометрия изоляции."/>
+                  ToolTip="На фитинге воздуховода источник — его параметр «• Площадь поверхности». При отсутствии значения команда пропускает поле и показывает предупреждение после обработки."/>
         <TextBlock x:Name="ErrorText" TextWrapping="Wrap" Foreground="Firebrick" Margin="0,8,0,0"/>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
             <Button Content="Заполнить" IsDefault="True" Padding="14,4" Click="Run"/>
