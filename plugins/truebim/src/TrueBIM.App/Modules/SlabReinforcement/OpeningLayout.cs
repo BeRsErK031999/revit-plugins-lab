@@ -14,14 +14,22 @@ public sealed record OpeningBox(double X0, double X1, double Y0, double Y1)
     }
 }
 
-public sealed record OpeningRow(double Station, double Start, double End);
+public sealed record OpeningRow(double Station, double Start, double End)
+{
+    internal bool Meets(OpeningRow other, double anchor) =>
+        Math.Abs(Station - other.Station) < OpeningLayout.Noise &&
+        Math.Max(Start, other.Start) - Math.Min(End, other.End) <= 2 * anchor + OpeningLayout.Noise;
+
+    internal OpeningRow Union(OpeningRow other) =>
+        new(Station, Math.Min(Start, other.Start), Math.Max(End, other.End));
+}
 public sealed record OpeningGroup(OpeningBox Box, List<int> Members)
 {
     public bool RequiresBars => Math.Max(Box.X1 - Box.X0, Box.Y1 - Box.Y0) > 300.001;
 }
 public static class OpeningLayout
 {
-    private const double Noise = 0.001;
+    internal const double Noise = 0.001;
 
     public static List<OpeningBox> Groups(IReadOnlyList<OpeningBox> holes, Func<int, int, double> distance) =>
         ConnectedGroups(holes, distance).Where(g => g.RequiresBars).Select(g => g.Box).ToList();
@@ -56,8 +64,19 @@ public static class OpeningLayout
 
     public static List<OpeningRow> Rows(IReadOnlyList<OpeningBox> groups, bool alongY, double a, double b, double anchor)
     {
+        var merged = new List<OpeningRow>();
+        foreach (var row in ExteriorRows(groups, alongY, a, b, anchor).OrderBy(r => r.Start))
+        {
+            int index = merged.FindIndex(r => r.Meets(row, anchor));
+            if (index < 0) merged.Add(row);
+            else merged[index] = merged[index].Union(row);
+        }
+        return merged;
+    }
+
+    internal static IEnumerable<OpeningRow> ExteriorRows(IReadOnlyList<OpeningBox> groups, bool alongY, double a, double b, double anchor)
+    {
         var boxes = groups.Select(g => alongY ? g.AcrossY() : g).ToList();
-        var rows = new List<OpeningRow>();
         foreach (int sign in new[] { -1, 1 })
         {
             // Only sides facing the same way and lying alongside one another can share exterior bars.
@@ -80,20 +99,14 @@ public static class OpeningLayout
                         faces.RemoveAt(j);
                     }
                 }
-                double start = connected.Min(f => f.Start), end = connected.Max(f => f.End);
-                rows.Add(new(first.Station + sign * a, start, end));
-                rows.Add(new(first.Station + sign * (a + b), start, end));
+                // Project each face onto the common stations. Revit checks the concrete
+                // between these extents before joining them into a single bar.
+                foreach (var face in connected)
+                {
+                    yield return new(first.Station + sign * a, face.Start, face.End);
+                    yield return new(first.Station + sign * (a + b), face.Start, face.End);
+                }
             }
         }
-
-        // Facing sides in a narrow pier may request the same two bars. Keep the longest at each station.
-        var kept = new List<OpeningRow>();
-        foreach (var row in rows.OrderByDescending(r => r.End - r.Start).ThenBy(r => r.Start))
-        {
-            if (kept.Any(r => Math.Abs(r.Station - row.Station) < Noise &&
-                r.Start - anchor <= row.End + anchor && row.Start - anchor <= r.End + anchor)) continue;
-            kept.Add(row);
-        }
-        return kept;
     }
 }
