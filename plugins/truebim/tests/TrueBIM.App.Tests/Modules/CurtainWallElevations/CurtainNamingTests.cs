@@ -68,6 +68,18 @@ public sealed class CurtainNamingTests
     }
 
     [Fact]
+    public void TextOffsetUsesPaperScaleAndDoorSettingsAreExplicit()
+    {
+        Assert.True(CurtainFormatOptions.NeedsTextOffset(65, 50));
+        Assert.False(CurtainFormatOptions.NeedsTextOffset(400, 50));
+        Assert.False(new CurtainFormatOptions(false, 0, 0, 0, 0).DoorEnabled);
+        var o = new CurtainFormatOptions(true, 65, 65, 75, 150, 12, 13, " L ", "R", "Clear width");
+        Assert.True(o.DoorEnabled); Assert.Equal("L", o.DoorLeft);
+        Assert.Equal(12L, o.DimensionTypeId); Assert.Equal(13L, o.TextTypeId);
+        Assert.Equal(1950d, o.RequiredMarginMm(50));
+    }
+
+    [Fact]
     public void UnsupportedRowCannotBeSelected()
     {
         var row = new CurtainRow(1, "a", "", 10, "", "", 0, 0, "Дуга", false, true);

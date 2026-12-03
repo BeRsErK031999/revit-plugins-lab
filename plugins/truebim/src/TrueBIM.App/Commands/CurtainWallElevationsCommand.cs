@@ -35,7 +35,14 @@ public sealed class CurtainWallElevationsCommand : IExternalCommand
                 TaskDialog.Show(Caption, rows.Count == 0 ? "В проекте нет витражных стен." : "В проекте нет типа разреза.");
                 return Result.Cancelled;
             }
-            var window = new CurtainWindow(rows, types);
+            var dimTypes = new List<CurtainChoice> { new(long.MinValue, "По умолчанию в проекте") };
+            dimTypes.AddRange(new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>()
+                .Where(x => x.StyleType == DimensionStyleType.Linear).OrderBy(x => x.Name)
+                .Select(x => new CurtainChoice(RevitElementIds.GetValue(x.Id), x.Name)));
+            var textTypes = new List<CurtainChoice> { new(long.MinValue, "По умолчанию в проекте") };
+            textTypes.AddRange(new FilteredElementCollector(doc).OfClass(typeof(TextNoteType)).Cast<TextNoteType>()
+                .OrderBy(x => x.Name).Select(x => new CurtainChoice(RevitElementIds.GetValue(x.Id), x.Name)));
+            var window = new CurtainWindow(rows, types, dimTypes, textTypes);
             new WindowInteropHelper(window).Owner = commandData.Application.MainWindowHandle;
             if (window.ShowDialog() != true) return Result.Cancelled;
             var report = CurtainService.Create(doc, window.SelectedRows, window.SectionTypeId,

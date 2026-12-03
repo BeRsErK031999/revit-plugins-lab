@@ -104,6 +104,12 @@ internal sealed class CurtainWindow : Window
     private readonly TextBox _top = new() { Text = "75", Width = 60 };
     private readonly TextBox _bottom = new() { Text = "150", Width = 60 };
     private readonly ComboBox _type = new() { MinWidth = 190 };
+    private readonly ComboBox _dimType = new() { MinWidth = 180, MaxWidth = 240 };
+    private readonly ComboBox _textType = new() { MinWidth = 180, MaxWidth = 240 };
+    private readonly TextBox _doorLeft = new() { Width = 145 };
+    private readonly TextBox _doorRight = new() { Width = 145 };
+    private readonly TextBox _doorWidth = new() { Width = 180 };
+    private readonly CheckBox _doorEnabled = new() { Content = "Размеры дверей в свету", Margin = new Thickness(0, 5, 10, 0) };
     private readonly ComboBox _scale = new() { Width = 70, ItemsSource = new[] { 20, 25, 50, 100 }, SelectedIndex = 2 };
     private readonly ComboBox _side = new() { Width = 140, ItemsSource = new[] { "Снаружи", "Изнутри" }, SelectedIndex = 0 };
     private readonly TextBox _margin = new() { Text = "600", Width = 75 };
@@ -112,7 +118,7 @@ internal sealed class CurtainWindow : Window
     private readonly TextBlock _count = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _create = new() { Content = "Создать виды", MinWidth = 130, IsDefault = true };
 
-    public CurtainWindow(IReadOnlyList<CurtainRow> rows, IReadOnlyList<CurtainChoice> types)
+    public CurtainWindow(IReadOnlyList<CurtainRow> rows, IReadOnlyList<CurtainChoice> types, IReadOnlyList<CurtainChoice> dimTypes, IReadOnlyList<CurtainChoice> textTypes)
     {
         _rows = rows;
         Title = "TrueBIM — Схемы витражей";
@@ -160,6 +166,20 @@ internal sealed class CurtainWindow : Window
         void GapState() { foreach (var box in new[] { _left, _right, _top, _bottom }) box.IsEnabled = _opening.IsChecked == true; }
         _opening.Checked += (_, _) => GapState(); _opening.Unchecked += (_, _) => GapState(); GapState();
         DockPanel.SetDock(format, Dock.Bottom); main.Children.Add(format);
+
+        var styles = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+        _dimType.ItemsSource = dimTypes; _dimType.SelectedIndex = 0;
+        _textType.ItemsSource = textTypes; _textType.SelectedIndex = 0;
+        Field(styles, "Тип линейного размера", _dimType); Field(styles, "Тип текста марки", _textType);
+        var doorPanel = new WrapPanel(); doorPanel.Children.Add(_doorEnabled);
+        Field(doorPanel, "Имя левой опорной плоскости", _doorLeft);
+        Field(doorPanel, "Имя правой опорной плоскости", _doorRight);
+        Field(doorPanel, "Параметр ширины в свету", _doorWidth);
+        _doorWidth.ToolTip = "Точное имя параметра длины семейства; не габаритная ширина двери.";
+        void DoorState() { foreach (var box in new[] { _doorLeft, _doorRight, _doorWidth }) box.IsEnabled = _doorEnabled.IsChecked == true; }
+        _doorEnabled.Checked += (_, _) => DoorState(); _doorEnabled.Unchecked += (_, _) => DoorState(); DoorState();
+        styles.Children.Add(new Expander { Header = "Двери в свету", Content = doorPanel, Margin = new Thickness(0, 8, 0, 0) });
+        DockPanel.SetDock(styles, Dock.Bottom); main.Children.Add(styles);
 
         var selection = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
         var all = new Button { Content = "Выбрать видимые" };
@@ -241,8 +261,16 @@ internal sealed class CurtainWindow : Window
                     return;
                 }
         }
-        Format = new CurtainFormatOptions(_opening.IsChecked == true, gaps[0], gaps[1], gaps[2], gaps[3]);
-        if (UpdateExisting && System.Windows.MessageBox.Show(this, "Обновить оформление выбранных видов? Собственные аннотации TrueBIM будут заменены. Если контур не включён, ранее созданный TrueBIM контур и его размеры будут удалены.", Title, MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        bool door = _doorEnabled.IsChecked == true;
+        if (door && (new[] { _doorLeft.Text, _doorRight.Text, _doorWidth.Text }.Any(string.IsNullOrWhiteSpace) || _doorLeft.Text.Trim() == _doorRight.Text.Trim()))
+        {
+            System.Windows.MessageBox.Show(this, "Укажите разные имена опорных плоскостей и точное имя параметра ширины в свету из семейства двери.", Title);
+            return;
+        }
+        long? Choice(ComboBox box) => (box.SelectedItem as CurtainChoice)?.Id is long i && i != long.MinValue ? i : (long?)null;
+        Format = new CurtainFormatOptions(_opening.IsChecked == true, gaps[0], gaps[1], gaps[2], gaps[3], Choice(_dimType), Choice(_textType),
+            door ? _doorLeft.Text : "", door ? _doorRight.Text : "", door ? _doorWidth.Text : "");
+        if (UpdateExisting && System.Windows.MessageBox.Show(this, "Обновить оформление выбранных видов? Собственные аннотации TrueBIM будут заменены. Если контур или размеры дверей не включены, соответствующие ранее созданные TrueBIM аннотации будут удалены.", Title, MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         MarginMm = margin; DialogResult = true;
     }
     private void CommitGrid() { _grid.CommitEdit(DataGridEditingUnit.Cell, true); _grid.CommitEdit(DataGridEditingUnit.Row, true); }
@@ -364,7 +392,10 @@ internal static class CurtainService
                 if (phase is not null && !phase.IsReadOnly && wall.CreatedPhaseId != ElementId.InvalidElementId)
                     phase.Set(wall.CreatedPhaseId);
                 doc.Regenerate();
-                Isolate(doc, view, keep);
+                var isolation = new HashSet<ElementId>(keep);
+                if (wall.CurtainGrid is CurtainGrid sourceGrid)
+                    isolation.UnionWith(sourceGrid.GetUGridLineIds().Concat(sourceGrid.GetVGridLineIds()));
+                Isolate(doc, view, isolation);
                 doc.Regenerate();
                 var visible = new HashSet<ElementId>(new FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType().ToElementIds());
                 if (!keep.Any(id => id != wall.Id && visible.Contains(id)))
