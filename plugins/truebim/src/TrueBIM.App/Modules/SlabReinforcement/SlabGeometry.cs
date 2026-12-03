@@ -15,9 +15,11 @@ internal sealed class SlabGeometry
     internal XYZ Origin => Top.Origin;
     internal double Thickness { get; }
     internal IList<CurveLoop> Loops { get; }
+    private readonly double shortCurveTolerance;
 
     internal SlabGeometry(Floor floor, XYZ direction)
     {
+        shortCurveTolerance = floor.Document.Application.ShortCurveTolerance;
         Top = PlaneFace(floor, HostObjectUtils.GetTopFaces(floor));
         Bottom = PlaneFace(floor, HostObjectUtils.GetBottomFaces(floor));
         if (N.DotProduct(Bottom.FaceNormal) > -0.999999)
@@ -47,11 +49,21 @@ internal sealed class SlabGeometry
         var b = OnTop(to);
         if (!Inside(a) || !Inside(b) || !Inside((a + b) / 2))
             return false;
-        if (a.DistanceTo(b) < Tolerance)
+        double length = a.DistanceTo(b);
+        if (length < Tolerance)
             return true;
-        var test = Line.CreateBound(a, b);
+        if (length > shortCurveTolerance)
+        {
+            using var segment = Line.CreateBound(a, b);
+            return !EdgesNear(a, b).Any(border => border.Intersect(segment) == SetComparisonResult.Overlap);
+        }
+        // A real concrete web can be narrower than the shortest line Revit can create.
+        // Intersect its supporting line and keep only hits on the requested segment.
+        var mid = (a + b) / 2;
+        using var test = Line.CreateUnbound(a, (b - a) / length);
         foreach (var border in EdgesNear(a, b))
-            if (border.Intersect(test) == SetComparisonResult.Overlap)
+            if (border.Intersect(test, out var hits) == SetComparisonResult.Overlap && hits != null &&
+                hits.Cast<IntersectionResult>().Any(h => h.XYZPoint.DistanceTo(mid) <= length / 2 + 1e-9))
                 return false;
         return true;
     }
