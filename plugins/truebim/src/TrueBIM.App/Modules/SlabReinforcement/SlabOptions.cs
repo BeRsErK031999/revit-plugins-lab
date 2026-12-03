@@ -1,12 +1,14 @@
 #if REVIT2024_OR_GREATER && NET48
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Structure;
+using System.Text.RegularExpressions;
 
 namespace TrueBIM.App.Modules.SlabReinforcement;
 
 internal sealed class SlabOptions
 {
     internal RebarBarType[] Bars { get; }
+    private readonly RebarBarType?[] endTypes = new RebarBarType?[2];
     internal double[] Depths { get; }
     internal RebarBarType? StirrupBar { get; set; }
     internal double Step { get; }
@@ -50,7 +52,27 @@ internal sealed class SlabOptions
             throw new InvalidOperationException("Для каркасов укажите тип, марку и оба шага.");
     }
 
-    internal RebarBarType EndType(int direction) => Bars[direction].BarNominalDiameter >= Bars[direction + 2].BarNominalDiameter ? Bars[direction] : Bars[direction + 2];
+    internal RebarBarType LargerLayerType(int direction) =>
+        Bars[direction].BarNominalDiameter >= Bars[direction + 2].BarNominalDiameter ? Bars[direction] : Bars[direction + 2];
+
+    internal RebarBarType EndType(int direction) => endTypes[direction] ??= FindEndType(direction);
+
+    private RebarBarType FindEndType(int direction)
+    {
+        var bottom = Bars[direction + 2];
+        var larger = LargerLayerType(direction);
+        bool SameDiameter(RebarBarType type) => Math.Abs(type.BarNominalDiameter - larger.BarNominalDiameter) < 0.01 * SlabGeometry.Mm;
+        if (SameDiameter(bottom) && Regex.IsMatch(bottom.Name, @"(?i)\bниз\."))
+            return bottom;
+
+        string name = Regex.Replace(larger.Name, @"(?i)\bверх\b\.?", "Низ.");
+        static string Key(string value) => Regex.Replace(value.ToUpperInvariant(), @"[.\s]", "");
+        var matches = new FilteredElementCollector(larger.Document).OfClass(typeof(RebarBarType)).Cast<RebarBarType>()
+            .Where(t => SameDiameter(t) && Regex.IsMatch(t.Name, @"(?i)\bниз\.") && Key(t.Name) == Key(name)).ToList();
+        return matches.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            ?? (matches.Count == 1 ? matches[0] : throw new InvalidOperationException(
+                $"Для торцевой формы 200 ({(direction == 0 ? "буквы" : "цифры")}) требуется тип «Низ.» Ø{larger.BarNominalDiameter / SlabGeometry.Mm:g} мм, соответствующий «{larger.Name}». Проверьте типы слоёв в проекте."));
+    }
 
     internal double Leg(RebarBarType type)
     {

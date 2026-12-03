@@ -9,11 +9,19 @@ internal static class OpeningBarTypes
     internal static bool IsStraight(string name)
     {
         string key = Key(name);
-        return key.Contains("(ППФОН)") && key.Contains("ПМ");
+        return key.Contains("(ППОБР)") && key.Contains("ПМ");
     }
     internal static bool IsBend(string name)
     {
         string key = Key(name);
         return key.Contains("(ППОБР)") && !key.Contains("ПМ");
     }
+
+    internal static bool IsGenericBackgroundMetre(string name) =>
+        Key(name).Contains("(ППФОН)") && Key(name).EndsWith("ПМ", StringComparison.Ordinal);
+
+    internal static bool IsMetre(string name) => Key(name).EndsWith("ПМ", StringComparison.Ordinal);
+
+    internal static string MetreName(string source) =>
+        "(ПП.Обр.) " + Regex.Replace(Regex.Replace(source, @"^\s*\([^)]*\)\s*", ""), @"(?i)\s+п\.?\s*м\.?\s*$", "").Trim() + " п.м.";
 }
