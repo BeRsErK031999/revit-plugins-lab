@@ -36,7 +36,11 @@ public static class EngineeringRules
         return Round(Math.PI * wallMm * (outerMm - wallMm) * density / 1e6, 2);
     }
 
-    public static double LengthMetres(double metres, double reserve) => Round(metres * reserve, 1);
+    public static double LengthMetres(double metres, double reserve)
+    {
+        double lengthWithReserve = metres * reserve;
+        return lengthWithReserve > 0 ? Math.Max(0.1, Round(lengthWithReserve, 1)) : 0;
+    }
     public static double InsulationMass(double cubicMetres, double metres)
     {
         if (!(metres > 0)) throw new InvalidOperationException("Для расчёта массы требуется положительная длина изоляции.");

@@ -5,6 +5,18 @@ namespace TrueBIM.App.Tests.Modules.EngineeringParameters;
 
 public sealed class EngineeringRulesTests
 {
+    [Theory]
+    [InlineData(0, 1.1, 0)]
+    [InlineData(0.015, 1, 0.1)]
+    [InlineData(0.015, 1.1, 0.1)]
+    [InlineData(0.1, 1, 0.1)]
+    [InlineData(0.11, 1.1, 0.1)]
+    [InlineData(0.14, 1.1, 0.2)]
+    public void LengthMetres_KeepsPositiveLengthsAtLeastOneDecimetre(double metres, double reserve, double expected)
+    {
+        Assert.Equal(expected, EngineeringRules.LengthMetres(metres, reserve));
+    }
+
     [Fact]
     public void NominalSizeAndMassUseDifferentDiameters()
     {
