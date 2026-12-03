@@ -118,10 +118,9 @@ internal static class OpeningPierFrames
                     frame = doc.Create.NewFamilyInstance(reference, pier.Center, along, symbol);
                 }
                 var geometry = new FrameGeometry(frame, g.N);
-                var availableHeight = g.Thickness - 2 * Cover;
                 double height = geometry.Span(g.N);
-                if (height > availableHeight + Tolerance)
-                    throw new ClearanceException($"Высота каркаса {height / Mm:F1} мм. В плите {g.Thickness / Mm:F1} мм при слое 20 мм сверху и снизу доступно {availableHeight / Mm:F1} мм.");
+                if (height > g.Thickness + Tolerance)
+                    throw new ClearanceException($"Высота каркаса {height / Mm:F1} мм превышает толщину плиты {g.Thickness / Mm:F1} мм.");
                 var origin = ((LocationPoint)frame.Location).Point;
                 var direction = geometry.LongAxis;
                 double angle = Math.Atan2(g.N.DotProduct(direction.CrossProduct(along)), direction.DotProduct(along));
@@ -133,7 +132,7 @@ internal static class OpeningPierFrames
                     geometry = new FrameGeometry(frame, g.N);
                 }
                 var offset = frame.get_Parameter(BuiltInParameter.INSTANCE_FREE_HOST_OFFSET_PARAM);
-                double dz = -g.Thickness + Cover - geometry.Vertices.Min(p => g.Coord(p, g.N));
+                double dz = -(g.Thickness + height) / 2 - geometry.Vertices.Min(p => g.Coord(p, g.N));
                 if (Math.Abs(dz) > Tolerance && (offset == null || offset.IsReadOnly || !offset.Set(offset.AsDouble() + dz)))
                     throw new InvalidOperationException("У типоразмера недоступно смещение по высоте.");
                 double anchor = SlabLayoutRules.OpeningAnchor(geometry.LongDiameter / Mm, settings.Rs, settings.Rbt) * Mm;
@@ -192,9 +191,9 @@ internal static class OpeningPierFrames
                 ElementTransformUtils.MoveElement(frame.Document, frame.Id, shift);
                 geometry = new FrameGeometry(frame, g.N);
             }
-            if (geometry.Vertices.Any(p => g.Coord(p, g.N) > -Cover + Tolerance ||
-                g.Coord(p, g.N) < -g.Thickness + Cover - Tolerance))
-                throw new ClearanceException("Не обеспечен защитный слой по высоте каркаса.");
+            if (geometry.Vertices.Any(p => g.Coord(p, g.N) > Tolerance ||
+                g.Coord(p, g.N) < -g.Thickness - Tolerance))
+                throw new ClearanceException("Стержни каркаса выходят за верхнюю или нижнюю грань плиты.");
             using var positioned = new PierFrameFootprint(geometry.Solids, g, pier);
             var gaps = positioned.Gaps(XYZ.Zero);
             if (Math.Abs(gaps.Left - gaps.Right) > Tolerance)
