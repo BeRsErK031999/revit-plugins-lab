@@ -5,7 +5,7 @@ using static TrueBIM.App.Modules.SlabReinforcement.SlabGeometry;
 namespace TrueBIM.App.Modules.SlabReinforcement;
 
 internal sealed record OpeningBarRun(XYZ Axis, XYZ Cross, OpeningRow Row, bool InsetStart = false,
-    bool InsetEnd = false, bool FromContour = false);
+    bool InsetEnd = false);
 
 internal sealed record SupportedOpeningRun(OpeningBarRun Run, double Lo, double Hi)
 {
@@ -32,15 +32,14 @@ internal sealed record SupportedOpeningRun(OpeningBarRun Run, double Lo, double 
                 if (Math.Min(p,q) <= coreStart + .05 && Math.Max(p,q) >= coreEnd - .05)
                 { lo = Math.Min(p,q); hi = Math.Max(p,q); break; }
             }
-            // Collinear shoulders may share bars only within the same continuous concrete section.
-            int index = hi <= lo ? -1 : result.FindIndex(r => (run.FromContour || r.Run.FromContour) &&
-                r.Run.Axis.IsAlmostEqualTo(axis, 1e-8) && Math.Abs(r.Run.Row.Station - row.Station) < .001 &&
-                Math.Abs(lo - r.Lo) < .001 && Math.Abs(hi - r.Hi) < .001 && row.Start <= r.Run.Row.End + 2 * anchor);
+            // A break in the concrete keeps collinear bars independent even when their anchorage overlaps.
+            int index = hi <= lo ? -1 : result.FindIndex(r => r.Run.Axis.IsAlmostEqualTo(axis, 1e-8) &&
+                r.Run.Row.Meets(row, anchor) && Math.Abs(lo - r.Lo) < .001 && Math.Abs(hi - r.Hi) < .001);
             if (index < 0) result.Add(new(run, lo, hi));
             else
             {
-                var previous = result[index].Run.Row;
-                result[index] = new(run with { Row = previous with { End = Math.Max(previous.End, row.End) }, FromContour = true }, lo, hi);
+                var previous = result[index];
+                result[index] = previous with { Run = previous.Run with { Row = previous.Run.Row.Union(row) } };
             }
         }
         return result;
