@@ -3,7 +3,7 @@ using Autodesk.Revit.DB;
 
 namespace TrueBIM.App.Modules.SlabReinforcement;
 
-internal sealed record OpeningPier(XYZ First, XYZ Second)
+internal sealed record OpeningPier(XYZ First, XYZ Second, CurveLoop FirstOutline, CurveLoop SecondOutline)
 {
     internal XYZ Center => (First + Second) / 2;
     internal double Width => First.DistanceTo(Second);
@@ -18,7 +18,7 @@ internal sealed record OpeningPier(XYZ First, XYZ Second)
             if (best == null || width < best.Width - 1e-8 ||
                 Math.Abs(width - best.Width) <= 1e-8 && overlap > longestOverlap)
             {
-                best = new(p, q);
+                best = new(p, q, a, b);
                 longestOverlap = overlap;
             }
         }

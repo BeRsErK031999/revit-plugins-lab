@@ -70,7 +70,7 @@ internal static class SlabOpeningService
         var contours = g.Loops.OrderByDescending(l => GeometryCreationUtilities.CreateExtrusionGeometry(new[] { l }, g.N, 1).Volume).ToList();
         var groups = plan.Groups;
         var old = SlabReinforcementService.Tagged(floor, SlabReinforcementService.OpeningSchemaId);
-        var warnings = new List<string>(plan.Warnings);
+        var warnings = new List<string>();
         var details = new List<Detail>();
         var types = new FilteredElementCollector(doc).OfClass(typeof(RebarBarType)).Cast<RebarBarType>().ToList();
         var solids = new Dictionary<double, Solid>();
@@ -107,7 +107,7 @@ internal static class SlabOpeningService
             {
                 XYZ origin = g.Origin + cross * (row.Station * Mm);
                 XYZ Point(double along, int layer) => origin + axis * (along * Mm) - g.N * depths[layer];
-                var range = g.Range(axis);
+                var range = g.Range(axis, contours[0]);
                 double radius = bars.Max(t => t.BarModelDiameter) / 2;
                 if (!solids.TryGetValue(radius, out var solid))
                 {
@@ -161,14 +161,7 @@ internal static class SlabOpeningService
                 details.Add(new(type, true, axis.CrossProduct(g.N), points));
             }
         }
-        if (plan.Warnings.Count > 0 && old.Count > 0)
-        {
-            // Legacy bars identify their slab only. A shared row may serve more than one opening.
-            warnings.Add("Прежние стержни относятся к плите в целом. До уточнения обрамления дуги сохранено существующее наружное армирование.");
-            old.Clear();
-            details.Clear();
-        }
-        else if (details.Count == 0 && warnings.Count > 0 && old.Count > 0)
+        if (details.Count == 0 && warnings.Count > 0 && old.Count > 0)
         {
             warnings.Add("Новые стержни построить не удалось. Сохранено прежнее обрамление плиты.");
             old.Clear();
