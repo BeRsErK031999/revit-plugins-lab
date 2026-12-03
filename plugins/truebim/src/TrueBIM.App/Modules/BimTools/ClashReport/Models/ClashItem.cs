@@ -10,8 +10,6 @@ public sealed class ClashItem : INotifyPropertyChanged
     private string comment;
     private bool isElement1Resolved;
     private bool isElement2Resolved;
-    private string element1Name = string.Empty;
-    private string element2Name = string.Empty;
     private string message = string.Empty;
     private NavigationBounds? navigationBounds;
 
@@ -40,8 +38,8 @@ public sealed class ClashItem : INotifyPropertyChanged
         Z = z;
         this.status = status;
         this.comment = comment?.Trim() ?? string.Empty;
-        Element1SourceName = element1SourceName?.Trim() ?? string.Empty;
-        Element2SourceName = element2SourceName?.Trim() ?? string.Empty;
+        ReportElement1 = new ClashElementInfo("", "", element1SourceName?.Trim() ?? "");
+        ReportElement2 = new ClashElementInfo("", "", element2SourceName?.Trim() ?? "");
         LinkedElementId1 = linkedElementId1;
         LinkedElementId2 = linkedElementId2;
         Source = string.IsNullOrWhiteSpace(source) ? "Импорт" : source.Trim();
@@ -56,8 +54,8 @@ public sealed class ClashItem : INotifyPropertyChanged
     public string CheckName { get; init; } = string.Empty;
     public string Level { get; init; } = string.Empty;
     public string ImageReference { get; init; } = string.Empty;
-    public string Object1Description { get; init; } = string.Empty;
-    public string Object2Description { get; init; } = string.Empty;
+    public ClashElementInfo ReportElement1 { get; init; }
+    public ClashElementInfo ReportElement2 { get; init; }
     public string CommentHistory { get; internal set; } = string.Empty;
 
     // Selection in the active document uses the instance ID for a linked element.
@@ -79,9 +77,9 @@ public sealed class ClashItem : INotifyPropertyChanged
 
     public string StableId => ClashId;
 
-    public string Element1SourceName { get; }
+    public string Element1SourceName => ReportElement1.Document;
 
-    public string Element2SourceName { get; }
+    public string Element2SourceName => ReportElement2.Document;
 
     public double? X { get; }
 
@@ -155,24 +153,18 @@ public sealed class ClashItem : INotifyPropertyChanged
         }
     }
 
-    public string Element1Name
-    {
-        get => element1Name;
-        set
-        {
-            element1Name = value ?? string.Empty;
-            OnPropertyChanged();
-        }
-    }
+    public ClashElementInfo Element1Info => resolvedElement1 ?? ReportElement1;
+    public ClashElementInfo Element2Info => resolvedElement2 ?? ReportElement2;
 
-    public string Element2Name
+    private ClashElementInfo? resolvedElement1;
+    private ClashElementInfo? resolvedElement2;
+
+    internal void UpdateElementInfo(ClashElementInfo first, ClashElementInfo second)
     {
-        get => element2Name;
-        set
-        {
-            element2Name = value ?? string.Empty;
-            OnPropertyChanged();
-        }
+        resolvedElement1 = first;
+        resolvedElement2 = second;
+        OnPropertyChanged(nameof(Element1Info));
+        OnPropertyChanged(nameof(Element2Info));
     }
 
     public string Message
@@ -251,3 +243,5 @@ public sealed class ClashItem : INotifyPropertyChanged
         double MaxY,
         double MaxZ);
 }
+
+public sealed record ClashElementInfo(string Name, string Type, string Document);
