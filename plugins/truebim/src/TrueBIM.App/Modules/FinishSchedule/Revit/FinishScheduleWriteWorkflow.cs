@@ -86,10 +86,9 @@ public sealed class FinishScheduleWriteWorkflow
             new FinishQuantityRequest(calculation.Collection.Rooms, calculation.Build.Classification.Elements));
         FinishWritePlan roomPlan = roomWriter.Plan(document, roomTargets);
         FinishWritePlan ownershipPlan = ownershipWriter.Plan(document, ownershipTargets);
-        FinishRoomSchedulePlan schedulePlan = schedulePlanBuilder.Build(
-            settings,
-            calculation.Build.RoomScope.SelectedRooms);
-        FinishRoomSchedulePreflight schedulePreflight = scheduleBuilder.Preflight(document, schedulePlan);
+        FinishRoomSchedulePreflight schedulePreflight = settings.CreateSchedule
+            ? scheduleBuilder.Preflight(document, schedulePlanBuilder.Build(settings, calculation.Build.RoomScope.SelectedRooms))
+            : FinishRoomSchedulePreflight.Skipped;
         FinishScheduleWritePreview preview = new(
             calculation.Aggregation.Groups.Count,
             calculation.Aggregation.RoomOutputs.Count,
@@ -178,7 +177,7 @@ public sealed class FinishScheduleWriteWorkflow
                 0,
                 preflightSkippedOwnership,
                 preflightWarnings,
-                "Параметры и управляемая спецификация уже актуальны; транзакции не открывались.",
+                "Параметры уже совпадают с расчётом.",
                 preview.Schedule.ScheduleId.HasValue && preview.Schedule.Plan is not null
                     ? new FinishRoomScheduleApplyResult(
                         preview.Schedule.ScheduleId.Value,
@@ -237,26 +236,27 @@ public sealed class FinishScheduleWriteWorkflow
             int appliedRoomValues = roomWriter.Apply(document, roomPlan);
             timings.Add(StopStage(FinishScheduleStageNames.RoomWrite, stageTimer));
 
-            stageTimer.Restart();
-            FinishRoomScheduleApplyResult scheduleResult = scheduleBuilder.Apply(
-                document,
-                preview.Schedule,
-                headerMode);
-            timings.Add(StopStage(FinishScheduleStageNames.ScheduleWrite, stageTimer));
+            FinishRoomScheduleApplyResult? scheduleResult = null;
+            if (preview.Schedule.RequiresTransaction)
+            {
+                stageTimer.Restart();
+                scheduleResult = scheduleBuilder.Apply(document, preview.Schedule, headerMode);
+                timings.Add(StopStage(FinishScheduleStageNames.ScheduleWrite, stageTimer));
+            }
             FinishTransactionStatus.EnsureAssimilated(group);
             groupStarted = false;
             FinishSchedulePerformanceSummary performance = CompleteApplyPerformance(timings, totalTimer);
 
             string[] warnings = preflightWarnings
                 .Concat(ownershipResult.Warnings)
-                .Concat(GetHeaderModeWarnings(headerMode))
+                .Concat(scheduleResult is null ? [] : GetHeaderModeWarnings(headerMode))
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
             logger.Info(
                 $"Finish Schedule parameters written. RoomValues={appliedRoomValues}; "
                 + $"OwnershipValues={ownershipResult.AppliedCount}; "
                 + $"OwnershipSkipped={preflightSkippedOwnership + ownershipResult.SkippedCount}; "
-                + $"ScheduleAction={scheduleResult.Action}; ScheduleId={scheduleResult.ScheduleId}; "
+                + $"ScheduleAction={preview.Schedule.Action}; ScheduleId={scheduleResult?.ScheduleId}; "
                 + $"HeaderMode={headerMode}; "
                 + $"Warnings={warnings.Length}; ElapsedMs={totalTimer.ElapsedMilliseconds}.");
             return new FinishScheduleWriteResult(
@@ -318,11 +318,16 @@ public sealed class FinishScheduleWriteWorkflow
     }
 
     private static string BuildSuccessMessage(
-        FinishRoomScheduleApplyResult schedule,
+        FinishRoomScheduleApplyResult? schedule,
         FinishScheduleHeaderMode headerMode,
         int roomValues,
         int ownershipValues)
     {
+        if (schedule is null)
+        {
+            return $"Расчёт завершён. Обновлено значений в помещениях: {roomValues}.";
+        }
+
         string operation = $"Создана «{schedule.ScheduleName}»";
         string header = headerMode switch
         {

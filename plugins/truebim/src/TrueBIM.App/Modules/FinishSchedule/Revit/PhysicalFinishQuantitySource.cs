@@ -54,6 +54,7 @@ public sealed class PhysicalFinishQuantitySource : IFinishQuantitySource
         FinishElementGeometryCache elementGeometryCache = new(document);
 
         using FinishRoomGeometryCache roomGeometryCache = new(document);
+        FinishWallPlanFilter wallPlanFilter = new(elementGeometryCache);
         foreach (FinishRoomCandidateSnapshot room in request.Rooms)
         {
             if (!roomGeometryCache.TryGet(room.ElementId, out FinishRoomGeometryData? roomGeometry, out FinishGeometryWarning? warning)
@@ -78,7 +79,11 @@ public sealed class PhysicalFinishQuantitySource : IFinishQuantitySource
                 warningKeys);
             IReadOnlyList<FinishClassifiedElement> candidates = room.Bounds is null
                 ? []
-                : QueryCandidates(index, searchBounds, room).Where(e => CanReachFromRoom(room, e, obstacles)).ToArray();
+                : QueryCandidates(index, searchBounds, room)
+                    .Where(e => CanReachFromRoom(room, e, obstacles))
+                    .Where(e => e.Category != FinishPreviewCategory.Walls || directBoundaryIds.Walls.Contains(e.Element.ElementId)
+                        || wallPlanFilter.CanTouch(room.ElementId, roomGeometry, e.Element.ElementId))
+                    .ToArray();
             consideredElementIds.UnionWith(candidates.Select(candidate => candidate.Element.ElementId));
             CalculateFallbackWalls(
                 room.ElementId,
@@ -138,7 +143,7 @@ public sealed class PhysicalFinishQuantitySource : IFinishQuantitySource
                 eligible.KeepLargest(contact);
         }
         IReadOnlyDictionary<long, long> contourOwners = new FinishConnectedWallContactSource().AddContacts(document, request, eligible);
-        FinishOffLevelContactSource.AddContacts(document, request, roomGeometryCache, eligible);
+        FinishOffLevelContactSource.AddContacts(document, request, roomGeometryCache, wallPlanFilter, eligible);
         FinishOccurrence[] contacts = eligible.Build().ToArray();
         ConfirmBoundedWallContacts(warnings, contacts, elementsById, roomsById);
         FinishQuantityResult floors = FinishFloorRoomAreas.Calculate(document, request, obstacles);

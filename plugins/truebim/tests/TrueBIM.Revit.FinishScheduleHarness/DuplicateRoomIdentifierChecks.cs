@@ -10,7 +10,7 @@ namespace TrueBIM.Revit.FinishScheduleHarness;
 
 internal static class DuplicateRoomIdentifierChecks
 {
-    public static void Run(Document document, ITrueBimLogger logger, Action<bool, string> check)
+    public static void Run(Document document, ITrueBimLogger logger, Action<bool, string> check, bool wallPlanGapOnly = false)
     {
         using TransactionGroup group = new(document, "Repeated room identifiers regression");
         group.Start();
@@ -65,6 +65,17 @@ internal static class DuplicateRoomIdentifierChecks
         }
         check(rooms.All(room => room.Area > 0) && finishes.Count == 18,
             "Duplicate identifier fixture has three placed rooms and eighteen finish elements");
+        using (TransactionGroup wallFixture = new(document, "Wall plan gap regression"))
+        {
+            wallFixture.Start();
+            VerifyWallPlanGap(document, rooms[0], (Wall)finishes[0], check);
+            wallFixture.RollBack();
+        }
+        if (wallPlanGapOnly)
+        {
+            group.RollBack();
+            return;
+        }
         FinishScheduleSettings defaults = FinishScheduleSettings.CreateDefault() with
         {
             DescriptionParameter = ParameterReference.BuiltIn("Description", (long)BuiltInParameter.ALL_MODEL_DESCRIPTION,
@@ -96,6 +107,33 @@ internal static class DuplicateRoomIdentifierChecks
                 (passed, message) => check(passed, mode + ": " + message));
         }
         group.RollBack();
+    }
+
+    private static void VerifyWallPlanGap(Document document, Room room, Wall boundaryWall, Action<bool, string> check)
+    {
+        Level level = (Level)document.GetElement(room.LevelId);
+        Wall diagonal;
+        using (Transaction transaction = new(document, "Diagonal wall outside the room corner"))
+        {
+            transaction.Start();
+            using Line axis = Line.CreateBound(new XYZ(8, 14, level.Elevation), new XYZ(14, 8, level.Elevation));
+            diagonal = Wall.Create(document, axis, boundaryWall.GetTypeId(), level.Id, 10, 0, false, false);
+            diagonal.get_Parameter(BuiltInParameter.WALL_ATTR_ROOM_BOUNDING).Set(0);
+            transaction.Commit();
+        }
+
+        using BoundingBoxXYZ roomBox = room.get_BoundingBox(null);
+        using BoundingBoxXYZ wallBox = diagonal.get_BoundingBox(null);
+        check(wallBox.Min.X < roomBox.Max.X && wallBox.Min.Y < roomBox.Max.Y
+            && wallBox.Max.X > roomBox.Min.X && wallBox.Max.Y > roomBox.Min.Y, "Diagonal wall and room boxes overlap in plan");
+        long roomId = RevitElementIds.GetValue(room.Id);
+        using FinishRoomGeometryCache rooms = new(document);
+        check(rooms.TryGet(roomId, out var geometry, out _), "Room solid is available for plan filtering");
+        FinishWallPlanFilter filter = new(new FinishElementGeometryCache(document));
+        check(!filter.CanTouch(roomId, geometry!, RevitElementIds.GetValue(diagonal.Id)),
+            "Plan gap excludes the diagonal wall from room contact checks");
+        check(filter.CanTouch(roomId, geometry!, RevitElementIds.GetValue(boundaryWall.Id)),
+            "Touching wall remains eligible for room contact checks");
     }
 
     private static void RunMode(Document document, FinishSchedulePreviewService service, FinishScheduleWriteWorkflow workflow,

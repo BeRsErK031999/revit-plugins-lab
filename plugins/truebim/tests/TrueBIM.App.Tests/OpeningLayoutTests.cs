@@ -20,6 +20,17 @@ public sealed class OpeningLayoutTests
     }
 
     [Fact]
+    public void SmallConnectedGroupRetainsItsMembersForPierFrames()
+    {
+        OpeningBox[] holes = { new(0, 100, 0, 100), new(180, 280, 0, 100), new(430, 530, 0, 100) };
+        var groups = OpeningLayout.ConnectedGroups(holes, (i, j) => holes[i].Gap(holes[j]));
+        Assert.Equal(2, groups.Count);
+        Assert.Equal(new[] { 0, 1 }, groups[0].Members);
+        Assert.False(groups[0].RequiresBars);
+        Assert.Equal(new[] { 2 }, groups[1].Members);
+    }
+
+    [Fact]
     public void DistanceBetweenActualContoursControlsGrouping()
     {
         OpeningBox[] holes = { new(0, 400, 0, 400), new(410, 810, 0, 400) };

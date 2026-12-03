@@ -77,12 +77,15 @@ public sealed class FinishScheduleWindow : TrueBimWindow
         "Параметр экземпляра помещения, по которому будет ограничена область расчёта.");
     private readonly TextBox sectionValueInput = CreateTextInput(
         "Точное значение секции или корпуса. Сбор доступных значений будет добавлен вместе с preview FS-004.");
+    private readonly CheckBox createScheduleInput = CreateCheckBox(
+        "Создавать спецификацию",
+        "При каждом формировании добавлять новый вид спецификации по рассчитанным параметрам помещений.");
     private readonly TextBox scheduleNameInput = CreateTextInput(
-        "Имя спецификации помещений, которой будет управлять TrueBIM.");
+        "Название новой спецификации. Если имя занято, TrueBIM добавит порядковый номер.");
     private readonly TextBox roomListWidthInput = CreateWidthInput(
         "Ширина столбца с перечнем помещений, от 10 до 200 мм.");
     private readonly TextBox descriptionWidthInput = CreateWidthInput(
-        "Единая ширина столбцов с описанием стен, потолка и пола, от 10 до 200 мм.");
+        "Ширина описания от 10 до 200 мм. По ней выравниваются строки площадей в параметрах помещений.");
     private readonly TextBox areaWidthInput = CreateWidthInput(
         "Единая ширина столбцов площади, от 10 до 200 мм.");
     private readonly TextBlock validationText = new()
@@ -227,7 +230,7 @@ public sealed class FinishScheduleWindow : TrueBimWindow
             (_, _) => RequestScheduleOpen(),
             isEnabled: false,
             minWidth: 165);
-        openScheduleButton.ToolTip = "Закрыть окно и открыть созданную или обновлённую спецификацию в Revit.";
+        openScheduleButton.ToolTip = "Закрыть окно и открыть созданную спецификацию в Revit.";
         ToolTipService.SetShowOnDisabled(openScheduleButton, true);
 
         warningsButtonIcon = new Image
@@ -571,8 +574,9 @@ public sealed class FinishScheduleWindow : TrueBimWindow
     private UIElement CreateScheduleContent()
     {
         StackPanel panel = new();
+        panel.Children.Add(createScheduleInput);
         panel.Children.Add(CreateDescription(
-            "TrueBIM будет обновлять только спецификацию со своим служебным маркером. Чужой вид с тем же именем останется без изменений."));
+            "Снимите галочку, чтобы обновить параметры помещений без создания нового вида."));
         panel.Children.Add(CreateFieldRow("Название", scheduleNameInput));
         panel.Children.Add(CreateColumnWidthSettings());
         return panel;
@@ -661,6 +665,8 @@ public sealed class FinishScheduleWindow : TrueBimWindow
         levelInput.SelectionChanged += (_, _) => OnInputChanged();
         sectionParameterInput.SelectionChanged += (_, _) => OnInputChanged();
         sectionValueInput.TextChanged += (_, _) => OnInputChanged();
+        createScheduleInput.Checked += (_, _) => OnInputChanged(refreshDependencies: true);
+        createScheduleInput.Unchecked += (_, _) => OnInputChanged(refreshDependencies: true);
         scheduleNameInput.TextChanged += (_, _) => OnInputChanged();
         roomListWidthInput.TextChanged += (_, _) => OnInputChanged();
         descriptionWidthInput.TextChanged += (_, _) => OnInputChanged();
@@ -742,6 +748,7 @@ public sealed class FinishScheduleWindow : TrueBimWindow
             levelInput.SelectedItem = levels.FirstOrDefault(level => level.ElementId == settings.Scope.LevelId);
             SetSelectedParameter(sectionParameterInput, settings.Scope.SectionParameter);
             sectionValueInput.Text = settings.Scope.SectionValue;
+            createScheduleInput.IsChecked = settings.CreateSchedule;
             scheduleNameInput.Text = settings.ScheduleName;
             FinishScheduleColumnWidths widths = settings.EffectiveColumnWidths;
             roomListWidthInput.Text = FormatMillimeters(widths.RoomListMillimeters);
@@ -790,7 +797,10 @@ public sealed class FinishScheduleWindow : TrueBimWindow
             new FinishScheduleColumnWidths(
                 ReadMillimeters(roomListWidthInput),
                 ReadMillimeters(descriptionWidthInput),
-                ReadMillimeters(areaWidthInput)));
+                ReadMillimeters(areaWidthInput)))
+        {
+            CreateSchedule = createScheduleInput.IsChecked == true
+        };
     }
 
     private static string FormatMillimeters(double value)
@@ -895,6 +905,10 @@ public sealed class FinishScheduleWindow : TrueBimWindow
         levelInput.IsEnabled = scope == ReportScopeKind.Level;
         sectionParameterInput.IsEnabled = scope == ReportScopeKind.Section;
         sectionValueInput.IsEnabled = scope == ReportScopeKind.Section;
+        bool createSchedule = createScheduleInput.IsChecked == true;
+        scheduleNameInput.IsEnabled = createSchedule;
+        roomListWidthInput.IsEnabled = createSchedule;
+        areaWidthInput.IsEnabled = createSchedule;
     }
 
     private static void SetCategoryState(

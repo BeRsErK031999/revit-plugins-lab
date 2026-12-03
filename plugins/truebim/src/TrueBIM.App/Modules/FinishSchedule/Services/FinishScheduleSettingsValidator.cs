@@ -137,7 +137,7 @@ public sealed class FinishScheduleSettingsValidator
         }
 
         ValidateScope(settings.Scope, catalog, categories, issues);
-        if (string.IsNullOrWhiteSpace(settings.ScheduleName))
+        if (settings.CreateSchedule && string.IsNullOrWhiteSpace(settings.ScheduleName))
         {
             issues.Add(new FinishScheduleValidationIssue(
                 "schedule_name.empty",
@@ -145,7 +145,7 @@ public sealed class FinishScheduleSettingsValidator
                 "Задайте название спецификации."));
         }
 
-        ValidateColumnWidths(settings.EffectiveColumnWidths, issues);
+        ValidateColumnWidths(settings, issues);
         IReadOnlyList<NamedParameterReference> outputParameters = CollectOutputParameters(
             settings,
             enabledCategories);
@@ -156,20 +156,26 @@ public sealed class FinishScheduleSettingsValidator
     }
 
     private static void ValidateColumnWidths(
-        FinishScheduleColumnWidths widths,
+        FinishScheduleSettings settings,
         List<FinishScheduleValidationIssue> issues)
     {
-        ValidateColumnWidth(
-            widths.RoomListMillimeters,
-            "schedule_width.room_list.invalid",
-            "schedule_width.room_list",
-            "перечня помещений",
-            issues);
+        FinishScheduleColumnWidths widths = settings.EffectiveColumnWidths;
         ValidateColumnWidth(
             widths.DescriptionMillimeters,
             "schedule_width.description.invalid",
             "schedule_width.description",
             "описания отделки",
+            issues);
+        if (!settings.CreateSchedule)
+        {
+            return;
+        }
+
+        ValidateColumnWidth(
+            widths.RoomListMillimeters,
+            "schedule_width.room_list.invalid",
+            "schedule_width.room_list",
+            "перечня помещений",
             issues);
         ValidateColumnWidth(
             widths.AreaMillimeters,

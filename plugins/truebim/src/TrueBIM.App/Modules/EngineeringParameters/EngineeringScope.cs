@@ -19,8 +19,12 @@ internal static class EngineeringScope
         {
             var ids = new HashSet<ElementId>(selected);
             foreach (ElementId id in selected)
-                if (doc.GetElement(id) is MEPCurve host && Supported(host))
+            {
+                var host = doc.GetElement(id);
+                if (host is (Pipe or Duct) && Supported(host) || host is FamilyInstance family &&
+                    (family.Category?.Id == new ElementId(BuiltInCategory.OST_PipeFitting) || IsDuctFittingOrAccessory(family)))
                     ids.UnionWith(InsulationLiningBase.GetInsulationIds(doc, id));
+            }
             candidates = ids.Select(doc.GetElement).Where(e => e != null && filter.PassesFilter(e));
         }
         else
@@ -37,6 +41,10 @@ internal static class EngineeringScope
         if (scope == DesignationScope.View && result.Count > 0) DesignationViewVisibility.Restrict(doc, view, result);
         return result.Values;
     }
+
+    internal static bool IsDuctFittingOrAccessory(FamilyInstance host) =>
+        host.Category?.Id == new ElementId(BuiltInCategory.OST_DuctFitting) ||
+        host.Category?.Id == new ElementId(BuiltInCategory.OST_DuctAccessory);
 
     private static bool Supported(Element element) => element switch
     {

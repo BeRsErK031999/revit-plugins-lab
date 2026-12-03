@@ -78,6 +78,7 @@ public sealed class FinishScheduleProfileStorage
             DescriptionParameter = profile.DescriptionParameter?.ToReference(),
             RoomIdentifier = new RoomIdentifierSettings(roomMode, roomParameter),
             WriteOwnership = profile.WriteOwnership ?? defaults.WriteOwnership,
+            CreateSchedule = profile.CreateSchedule ?? defaults.CreateSchedule,
             Walls = ToCategorySettings(profile.Walls, defaults.Walls),
             Floors = ToCategorySettings(profile.Floors, defaults.Floors),
             Ceilings = ToCategorySettings(profile.Ceilings, defaults.Ceilings),
@@ -106,6 +107,7 @@ public sealed class FinishScheduleProfileStorage
             RoomIdentifierMode = settings.RoomIdentifier.Mode,
             RoomIdentifierParameter = ParameterReferenceData.FromReference(settings.RoomIdentifier.CustomParameter),
             WriteOwnership = settings.WriteOwnership,
+            CreateSchedule = settings.CreateSchedule,
             Walls = FinishCategoryProfileData.FromSettings(settings.Walls),
             Floors = FinishCategoryProfileData.FromSettings(settings.Floors),
             Ceilings = FinishCategoryProfileData.FromSettings(settings.Ceilings),
@@ -171,6 +173,8 @@ internal sealed class FinishScheduleProfileData
     public ParameterReferenceData? RoomIdentifierParameter { get; set; }
 
     public bool? WriteOwnership { get; set; }
+
+    public bool? CreateSchedule { get; set; }
 
     public FinishCategoryProfileData? Walls { get; set; }
 

@@ -22,18 +22,20 @@ public sealed class SlabOpeningsCommand : IExternalCommand
             floorId = floor.Id;
             var edge = SlabReinforcementCommand.PickEdge(ui, floor, "Выделите грань плиты вдоль буквенных осей для обрамления отверстий");
             var geometry = new SlabGeometry(floor, edge.Direction);
-            var window = new SlabOpeningWindow(floor, SlabOpeningService.ReadLayers(floor, geometry));
+            var plan = new SlabOpeningPlan(floor, geometry);
+            var layers = plan.Groups.Count > 0 ? SlabOpeningService.ReadLayers(floor, geometry) : Array.Empty<List<OpeningLayer>>();
+            var window = new SlabOpeningWindow(floor, layers, plan.Piers.Count);
             if (RevitModalWindowService.ShowDialog(window, data.Application.MainWindowHandle) != true)
                 return Result.Cancelled;
-            var result = SlabOpeningService.Apply(floor, geometry, window.Settings!);
+            var result = SlabOpeningService.Apply(floor, geometry, window.Settings!, plan);
             var report = new TaskDialog("Обрамление отверстий")
             {
                 MainInstruction = $"Плита {floor.Id} · учтено отверстий и групп: {result.Groups}",
-                MainContent = $"Форма 000: {result.Straight}. Форма 200: {result.Bends}. Заменено прежних стержней: {result.Replaced}."
+                MainContent = $"Форма 000: {result.Straight}. Форма 200: {result.Bends}. Каркасов в перешейках проверено и размещено: {result.Frames}. Заменено прежних стержней: {result.Replaced}."
             };
             if (result.Warnings.Count > 0)
             {
-                report.MainContent += $"\nТребуют решения проектировщика: {result.Warnings.Count} рядов. См. подробности.";
+                report.MainContent += $"\nЗамечаний для проектировщика: {result.Warnings.Count}. См. подробности.";
                 report.ExpandedContent = string.Join("\n", result.Warnings);
             }
             report.Show();
