@@ -1,0 +1,104 @@
+name: TrueBIM curtain walls - Revit 2024 test setup
+
+on:
+  push:
+    branches:
+      - codex/curtain-wall-elevations
+    paths:
+      - 'plugins/truebim/**'
+      - 'global.json'
+      - '.github/workflows/curtain-wall-test-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: curtain-wall-revit2024-test
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/codex/curtain-wall-elevations'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Test curtain release logic (no Revit host)
+        run: dotnet test plugins/truebim/tests/CurtainReleaseTests/CurtainReleaseTests.csproj -c Release
+
+      - name: Restore Revit 2024 reference DLLs
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '2024.3.40'
+          $api = Join-Path $env:RUNNER_TEMP 'revit2024-reference'
+          New-Item -ItemType Directory -Path $api -Force | Out-Null
+          foreach ($dll in @('RevitAPI', 'RevitAPIUI')) {
+            $id = ('Nice3point.Revit.Api.' + $dll).ToLowerInvariant()
+            $zip = Join-Path $env:RUNNER_TEMP "$id.$version.zip"
+            $expanded = Join-Path $env:RUNNER_TEMP "$id.$version"
+            Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/$id/$version/$id.$version.nupkg" -OutFile $zip
+            Expand-Archive -LiteralPath $zip -DestinationPath $expanded -Force
+            $matches = @(Get-ChildItem -LiteralPath $expanded -Recurse -File -Filter "$dll.dll" |
+              Where-Object { $_.Directory.Name -eq 'net48' })
+            if ($matches.Count -ne 1) { throw "Expected one net48 $dll.dll; found $($matches.Count)." }
+            $reference = $matches[0]
+            $assembly = [Reflection.AssemblyName]::GetAssemblyName($reference.FullName)
+            if ($assembly.Version.Major -ne 24) { throw "Wrong API assembly version: $assembly" }
+            Copy-Item -LiteralPath $reference.FullName -Destination $api
+            Write-Host "$dll reference: $assembly"
+          }
+          "TRUEBIM_CI_API=$api" >> $env:GITHUB_ENV
+
+      - name: Build test installer using existing packaging script
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inno = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $inno)) { throw 'Inno Setup 6 not found.' }
+          $empty = Join-Path $env:RUNNER_TEMP 'no-other-revit-api'
+          New-Item -ItemType Directory -Path $empty -Force | Out-Null
+          $roots = @{}
+          foreach ($year in 2019..2027) { $roots[[string]$year] = $empty }
+          $roots['2024'] = $env:TRUEBIM_CI_API
+          & ./plugins/truebim/scripts/build-installer.ps1 -AllowMissingRevitApi -RevitApiRoots $roots -InnoCompilerPath $inno
+          $report = @(Get-Content ./dist/build-report.json -Raw | ConvertFrom-Json)
+          $ready = @($report | Where-Object { $_.Result -eq 'Ready' })
+          if ($ready.Count -ne 1 -or $ready[0].RevitVersion -ne '2024') {
+            throw 'Unexpected installer version matrix.'
+          }
+          $setup = './dist/installer/TrueBIM-Setup.exe'
+          if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw 'Setup EXE missing.' }
+          $out = Join-Path $env:RUNNER_TEMP 'curtain-wall-test-artifact'
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          $short = $env:GITHUB_SHA.Substring(0, 8)
+          $target = Join-Path $out "TrueBIM-TEST-Revit2024-$short.exe"
+          Copy-Item -LiteralPath $setup -Destination $target
+          Copy-Item -LiteralPath ./dist/build-report.json -Destination $out
+          $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+          @(
+            "TEST BUILD ONLY - not a shared TrueBIM release"
+            "Commit: $env:GITHUB_SHA"
+            "Reference package: Nice3point Revit API 2024.3.40 (compile only)"
+            "SHA256: $hash"
+            "Curtain release logic tests passed; Revit runtime and full application tests not run."
+            "Installs into the existing current-user TrueBIM 2024 location. Use an approved test profile and a copy of the model."
+            "Keep the official installer for rollback; do not publish to the shared network folder."
+          ) | Set-Content -LiteralPath (Join-Path $out 'TEST-BUILD.txt') -Encoding UTF8
+
+      - name: Upload only the test setup and build report
+        uses: actions/upload-artifact@v4
+        with:
+          name: TrueBIM-TEST-Revit2024-${{ github.sha }}
+          path: ${{ runner.temp }}/curtain-wall-test-artifact/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

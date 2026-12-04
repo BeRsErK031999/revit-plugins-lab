@@ -35,17 +35,24 @@ public sealed class CurtainWallElevationsCommand : IExternalCommand
                 TaskDialog.Show(Caption, rows.Count == 0 ? "В проекте нет витражных стен." : "В проекте нет типа разреза.");
                 return Result.Cancelled;
             }
-            var window = new CurtainWindow(rows, types);
+            var dimTypes = new List<CurtainChoice> { new(long.MinValue, "По умолчанию в проекте") };
+            dimTypes.AddRange(new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>()
+                .Where(x => x.StyleType == DimensionStyleType.Linear).OrderBy(x => x.Name)
+                .Select(x => new CurtainChoice(RevitElementIds.GetValue(x.Id), x.Name)));
+            var textTypes = new List<CurtainChoice> { new(long.MinValue, "По умолчанию в проекте") };
+            textTypes.AddRange(new FilteredElementCollector(doc).OfClass(typeof(TextNoteType)).Cast<TextNoteType>()
+                .OrderBy(x => x.Name).Select(x => new CurtainChoice(RevitElementIds.GetValue(x.Id), x.Name)));
+            var window = new CurtainWindow(rows, types, dimTypes, textTypes, CurtainService.FolderParameters(doc), CurtainPreferences.PathFor(doc.PathName));
             new WindowInteropHelper(window).Owner = commandData.Application.MainWindowHandle;
             if (window.ShowDialog() != true) return Result.Cancelled;
             var report = CurtainService.Create(doc, window.SelectedRows, window.SectionTypeId,
-                window.ViewScale, window.Outside, window.MarginMm, logger);
+                window.ViewScale, window.Outside, window.MarginMm, logger, window.Format, window.UpdateExisting, window.FolderParameterId, window.FolderValue);
             var dialog = new TaskDialog(Caption)
             {
-                MainInstruction = $"Создано: {report.Created}; пропущено: {report.Skipped}; ошибки: {report.Errors}.",
-                MainContent = string.Join("\n", report.Lines.Take(8)),
-                ExpandedContent = string.Join("\n", report.Lines.Take(100)),
-                FooterText = "Первая версия: виды без размеров и листов. Проверьте геометрию и видимость. Полный отчёт в логах."
+                MainInstruction = $"Создано: {report.Created}; обновлено: {report.Updated}; пропущено: {report.Skipped}; ошибки: {report.Errors}; замечания: {report.AnnotationWarnings}.",
+                MainContent = $"Время обработки: {report.Elapsed.TotalSeconds:0.0} с.\n" + string.Join("\n", report.Lines.Take(8).Select(CurtainReleaseRules.Explain)),
+                ExpandedContent = string.Join("\n", report.Lines.Take(100).Select(CurtainReleaseRules.Explain)),
+                FooterText = "Контур проёма расчётный. После изменения модели обновите оформление. Радиусные витражи оформляются вручную. Полный отчёт в логах."
             };
             dialog.Show();
             return Result.Succeeded;
@@ -53,8 +60,8 @@ public sealed class CurtainWallElevationsCommand : IExternalCommand
         catch (Exception ex)
         {
             logger.Error("Curtain wall elevations command failed.", ex);
-            message = ex.Message;
-            TaskDialog.Show(Caption, $"Не удалось выполнить команду: {ex.Message}");
+            message = CurtainReleaseRules.Explain(ex.Message);
+            TaskDialog.Show(Caption, $"Не удалось выполнить команду: {message}");
             return Result.Failed;
         }
     }
