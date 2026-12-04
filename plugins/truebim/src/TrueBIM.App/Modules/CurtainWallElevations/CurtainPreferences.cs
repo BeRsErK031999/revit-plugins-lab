@@ -19,6 +19,8 @@ internal sealed class CurtainPreferences
     public bool OnlyMarked { get; set; }
     public bool OnlyAvailable { get; set; }
     public bool Opening { get; set; }
+    public long? FolderParameter { get; set; }
+    public string FolderValue { get; set; } = "Витражи";
     public double Left { get; set; } = 65;
     public double Right { get; set; } = 65;
     public double Top { get; set; } = 75;

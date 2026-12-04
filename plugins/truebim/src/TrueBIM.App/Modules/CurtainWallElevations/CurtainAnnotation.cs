@@ -4,37 +4,6 @@ using Autodesk.Revit.DB.ExtensibleStorage;
 
 namespace TrueBIM.App.Modules.CurtainWallElevations;
 
-public sealed class CurtainFormatOptions
-{
-    public CurtainFormatOptions(bool opening, double left, double right, double top, double bottom, long? dimensionType = null, long? textType = null)
-    {
-        if (new[] { left, right, top, bottom }.Any(x => !ValidGap(x))) throw new ArgumentOutOfRangeException(nameof(left));
-        Opening = opening; Left = opening ? left : 0; Right = opening ? right : 0;
-        Top = opening ? top : 0; Bottom = opening ? bottom : 0;
-        DimensionTypeId = dimensionType; TextTypeId = textType;
-    }
-    public bool Opening { get; }
-    public long? DimensionTypeId { get; }
-    public long? TextTypeId { get; }
-    // All coordinates and tolerance in the same units. Boundary profiles must not create inner divisions.
-    public static bool IsInteriorAxis(double position, double profileMin, double profileMax, double min, double max, double tolerance)
-        => position > min + tolerance && position < max - tolerance && profileMin > min + tolerance && profileMax < max - tolerance;
-    public static List<double> UniqueAxes(IEnumerable<double> positions, double tolerance)
-    {
-        var result = new List<double>();
-        foreach (double p in positions.OrderBy(x => x))
-            if (result.Count == 0 || p - result[result.Count - 1] > tolerance) result.Add(p);
-        return result;
-    }
-    public static bool NeedsTextOffset(double lengthMm, int scale) => scale > 0 && lengthMm / scale < 5.0;
-    public double Left { get; }
-    public double Right { get; }
-    public double Top { get; }
-    public double Bottom { get; }
-    public static bool ValidGap(double mm) => !double.IsNaN(mm) && !double.IsInfinity(mm) && mm >= 0 && mm <= 10000;
-    public double RequiredMarginMm(int scale) => 28.0 * scale + Math.Max(Math.Max(Left, Right), Math.Max(Top, Bottom));
-}
-
 internal static class CurtainAnnotation
 {
     private const double Mm = 304.8;
