@@ -21,8 +21,7 @@ internal static class EngineeringScope
             foreach (ElementId id in selected)
             {
                 var host = doc.GetElement(id);
-                if (host is (Pipe or Duct) && Supported(host) || host is FamilyInstance family &&
-                    (family.Category?.Id == new ElementId(BuiltInCategory.OST_PipeFitting) || IsDuctFittingOrAccessory(family)))
+                if (SupportsInsulation(host))
                     ids.UnionWith(InsulationLiningBase.GetInsulationIds(doc, id));
             }
             candidates = ids.Select(doc.GetElement).Where(e => e != null && filter.PassesFilter(e));
@@ -42,16 +41,16 @@ internal static class EngineeringScope
         return result.Values;
     }
 
-    internal static bool IsDuctFittingOrAccessory(FamilyInstance host) =>
-        host.Category?.Id == new ElementId(BuiltInCategory.OST_DuctFitting) ||
-        host.Category?.Id == new ElementId(BuiltInCategory.OST_DuctAccessory);
+    private static bool SupportsInsulation(Element? host) =>
+        host is Pipe or Duct ? Supported(host) :
+        host?.Category?.Id == new ElementId(BuiltInCategory.OST_DuctFitting);
 
     private static bool Supported(Element element) => element switch
     {
         Pipe pipe => !pipe.IsPlaceholder,
         Duct duct => !duct.IsPlaceholder && duct.DuctType.Shape is ConnectorProfileType.Round or ConnectorProfileType.Rectangular,
-        InsulationLiningBase insulation => element.Document.GetElement(insulation.HostElementId) is not MEPCurve host || Supported(host),
-        FamilyInstance => true, // Category filter restricts instances to duct fittings.
+        InsulationLiningBase insulation => SupportsInsulation(element.Document.GetElement(insulation.HostElementId)),
+        FamilyInstance => true, // Category filter admits pipe families and duct fittings.
         _ => false
     };
 }
