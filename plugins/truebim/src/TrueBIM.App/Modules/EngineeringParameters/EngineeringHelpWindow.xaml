@@ -1,0 +1,40 @@
+<Window x:Class="TrueBIM.App.Modules.EngineeringParameters.EngineeringHelpWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:ClassModifier="internal" Title="ИОС · Заполнение параметров — справка"
+        Width="680" Height="600" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <DockPanel Margin="16">
+        <Button DockPanel.Dock="Bottom" HorizontalAlignment="Right" Content="Закрыть"
+                Padding="14,4" Margin="0,10,0,0" IsCancel="True"/>
+        <FlowDocumentScrollViewer VerticalScrollBarVisibility="Auto" IsToolBarVisible="False">
+            <FlowDocument FontFamily="Segoe UI" FontSize="14" PagePadding="8">
+                <FlowDocument.Resources>
+                    <Style x:Key="Parameter" TargetType="Run">
+                        <Setter Property="Foreground" Value="#185A97"/>
+                        <Setter Property="FontWeight" Value="Bold"/>
+                    </Style>
+                </FlowDocument.Resources>
+                <Paragraph FontWeight="SemiBold">«ИОС · Заполнение параметров» — памятка для Revit 2024</Paragraph>
+                <Paragraph>Плагин заполняет параметры элементов разных категорий для корректного отображения данных в Девятиграфке.</Paragraph>
+                <Paragraph FontWeight="SemiBold">1. Выбор параметра</Paragraph>
+                <Paragraph>Для «Размера» выберите в окне команды текстовый параметр экземпляра (проектный или общий), например <Run Style="{StaticResource Parameter}">ПП • Размер</Run>. Для остальных полей используются точные имена, указанные ниже, включая знак •.</Paragraph>
+                <Paragraph FontWeight="SemiBold">2. Трубы</Paragraph>
+                <Paragraph>Для расчёта размера и массы заполните у типа трубы два параметра: <Run Style="{StaticResource Parameter}">• Деталь • IFC</Run> (Да/Нет) и <Run Style="{StaticResource Parameter}">• Код трубы</Run> (например, 3262).</Paragraph>
+                <Paragraph>IFC = Нет. Плагин берёт системные диаметр и толщину стенки. Код определяет диаметр в строке размера: для 3262 — номинальный, для 10704 — наружный.</Paragraph>
+                <Paragraph>IFC = Да. У экземпляра трубы должны присутствовать и быть рассчитаны <Run Style="{StaticResource Parameter}">• Габарит • ⌀</Run> (наружный диаметр) и <Run Style="{StaticResource Parameter}">• Габарит • t</Run> (толщина стенки). Оба значения должны быть положительными. Этот режим применяется к элементам Revit «Трубы». Загружаемое семейство поворота категории «Соединительные детали труб» команда пропускает.</Paragraph>
+                <Paragraph>В выбранный текстовый параметр записывается размер, например ⌀32х2.8. В <Run Style="{StaticResource Parameter}">• Масса на ед. длины</Run> записывается масса в кг/м, рассчитанная по наружному диаметру, толщине стенки и плотности по коду трубы. Если код для плотности не распознан, плагин запишет 0 и выдаст предупреждение.</Paragraph>
+                <Paragraph FontWeight="SemiBold">3. Длина труб, воздуховодов и изоляции труб</Paragraph>
+                <Paragraph>Источник — системная <Run Style="{StaticResource Parameter}">Длина</Run> самого элемента, результат — <Run Style="{StaticResource Parameter}">• Габарит • Линейная длина</Run>. Коэффициент запаса из окна команды применяется только к трубам. Результат округляется до 0,1 м. Минимум для положительной длины — 0,1 м. Например, труба 15 мм при коэффициенте 1,1 даст 0,1 м. Для расчёта одной только длины код трубы и флаг IFC не требуются.</Paragraph>
+                <Paragraph FontWeight="SemiBold">4. Воздуховоды и их соединительные детали</Paragraph>
+                <Paragraph>Для круглого воздуховода плагин читает системный <Run Style="{StaticResource Parameter}">Диаметр</Run>, для прямоугольного — <Run Style="{StaticResource Parameter}">Ширину</Run> и <Run Style="{StaticResource Parameter}">Высоту</Run>. Толщину стенки для строки размера подбирает по габариту, наличию изоляции и сокращению системы. Для систем с ДВ или ДП в сокращении минимум — 0,8 мм. У соединительной детали должен быть заполнен системный <Run Style="{StaticResource Parameter}">Размер</Run>. Если нужен угол в строке размера, в семействе должен присутствовать <Run Style="{StaticResource Parameter}">• α</Run> как параметр угла. Гибкие и овальные воздуховоды команда пропускает.</Paragraph>
+                <Paragraph FontWeight="SemiBold">5. Изоляция труб</Paragraph>
+                <Paragraph>Из системного параметра <Run Style="{StaticResource Parameter}">Размер трубы</Run> плагин берёт один диаметр и записывает его в <Run Style="{StaticResource Parameter}">• Габарит • ⌀</Run>. Толщину изоляции записывает в <Run Style="{StaticResource Parameter}">• Габарит • t</Run>. Массу на метр считает по собственным объёму и длине изоляции при плотности 80 кг/м³.</Paragraph>
+                <Paragraph FontWeight="SemiBold">6. Изоляция воздуховодов</Paragraph>
+                <Paragraph>Результат записывается в <Run Style="{StaticResource Parameter}">• Площадь поверхности</Run> изоляции в м² с округлением до 0,01 м². На прямом участке источник — системная <Run Style="{StaticResource Parameter}">Площадь</Run> изоляции. На соединительной детали воздуховода плагин берёт значение из параметра <Run Style="{StaticResource Parameter}">• Площадь поверхности</Run> самого фитинга и копирует его в изоляцию. Настройте автоматический расчёт этого параметра в семействе фитинга.</Paragraph>
+                <Paragraph>Изоляция на соединительных деталях труб, арматуре труб и воздуховодов, а также на оборудовании не обрабатывается. Это правило действует для выделения, активного вида и всего проекта.</Paragraph>
+                <Paragraph FontWeight="SemiBold">Первая проверка</Paragraph>
+                <Paragraph>Выделите один элемент. В тестовой сборке откройте «TrueBIM Тест → ИОС → ИОС · Заполнение параметров», выберите выделение и изоляцию и отметьте нужные поля. Если значение не записалось, нажмите «Показать предупреждения и ID» — в отчёте будут причина и ID элемента.</Paragraph>
+            </FlowDocument>
+        </FlowDocumentScrollViewer>
+    </DockPanel>
+</Window>

@@ -46,18 +46,16 @@ internal sealed class EngineeringFill(FillOptions options)
     private void FillPipeInsulation(PipeInsulation insulation)
     {
         if (!options.Dimensions && !options.Mass) return;
-        bool onFitting = insulation.Document.GetElement(insulation.HostElementId)?.Category?.Id
-            == new ElementId(BuiltInCategory.OST_PipeFitting);
         if (options.Dimensions)
         {
             Numeric(insulation, Linear, Quantity.Metres,
-                () => onFitting ? 0 : EngineeringRules.LengthMetres(LengthM(insulation), 1));
+                () => EngineeringRules.LengthMetres(LengthM(insulation), 1));
             Numeric(insulation, Diameter, Quantity.Millimetres,
-                () => onFitting ? 0 : EngineeringUnits.InsulationDiameter(insulation));
-            Numeric(insulation, Wall, Quantity.Millimetres, () => onFitting ? 0 : insulation.Thickness * 304.8);
+                () => EngineeringUnits.InsulationDiameter(insulation));
+            Numeric(insulation, Wall, Quantity.Millimetres, () => insulation.Thickness * 304.8);
         }
         if (options.Mass)
-            Numeric(insulation, Mass, Quantity.MassPerMetre, () => onFitting ? 0 : EngineeringRules.InsulationMass(
+            Numeric(insulation, Mass, Quantity.MassPerMetre, () => EngineeringRules.InsulationMass(
                 EngineeringUnits.NonNegative(insulation.get_Parameter(BuiltInParameter.RBS_INSULATION_LINING_VOLUME), "Объём")
                     * 0.3048 * 0.3048 * 0.3048, LengthM(insulation)));
     }
