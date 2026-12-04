@@ -50,7 +50,7 @@ internal static class EngineeringScope
         Pipe pipe => !pipe.IsPlaceholder,
         Duct duct => !duct.IsPlaceholder && duct.DuctType.Shape is ConnectorProfileType.Round or ConnectorProfileType.Rectangular,
         InsulationLiningBase insulation => SupportsInsulation(element.Document.GetElement(insulation.HostElementId)),
-        FamilyInstance => true, // Category filter restricts instances to duct fittings.
+        FamilyInstance => true, // Category filter admits pipe families and duct fittings.
         _ => false
     };
 }

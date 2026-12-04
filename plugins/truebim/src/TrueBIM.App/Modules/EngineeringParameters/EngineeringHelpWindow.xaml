@@ -14,7 +14,7 @@
                         <Setter Property="FontWeight" Value="Bold"/>
                     </Style>
                 </FlowDocument.Resources>
-                <Paragraph FontWeight="SemiBold">«ИОС · Заполнение параметров» — памятка для Revit 2024</Paragraph>
+                <Paragraph FontWeight="SemiBold">«ИОС · Заполнение параметров» — памятка</Paragraph>
                 <Paragraph>Плагин заполняет параметры элементов разных категорий для корректного отображения данных в Девятиграфке.</Paragraph>
                 <Paragraph FontWeight="SemiBold">1. Выбор параметра</Paragraph>
                 <Paragraph>Для «Размера» выберите в окне команды текстовый параметр экземпляра (проектный или общий), например <Run Style="{StaticResource Parameter}">ПП • Размер</Run>. Для остальных полей используются точные имена, указанные ниже, включая знак •.</Paragraph>
@@ -32,8 +32,6 @@
                 <Paragraph FontWeight="SemiBold">6. Изоляция воздуховодов</Paragraph>
                 <Paragraph>Результат записывается в <Run Style="{StaticResource Parameter}">• Площадь поверхности</Run> изоляции в м² с округлением до 0,01 м². На прямом участке источник — системная <Run Style="{StaticResource Parameter}">Площадь</Run> изоляции. На соединительной детали воздуховода плагин берёт значение из параметра <Run Style="{StaticResource Parameter}">• Площадь поверхности</Run> самого фитинга и копирует его в изоляцию. Настройте автоматический расчёт этого параметра в семействе фитинга.</Paragraph>
                 <Paragraph>Изоляция на соединительных деталях труб, арматуре труб и воздуховодов, а также на оборудовании не обрабатывается. Это правило действует для выделения, активного вида и всего проекта.</Paragraph>
-                <Paragraph FontWeight="SemiBold">Первая проверка</Paragraph>
-                <Paragraph>Выделите один элемент. В тестовой сборке откройте «TrueBIM Тест → ИОС → ИОС · Заполнение параметров», выберите выделение и изоляцию и отметьте нужные поля. Если значение не записалось, нажмите «Показать предупреждения и ID» — в отчёте будут причина и ID элемента.</Paragraph>
             </FlowDocument>
         </FlowDocumentScrollViewer>
     </DockPanel>

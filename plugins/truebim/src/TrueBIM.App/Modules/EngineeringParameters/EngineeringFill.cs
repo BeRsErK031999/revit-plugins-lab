@@ -69,6 +69,8 @@ internal sealed class EngineeringFill(FillOptions options)
         {
             Pipe pipe => PipeSize(pipe),
             Duct duct => DuctSize(duct),
+            FamilyInstance family when family.Category?.Id == new ElementId(BuiltInCategory.OST_PipeCurves)
+                => IfcFamilySize(family),
             _ => FittingSize(e)
         };
         var p = Target(e, e.get_Parameter(size.Definition));
@@ -77,22 +79,30 @@ internal sealed class EngineeringFill(FillOptions options)
         else Written(p.Set(value));
     }
 
+    private static string IfcFamilySize(FamilyInstance pipe)
+    {
+        if (!IsIfc(pipe.Symbol))
+            throw new InvalidOperationException($"Для загружаемой трубы требуется «{IfcFlag}» = Да у типа.");
+
+        return IfcSize(pipe);
+    }
+
+    private static string IfcSize(Element pipe) => EngineeringRules.RoundSize(
+        EngineeringUnits.Millimetres(Named(pipe, Diameter), Diameter),
+        EngineeringUnits.Millimetres(Named(pipe, Wall), Wall));
+
     private static string PipeSize(Pipe pipe)
     {
-        bool ifc = IsIfc(pipe);
-        double diameter;
-        if (ifc) diameter = EngineeringUnits.Millimetres(Named(pipe, Diameter), Diameter);
-        else
+        if (IsIfc(pipe.PipeType)) return IfcSize(pipe);
+
+        string code = PipeCode(pipe);
+        double diameter = EngineeringRules.UseNominalDiameter(code) switch
         {
-            string code = PipeCode(pipe);
-            diameter = EngineeringRules.UseNominalDiameter(code) switch
-            {
-                true => Mm(pipe, BuiltInParameter.RBS_PIPE_DIAMETER_PARAM, "Диаметр"),
-                false => OuterMm(pipe),
-                null => throw new InvalidOperationException($"Неизвестный «{Code}» («{code}»).")
-            };
-        }
-        return EngineeringRules.RoundSize(diameter, WallMm(pipe, ifc));
+            true => Mm(pipe, BuiltInParameter.RBS_PIPE_DIAMETER_PARAM, "Диаметр"),
+            false => OuterMm(pipe),
+            null => throw new InvalidOperationException($"Неизвестный «{Code}» («{code}»).")
+        };
+        return EngineeringRules.RoundSize(diameter, WallMm(pipe, false));
     }
 
     private double PipeMass(Pipe pipe)
@@ -104,7 +114,7 @@ internal sealed class EngineeringFill(FillOptions options)
             Warn(pipe, Mass, $"Для кода «{code}» плотность принята равной 0.");
             return 0;
         }
-        bool ifc = IsIfc(pipe);
+        bool ifc = IsIfc(pipe.PipeType);
         double outer = ifc ? EngineeringUnits.Millimetres(Named(pipe, Diameter), Diameter) : OuterMm(pipe);
         return EngineeringRules.PipeMass(outer, WallMm(pipe, ifc), density);
     }
@@ -122,9 +132,9 @@ internal sealed class EngineeringFill(FillOptions options)
         };
     }
 
-    private static bool IsIfc(Pipe pipe)
+    private static bool IsIfc(ElementType pipeType)
     {
-        var p = Named(pipe.PipeType, IfcFlag);
+        var p = Named(pipeType, IfcFlag);
         if (p is { HasValue: true, StorageType: StorageType.Integer } && p.AsInteger() is 0 or 1)
             return p.AsInteger() == 1;
         throw new InvalidOperationException($"У типа трубы не задано Да/Нет в «{IfcFlag}».");
