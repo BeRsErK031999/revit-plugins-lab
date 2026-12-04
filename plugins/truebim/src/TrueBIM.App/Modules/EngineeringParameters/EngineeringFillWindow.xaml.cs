@@ -25,6 +25,11 @@ internal partial class EngineeringFillWindow : Window
         }
     }
 
+    private void ShowHelp(object sender, RoutedEventArgs args)
+    {
+        new EngineeringHelpWindow { Owner = this }.ShowDialog();
+    }
+
     private void Run(object sender, RoutedEventArgs args)
     {
         bool size = SizeBox.IsChecked == true, dimensions = DimensionBox.IsChecked == true;
