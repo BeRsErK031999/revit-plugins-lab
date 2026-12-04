@@ -619,7 +619,7 @@ public static class TrueBimRibbon
         new(
             IosPanelName,
             "TrueBIM_EngineeringParameters",
-            "ИОС • Заполнение параметров",
+            "Заполнение параметров",
             $"{CommandNamespace}.{nameof(EngineeringParametersCommand)}",
             TrueBimIcon.CopyParameters,
             "Заполняет размер, габариты, массу и площадь элементов инженерных систем."),
@@ -704,7 +704,7 @@ public static class TrueBimRibbon
 #endif
                 MenuItem("TrueBIM_CollapseScheduleColumns", prefix: "КР"),
                 MenuItem("TrueBIM_SystemDesignation", beginsGroup: true, prefix: IosPanelName),
-                MenuItem("TrueBIM_EngineeringParameters"),
+                MenuItem("TrueBIM_EngineeringParameters", prefix: IosPanelName),
                 MenuItem("TrueBIM_VoltageDropCalculation", beginsGroup: true, prefix: "ЭОМ"),
                 MenuItem("TrueBIM_ElectricalSchematic", prefix: "ЭОМ")
             ])

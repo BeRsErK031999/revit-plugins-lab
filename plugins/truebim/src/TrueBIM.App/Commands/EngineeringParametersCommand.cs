@@ -12,7 +12,7 @@ namespace TrueBIM.App.Commands;
 [Transaction(TransactionMode.Manual)]
 public sealed class EngineeringParametersCommand : IExternalCommand
 {
-    private const string Title = "ИОС • Заполнение параметров";
+    private const string Title = "ИОС · Заполнение параметров";
 
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
     {

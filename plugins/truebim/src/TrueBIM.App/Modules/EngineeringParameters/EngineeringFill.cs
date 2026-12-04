@@ -19,7 +19,7 @@ internal sealed class EngineeringFill(FillOptions options)
 
     public void Apply(Document doc, ICollection<Element> elements)
     {
-        using var tx = new Transaction(doc, "ИОС • Заполнение параметров");
+        using var tx = new Transaction(doc, "ИОС · Заполнение параметров");
         if (tx.Start() != TransactionStatus.Started) throw new InvalidOperationException("Revit не начал запись.");
         foreach (Element element in elements)
         {
