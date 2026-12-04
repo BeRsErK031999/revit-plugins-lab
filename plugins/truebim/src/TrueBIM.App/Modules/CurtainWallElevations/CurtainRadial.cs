@@ -157,6 +157,7 @@ internal static class CurtainRadial
         var grid = wall.CurtainGrid ?? throw new InvalidOperationException("Нет сетки витража.");
         var ids = new HashSet<ElementId>(grid.GetPanelIds()); ids.UnionWith(grid.GetMullionIds());
         var edges = new List<List<XYZ>>();
+        var solids = new List<Tuple<Solid, Transform>>();
         var options = new Options { DetailLevel = ViewDetailLevel.Fine, IncludeNonVisibleObjects = false };
         int unread = 0;
         foreach (ElementId id in ids)
@@ -165,7 +166,7 @@ internal static class CurtainRadial
             if (element is null) { unread++; continue; }
             int before = edges.Count;
             var g = element.get_Geometry(options);
-            if (g is not null) Edges(g,Transform.Identity,edges);
+            if (g is not null) Edges(g,Transform.Identity,edges,solids);
             if (edges.Count == before) unread++;
             if (edges.Count > 20000) throw new InvalidOperationException("Слишком сложная геометрия для чертёжной развёртки.");
         }
@@ -182,13 +183,50 @@ internal static class CurtainRadial
             if (curve is null || !curve.IsBound) { skipped++; continue; }
             XYZ a=curve.GetEndPoint(0), b=curve.GetEndPoint(1);
             double sa=Station(a), sb=Station(b);
-            if (Math.Abs(sa-sb)<=1/Mm && Math.Abs(a.Z-b.Z)>1/Mm) xs.Add((sa+sb)/2);
-            else if (Math.Abs(a.Z-b.Z)<=1/Mm && Math.Abs(sa-sb)>1/Mm) ys.Add((a.Z+b.Z)/2-zmin);
+            if (Math.Abs(sa-sb)<=1/Mm && Math.Abs(a.Z-b.Z)>1/Mm)
+            {
+                double pos=(sa+sb)/2;
+                if(pos<=1/Mm || pos>=length-1/Mm)continue;
+                var profile=new List<List<XYZ>>(); var g=mullion.get_Geometry(options);
+                if(g is not null)Edges(g,Transform.Identity,profile,new List<Tuple<Solid,Transform>>());
+                var pp=profile.SelectMany(e=>e).Select(Station).ToList();
+                if(pp.Count==0){skipped++;continue;}
+                if(CurtainFormatOptions.IsInteriorAxis(pos,pp.Min(),pp.Max(),0,length,0.5/Mm))xs.Add(pos);
+            }
+            else if (Math.Abs(a.Z-b.Z)<=1/Mm && Math.Abs(sa-sb)>1/Mm)
+            {
+                // Exclude perimeter profiles by actual projected height extent, not an arbitrary offset.
+                var profile = new List<List<XYZ>>();
+                var g = mullion.get_Geometry(options);
+                if (g is not null) Edges(g,Transform.Identity,profile,new List<Tuple<Solid,Transform>>());
+                var pp=profile.SelectMany(e=>e).ToList();
+                if(pp.Count==0) { skipped++; continue; }
+                double pos=(a.Z+b.Z)/2;
+                if(CurtainFormatOptions.IsInteriorAxis(pos,pp.Min(v=>v.Z),pp.Max(v=>v.Z),zmin,zmax,0.5/Mm)) ys.Add(pos-zmin);
+            }
             else skipped++;
         }
         if (skipped>0) warnings.Add("Не распознаны оси " + skipped + " импостов; цепочки по ним не сформированы полностью.");
         var xb=CurtainArcMath.Breaks(xs,length,1/Mm);
         var yb=CurtainArcMath.Breaks(ys,height,1/Mm);
+        double cutHeight=Math.Min(1000/Mm,height*0.5);
+        var cutWorld = new List<Tuple<XYZ,XYZ>>();
+        foreach(var entry in solids)
+        {
+            foreach(Face face in entry.Item1.Faces)
+            {
+                Mesh mesh=face.Triangulate();
+                for(int i=0;i<mesh.NumTriangles;i++)
+                {
+                    var tri=mesh.get_Triangle(i);
+                    var v=new[]{entry.Item2.OfPoint(tri.get_Vertex(0)),entry.Item2.OfPoint(tri.get_Vertex(1)),entry.Item2.OfPoint(tri.get_Vertex(2))};
+                    var crossing=CutTriangle(v,zmin+cutHeight);
+                    if(crossing.Count!=2)continue;
+                    cutWorld.Add(Tuple.Create(crossing[0],crossing[1]));
+                    if(cutWorld.Count>100000)throw new InvalidOperationException("Слишком сложное сечение профилей.");
+                }
+            }
+        }
         Clear(doc,development); Clear(doc,plan);
         var dev=new Sketch(doc,development,format); var pl=new Sketch(doc,plan,format);
         XYZ D(double x,double y)=>new(x,y,0);
@@ -229,8 +267,24 @@ internal static class CurtainRadial
         XYZ py=XYZ.BasisZ.CrossProduct(px).Normalize();
         XYZ P(XYZ point){XYZ v=point-center;return D(v.DotProduct(px),v.DotProduct(py));}
         XYZ c=P(center);
-        pl.Curve(Arc.Create(P(At(0,radius)),P(At(length,radius)),P(mid)));
         var dashed=Dashed(doc);
+        pl.Curve(Arc.Create(P(At(0,radius)),P(At(length,radius)),P(mid)),dashed);
+        // Sample an actual horizontal section through the component solids. Triangulation is an approximation,
+        // but the lines come from model faces, not a guessed profile thickness. No surrounding wall/door swing is invented.
+        var cutPoints=new List<XYZ>(); int cutSegments=0;
+        foreach(var entry in cutWorld)
+        {
+            XYZ a=P(entry.Item1),b=P(entry.Item2);
+            cutPoints.Add(a);cutPoints.Add(b);
+            if(pl.Line(a,b) is not null && ++cutSegments>30000)throw new InvalidOperationException("Превышен лимит линий плана.");
+        }
+        if(cutSegments==0)warnings.Add("Не получено сечение профилей; на плане только ось и хорды.");
+        else if(cutPoints.Count>1)
+        {
+            double xmin=cutPoints.Min(v=>v.X),xmax=cutPoints.Max(v=>v.X),ymin=cutPoints.Min(v=>v.Y),cutMaxY=cutPoints.Max(v=>v.Y);
+            if(xmax-xmin>doc.Application.ShortCurveTolerance)pl.Chain(new[]{xmin,xmax},ymin-pl.Paper(12),ymin,true,"Габарит сечения",warnings);
+            if(cutMaxY-ymin>doc.Application.ShortCurveTolerance)pl.Chain(new[]{ymin,cutMaxY},xmax+pl.Paper(15),xmax,false,"Габарит сечения",warnings);
+        }
         for(int i=0;i<xb.Count;i++)
         {
             double v=xb[i]; XYZ point=P(At(v,radius));
@@ -241,23 +295,46 @@ internal static class CurtainRadial
             pl.Line(P(At(prior,radius)),point,true,dashed);
             pl.Text(P(At(half,radius+pl.Paper(4))),"Хорда "+F(CurtainArcMath.Chord(radius,angle)*Mm));
             pl.Text(P(At(half,radius-pl.Paper(6))),F(angle*180/Math.PI)+"°");
-            if(skipped==0)dev.Text(D((prior+v)/2,top+dev.Paper(1)), "Дуга "+F(angle*180/Math.PI)+"°");
+            if(skipped==0 && i<xb.Count-1)
+            {
+                // This is the geometric turn between adjacent chords, not a fabrication joint angle.
+                double turn=(xb[i+1]-prior)/(2*radius);
+                dev.Text(D(v,top+dev.Paper(1)),"Поворот хорд "+F(turn*180/Math.PI)+"°");
+            }
         }
         double ymax=points.Select(P).Max(v=>v.Y);
-        pl.Text(D(0,ymax+pl.Paper(15)),"План "+mark);
+        pl.Text(D(0,ymax+pl.Paper(21)),"План "+mark);
+        pl.Text(D(0,ymax+pl.Paper(15)),cutSegments>0 ? "Сечение профилей +"+F(cutHeight*Mm)+" от низа (схема)" : "Схема оси без сечения профилей");
         pl.Text(D(0,ymax+pl.Paper(9)),"Ось дуги; R"+F(radius*Mm)+"; угол "+F(span*180/Math.PI)+"°");
         pl.Text(D(0,ymax+pl.Paper(3)),"Дуга "+F(length*Mm)+"; общая хорда "+F(CurtainArcMath.Chord(radius,span)*Mm));
-        warnings.Add("Радиусные виды: развёртка по осевой дуге и схематический план оси/хорд. Проверьте профили, проёмы и размеры перед выпуском.");
+        warnings.Add("Радиусные виды: развёртка по осевой дуге, схематическое сечение и хорды. Проверьте профили, проёмы и размеры перед выпуском.");
         return warnings;
     }
     private static string F(double value)=>value.ToString("0.#",CultureInfo.CurrentCulture);
-    private static void Edges(GeometryElement g,Transform tr,List<List<XYZ>> edges)
+    private static List<XYZ> CutTriangle(XYZ[] triangle,double z)
+    {
+        const double eps=0.000001;
+        var result=new List<XYZ>();
+        if(triangle.All(v=>Math.Abs(v.Z-z)<eps))return result;
+        void Add(XYZ p){if(!result.Any(v=>v.DistanceTo(p)<eps))result.Add(p);}
+        for(int i=0;i<3;i++)
+        {
+            XYZ a=triangle[i],b=triangle[(i+1)%3]; double za=a.Z-z,zb=b.Z-z;
+            if(Math.Abs(za)<eps)Add(a);
+            if((za<-eps&&zb>eps)||(za>eps&&zb<-eps))Add(a+(b-a).Multiply(za/(za-zb)));
+        }
+        return result;
+    }
+    private static void Edges(GeometryElement g,Transform tr,List<List<XYZ>> edges,List<Tuple<Solid,Transform>> solids)
     {
         foreach(GeometryObject obj in g)
         {
-            if(obj is GeometryInstance instance)Edges(instance.GetSymbolGeometry(),tr.Multiply(instance.Transform),edges);
+            if(obj is GeometryInstance instance)Edges(instance.GetSymbolGeometry(),tr.Multiply(instance.Transform),edges,solids);
             else if(obj is Solid solid)
+            {
+                if(solid.Faces.Size>0)solids.Add(Tuple.Create(solid,tr));
                 foreach(Edge e in solid.Edges)edges.Add(e.Tessellate().Select(tr.OfPoint).ToList());
+            }
             else if(obj is Curve curve)edges.Add(curve.Tessellate().Select(tr.OfPoint).ToList());
             else if(obj is Mesh mesh)
                 for(int i=0;i<mesh.NumTriangles;i++)

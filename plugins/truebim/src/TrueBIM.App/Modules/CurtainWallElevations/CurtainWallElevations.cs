@@ -140,7 +140,7 @@ internal sealed class CurtainWindow : Window
         {
             var ids = new HashSet<long>(wallTypes.Select(x => x.Id));
             _chosenTypes = new HashSet<long>(_preferences.TypeIds.Where(ids.Contains));
-            if (_chosenTypes.Count == 0 || _chosenTypes.Count == ids.Count) _chosenTypes = null;
+            if ((_chosenTypes.Count == 0 && _preferences.TypeIds.Length > 0) || _chosenTypes.Count == ids.Count) _chosenTypes = null;
         }
         ShowTypeCount();
         Field(filters, "Типоразмеры витражей", _wallType);
