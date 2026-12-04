@@ -21,7 +21,7 @@ internal static class EngineeringScope
             foreach (ElementId id in selected)
             {
                 var host = doc.GetElement(id);
-                if (SupportedHost(host))
+                if (SupportsInsulation(host))
                     ids.UnionWith(InsulationLiningBase.GetInsulationIds(doc, id));
             }
             candidates = ids.Select(doc.GetElement).Where(e => e != null && filter.PassesFilter(e));
@@ -41,15 +41,16 @@ internal static class EngineeringScope
         return result.Values;
     }
 
-    private static bool Supported(Element element) => SupportedHost(element is InsulationLiningBase insulation
-        ? element.Document.GetElement(insulation.HostElementId)
-        : element);
+    private static bool SupportsInsulation(Element? host) =>
+        host is Pipe or Duct ? Supported(host) :
+        host?.Category?.Id == new ElementId(BuiltInCategory.OST_DuctFitting);
 
-    private static bool SupportedHost(Element? element) => element switch
+    private static bool Supported(Element element) => element switch
     {
         Pipe pipe => !pipe.IsPlaceholder,
         Duct duct => !duct.IsPlaceholder && duct.DuctType.Shape is ConnectorProfileType.Round or ConnectorProfileType.Rectangular,
-        FamilyInstance fitting => fitting.Category?.Id == new ElementId(BuiltInCategory.OST_DuctFitting),
+        InsulationLiningBase insulation => SupportsInsulation(element.Document.GetElement(insulation.HostElementId)),
+        FamilyInstance => true, // Category filter restricts instances to duct fittings.
         _ => false
     };
 }
