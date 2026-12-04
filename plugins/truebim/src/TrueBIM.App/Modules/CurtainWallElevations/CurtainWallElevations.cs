@@ -94,7 +94,10 @@ internal sealed class CurtainWindow : Window
     private readonly IReadOnlyList<CurtainRow> _rows;
     private readonly ComboBox _level = new() { MinWidth = 210 };
     private readonly TextBox _search = new() { MinWidth = 160 };
-    private readonly ComboBox _wallType = new() { MinWidth = 220, MaxWidth = 340 };
+    private readonly Button _wallType = new() { MinWidth = 220, MaxWidth = 340, Content = "Все типоразмеры" };
+    private HashSet<long>? _chosenTypes;
+    private readonly CurtainPreferences _preferences;
+    private readonly string? _preferencesPath;
     private readonly CheckBox _onlyMarked = new() { Content = "Только с маркой", Margin = new Thickness(6, 8, 0, 0) };
     private readonly CheckBox _onlyNew = new() { Content = "Только доступные", Margin = new Thickness(6, 8, 0, 0) };
     private readonly CheckBox _update = new() { Content = "Обновить существующие виды", Margin = new Thickness(0, 5, 10, 0) };
@@ -114,9 +117,11 @@ internal sealed class CurtainWindow : Window
     private readonly TextBlock _count = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _create = new() { Content = "Создать виды", MinWidth = 130, IsDefault = true };
 
-    public CurtainWindow(IReadOnlyList<CurtainRow> rows, IReadOnlyList<CurtainChoice> types, IReadOnlyList<CurtainChoice> dimTypes, IReadOnlyList<CurtainChoice> textTypes)
+    public CurtainWindow(IReadOnlyList<CurtainRow> rows, IReadOnlyList<CurtainChoice> types, IReadOnlyList<CurtainChoice> dimTypes, IReadOnlyList<CurtainChoice> textTypes, string? preferencesPath)
     {
         _rows = rows;
+        _preferencesPath = preferencesPath;
+        _preferences = CurtainPreferences.Load(preferencesPath);
         Title = "TrueBIM — Схемы витражей";
         Width = 1050; Height = 650; MinWidth = 800; MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -129,10 +134,17 @@ internal sealed class CurtainWindow : Window
         _level.ItemsSource = levels; _level.SelectedIndex = 0;
         Field(filters, "Уровень", _level);
         Field(filters, "Марка / тип / ID", _search);
-        var wallTypes = new List<CurtainChoice> { new(long.MinValue, "Все типоразмеры") };
+        var wallTypes = new List<CurtainChoice>();
         wallTypes.AddRange(rows.GroupBy(r => r.TypeId).Select(g => new CurtainChoice(g.Key, g.First().Type)).OrderBy(x => x.Name));
-        _wallType.ItemsSource = wallTypes; _wallType.SelectedIndex = 0;
-        Field(filters, "Типоразмер витража", _wallType);
+        if (_preferences.TypeIds is not null)
+        {
+            var ids = new HashSet<long>(wallTypes.Select(x => x.Id));
+            _chosenTypes = new HashSet<long>(_preferences.TypeIds.Where(ids.Contains));
+            if (_chosenTypes.Count == 0 || _chosenTypes.Count == ids.Count) _chosenTypes = null;
+        }
+        ShowTypeCount();
+        Field(filters, "Типоразмеры витражей", _wallType);
+        _wallType.Click += (_, _) => ChooseTypes(wallTypes);
         filters.Children.Add(_onlyMarked);
         filters.Children.Add(_onlyNew);
         DockPanel.SetDock(filters, Dock.Top); main.Children.Add(filters);
@@ -166,6 +178,17 @@ internal sealed class CurtainWindow : Window
         var styles = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
         _dimType.ItemsSource = dimTypes; _dimType.SelectedIndex = 0;
         _textType.ItemsSource = textTypes; _textType.SelectedIndex = 0;
+        RestoreChoice(_type, _preferences.SectionType);
+        RestoreChoice(_dimType, _preferences.DimensionType);
+        RestoreChoice(_textType, _preferences.TextType);
+        RestoreChoice(_level, _preferences.Level);
+        if (new[] { 20, 25, 50, 100 }.Contains(_preferences.Scale)) _scale.SelectedItem = _preferences.Scale;
+        _side.SelectedIndex = _preferences.Outside ? 0 : 1;
+        _onlyMarked.IsChecked = _preferences.OnlyMarked; _onlyNew.IsChecked = _preferences.OnlyAvailable;
+        _opening.IsChecked = _preferences.Opening;
+        _left.Text = _preferences.Left.ToString(CultureInfo.CurrentCulture); _right.Text = _preferences.Right.ToString(CultureInfo.CurrentCulture);
+        _top.Text = _preferences.Top.ToString(CultureInfo.CurrentCulture); _bottom.Text = _preferences.Bottom.ToString(CultureInfo.CurrentCulture);
+        _margin.Text = _preferences.Margin.ToString(CultureInfo.CurrentCulture);
         Field(styles, "Тип линейного размера", _dimType); Field(styles, "Тип текста марки", _textType);
         DockPanel.SetDock(styles, Dock.Bottom); main.Children.Add(styles);
 
@@ -190,15 +213,15 @@ internal sealed class CurtainWindow : Window
         Column("Состояние", nameof(CurtainRow.Status), 220);
         _filtered = CollectionViewSource.GetDefaultView(rows);
         _filtered.Filter = x => x is CurtainRow row && row.HasView == UpdateExisting &&
+            (_chosenTypes is null || _chosenTypes.Contains(row.TypeId)) &&
             (_onlyNew.IsChecked != true || row.CanCreate) && CurtainNaming.Matches(row,
             (_level.SelectedItem as CurtainChoice)?.Id is long l && l != long.MinValue ? l : (long?)null,
             _search.Text, false,
-            (_wallType.SelectedItem as CurtainChoice)?.Id is long t && t != long.MinValue ? t : (long?)null,
+            null,
             _onlyMarked.IsChecked == true);
         _grid.ItemsSource = _filtered; main.Children.Add(_grid);
         _level.SelectionChanged += (_, _) => Refresh();
         _search.TextChanged += (_, _) => Refresh();
-        _wallType.SelectionChanged += (_, _) => Refresh();
         _onlyMarked.Checked += (_, _) => Refresh();
         _onlyMarked.Unchecked += (_, _) => Refresh();
         _onlyNew.Checked += (_, _) => Refresh();
@@ -252,7 +275,45 @@ internal sealed class CurtainWindow : Window
         long? Choice(ComboBox box) => (box.SelectedItem as CurtainChoice)?.Id is long i && i != long.MinValue ? i : (long?)null;
         Format = new CurtainFormatOptions(_opening.IsChecked == true, gaps[0], gaps[1], gaps[2], gaps[3], Choice(_dimType), Choice(_textType));
         if (UpdateExisting && System.Windows.MessageBox.Show(this, "Обновить оформление выбранных видов? Собственные аннотации TrueBIM будут заменены. Если контур не включён, ранее созданные TrueBIM контур и его размеры будут удалены. Осевые штрихи и цепочки будут перестроены по текущей геометрии.", Title, MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
-        MarginMm = margin; DialogResult = true;
+        MarginMm = margin;
+        double Gap(TextBox box, double fallback) => double.TryParse(box.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double v) && CurtainFormatOptions.ValidGap(v) ? v : fallback;
+        _preferences.SectionType = Choice(_type); _preferences.DimensionType = Choice(_dimType); _preferences.TextType = Choice(_textType);
+        _preferences.Level = Choice(_level); _preferences.TypeIds = _chosenTypes?.ToArray();
+        _preferences.Scale = ViewScale; _preferences.Outside = Outside; _preferences.Margin = margin;
+        _preferences.OnlyMarked = _onlyMarked.IsChecked == true; _preferences.OnlyAvailable = _onlyNew.IsChecked == true;
+        _preferences.Opening = _opening.IsChecked == true;
+        _preferences.Left = Gap(_left, 65); _preferences.Right = Gap(_right, 65); _preferences.Top = Gap(_top, 75); _preferences.Bottom = Gap(_bottom, 150);
+        if (!CurtainPreferences.Save(_preferencesPath, _preferences))
+            System.Windows.MessageBox.Show(this, "Не удалось сохранить локальные настройки. Виды всё равно будут обработаны.", Title);
+        DialogResult = true;
+    }
+    private static void RestoreChoice(ComboBox box, long? id)
+    {
+        if (!id.HasValue) return;
+        foreach (var item in box.Items.OfType<CurtainChoice>())
+            if (item.Id == id.Value) { box.SelectedItem = item; return; }
+    }
+    private void ShowTypeCount() => _wallType.Content = _chosenTypes is null ? "Все типоразмеры" : $"Типоразмеров: {_chosenTypes.Count}";
+    private void ChooseTypes(IReadOnlyList<CurtainChoice> types)
+    {
+        CommitGrid();
+        var dialog = new Window { Title = "Типоразмеры витражей", Owner = this, Width = 460, Height = 480, MinHeight = 250, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var panel = new DockPanel { Margin = new Thickness(12) }; dialog.Content = panel;
+        var actions = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+        DockPanel.SetDock(actions, Dock.Bottom); panel.Children.Add(actions);
+        var list = new System.Windows.Controls.ListBox { SelectionMode = System.Windows.Controls.SelectionMode.Multiple, ItemsSource = types };
+        var all = new Button { Content = "Все", MinWidth = 65 }; var none = new Button { Content = "Снять выбор", MinWidth = 95 };
+        var ok = new Button { Content = "Применить", MinWidth = 95, IsDefault = true }; var cancel = new Button { Content = "Отмена", MinWidth = 75, IsCancel = true };
+        foreach (var button in new[] { all, none, ok, cancel }) { button.Margin = new Thickness(0, 0, 6, 0); actions.Children.Add(button); }
+        all.Click += (_, _) => list.SelectAll(); none.Click += (_, _) => list.UnselectAll(); ok.Click += (_, _) => dialog.DialogResult = true;
+        panel.Children.Add(list);
+        foreach (var item in types) if (_chosenTypes is null || _chosenTypes.Contains(item.Id)) list.SelectedItems.Add(item);
+        if (dialog.ShowDialog() != true) return;
+        var selected = new HashSet<long>(list.SelectedItems.Cast<CurtainChoice>().Select(x => x.Id));
+        _chosenTypes = selected.Count == types.Count ? null : selected;
+        // Clear selections now excluded by the type filter; avoid invisible selected types.
+        foreach (var row in _rows) if (_chosenTypes is not null && !_chosenTypes.Contains(row.TypeId)) row.Selected = false;
+        ShowTypeCount(); Refresh();
     }
     private void CommitGrid() { _grid.CommitEdit(DataGridEditingUnit.Cell, true); _grid.CommitEdit(DataGridEditingUnit.Row, true); }
     private void Refresh() { CommitGrid(); _filtered.Refresh(); Count(); }
@@ -305,7 +366,9 @@ internal static class CurtainService
                 bool hasView = existing.ContainsKey(w.UniqueId);
                 string? reason = Unsupported(w);
                 string groupLabel = w.GroupId != ElementId.InvalidElementId ? " (в группе)" : "";
-                if (reason is null && hasView && existing[w.UniqueId].Count != 1) reason = "Несколько связанных видов — проверьте вручную";
+                bool radial = (w.Location as LocationCurve)?.Curve is Arc;
+                if (reason is null && hasView && !ValidLinked(w, existing[w.UniqueId])) reason = "Неполный комплект связанных видов — проверьте вручную";
+                if (reason is null && radial) groupLabel += " (план + развёртка)";
                 return new CurtainRow(id, w.UniqueId, mark, RevitElementIds.GetValue(levelId), level, w.WallType.Name,
                     width * MmPerFoot, height * MmPerFoot, reason ?? ((hasView ? "Готов к обновлению" : "Готов к созданию") + groupLabel), reason is null, !hasView && selection.Contains(w.Id),
                     RevitElementIds.GetValue(w.GetTypeId()), hasView);
@@ -329,7 +392,7 @@ internal static class CurtainService
         {
             string label = $"{row.Mark} [ID {row.Id}]";
             bool hasView = existing.TryGetValue(row.UniqueId, out var linked);
-            if (hasView != updateExisting || (hasView && linked!.Count != 1) || doc.GetElement(row.UniqueId) is not Wall wall || Unsupported(wall) is not null)
+            if (hasView != updateExisting || doc.GetElement(row.UniqueId) is not Wall wall || Unsupported(wall) is not null || (hasView && !ValidLinked(wall, linked!)))
             {
                 report.Skipped++;
                 string line = $"{label}: уже обработан или недоступен.";
@@ -347,10 +410,44 @@ internal static class CurtainService
                 tx.SetFailureHandlingOptions(failure);
                 var keep = Components(doc, wall);
                 if (keep.Count < 2) throw new InvalidOperationException("Не найдено заполнение витража.");
+                if ((wall.Location as LocationCurve)?.Curve is Arc arc)
+                {
+                    if (format is null) throw new InvalidOperationException("Не заданы настройки оформления.");
+                    ViewDrafting development, plan;
+                    if (updateExisting)
+                    {
+                        development = (ViewDrafting)linked!.Single(v => CurtainRadial.Role(v) == "Development");
+                        plan = (ViewDrafting)linked!.Single(v => CurtainRadial.Role(v) == "Plan");
+                    }
+                    else
+                    {
+                        var drafting = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>().FirstOrDefault(v => v.ViewFamily == ViewFamily.Drafting)
+                            ?? throw new InvalidOperationException("В проекте отсутствует тип чертёжного вида.");
+                        development = ViewDrafting.Create(doc, drafting.Id); plan = ViewDrafting.Create(doc, drafting.Id);
+                        development.ViewTemplateId = ElementId.InvalidElementId; plan.ViewTemplateId = ElementId.InvalidElementId;
+                        development.Name = CurtainNaming.Unique(CurtainNaming.Build(row.Mark, row.Id), names);
+                        plan.Name = CurtainNaming.Unique("План " + development.Name, names);
+                        development.Scale = scale; plan.Scale = scale;
+                        WriteSource(development, wall.UniqueId); WriteSource(plan, wall.UniqueId);
+                        CurtainRadial.SetRole(development, "Development", outside); CurtainRadial.SetRole(plan, "Plan", outside);
+                    }
+                    var radialWarnings = CurtainRadial.Apply(doc, development, plan, wall, arc, format);
+                    if (tx.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("Revit не сохранил пару схем.");
+                    if (updateExisting) report.Updated++; else
+                    {
+                        report.Created++; existing.Add(row.UniqueId, new List<View> { development, plan });
+                        names.Add(development.Name); names.Add(plan.Name);
+                    }
+                    report.AnnotationWarnings += radialWarnings.Count;
+                    string summary = $"{label}: {(updateExisting ? "обновлены" : "созданы")} «{development.Name}» и «{plan.Name}» (чертёжные схемы).";
+                    report.Lines.Add(summary); logger.Info(summary);
+                    foreach (string warning in radialWarnings) { report.Lines.Add(label + ": " + warning); logger.Info(warning); }
+                    continue;
+                }
                 if (updateExisting)
                 {
                     if (format is null) throw new InvalidOperationException("Не заданы настройки оформления.");
-                    var target = linked![0];
+                    var target = (ViewSection)linked![0];
                     var warnings = CurtainAnnotation.Apply(doc, target, wall, keep, format);
                     if (tx.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("Revit не сохранил обновление.");
                     report.Updated++; report.AnnotationWarnings += warnings.Count;
@@ -401,7 +498,7 @@ internal static class CurtainService
                 }
                 if (tx.Commit() != TransactionStatus.Committed)
                     throw new InvalidOperationException("Revit не подтвердил создание вида.");
-                existing.Add(row.UniqueId, new List<ViewSection> { view }); names.Add(name);
+                existing.Add(row.UniqueId, new List<View> { view }); names.Add(name);
                 report.AnnotationWarnings += annotationWarnings.Count;
                 report.Created++;
                 string result = $"{label}: создан «{name}».";
@@ -425,8 +522,17 @@ internal static class CurtainService
     private static string? Unsupported(Wall wall)
     {
         if (wall.WallType.Kind != WallKind.Curtain) return "Не витраж";
-        if (wall.Location is not LocationCurve lc || lc.Curve is not Line line || !line.IsBound
-            || Math.Abs(line.Direction.Z) > 1e-6) return "Нужен прямолинейный витраж";
+        if (wall.Location is not LocationCurve lc || !lc.Curve.IsBound) return "Не определена ось витража";
+        if (lc.Curve is Line line)
+        {
+            if (Math.Abs(line.Direction.Z) > 1e-6) return "Наклонный витраж";
+        }
+        else if (lc.Curve is Arc arc)
+        {
+            if (Math.Abs(Math.Abs(arc.Normal.Z) - 1) > 1e-6 || arc.Length / arc.Radius >= 2 * Math.PI - 1e-6)
+                return "Неподдерживаемая дуга витража";
+        }
+        else return "Поддерживаются прямые и круговые витражи";
 #if REVIT2022_OR_GREATER
         if (wall.CrossSection != WallCrossSection.Vertical) return "Наклонный витраж";
 #elif REVIT2021_OR_GREATER
@@ -549,18 +655,24 @@ internal static class CurtainService
         }
     }
 
-    private static Dictionary<string, List<ViewSection>> ReadExisting(Document doc)
+    private static bool ValidLinked(Wall wall, List<View> views)
     {
-        var result = new Dictionary<string, List<ViewSection>>(StringComparer.Ordinal);
+        if ((wall.Location as LocationCurve)?.Curve is not Arc) return views.Count == 1 && views[0] is ViewSection;
+        return views.Count == 2 && views.All(v => v is ViewDrafting) && views.Count(v => CurtainRadial.Role(v) == "Development") == 1 && views.Count(v => CurtainRadial.Role(v) == "Plan") == 1;
+    }
+
+    private static Dictionary<string, List<View>> ReadExisting(Document doc)
+    {
+        var result = new Dictionary<string, List<View>>(StringComparer.Ordinal);
         Schema? schema = Schema.Lookup(SchemaId);
         if (schema is null) return result;
-        foreach (ViewSection view in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>().Where(v => !v.IsTemplate))
+        foreach (View view in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(v => !v.IsTemplate && (v is ViewSection || v is ViewDrafting)))
         {
             Entity entity = view.GetEntity(schema);
             if (!entity.IsValid()) continue;
             string id = entity.Get<string>(schema.GetField(SourceField));
             if (string.IsNullOrWhiteSpace(id)) continue;
-            if (!result.TryGetValue(id, out var views)) result.Add(id, views = new List<ViewSection>());
+            if (!result.TryGetValue(id, out var views)) result.Add(id, views = new List<View>());
             views.Add(view);
         }
         return result;

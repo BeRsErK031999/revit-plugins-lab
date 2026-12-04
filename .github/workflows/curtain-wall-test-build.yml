@@ -33,6 +33,9 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Test curtain arc mathematics (no Revit host)
+        run: dotnet run --project plugins/truebim/tests/CurtainArcSmoke/CurtainArcSmoke.csproj -c Release
+
       - name: Restore Revit 2024 reference DLLs
         run: |
           $ErrorActionPreference = 'Stop'
@@ -86,7 +89,7 @@ jobs:
             "Commit: $env:GITHUB_SHA"
             "Reference package: Nice3point Revit API 2024.3.40 (compile only)"
             "SHA256: $hash"
-            "Compilation and packaging only; automated tests and Revit runtime not run."
+            "Standalone arc mathematics checks passed; Revit runtime and full application tests not run."
             "Installs into the existing current-user TrueBIM 2024 location. Use an approved test profile and a copy of the model."
             "Keep the official installer for rollback; do not publish to the shared network folder."
           ) | Set-Content -LiteralPath (Join-Path $out 'TEST-BUILD.txt') -Encoding UTF8

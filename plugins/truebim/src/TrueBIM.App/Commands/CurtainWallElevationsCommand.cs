@@ -42,7 +42,7 @@ public sealed class CurtainWallElevationsCommand : IExternalCommand
             var textTypes = new List<CurtainChoice> { new(long.MinValue, "По умолчанию в проекте") };
             textTypes.AddRange(new FilteredElementCollector(doc).OfClass(typeof(TextNoteType)).Cast<TextNoteType>()
                 .OrderBy(x => x.Name).Select(x => new CurtainChoice(RevitElementIds.GetValue(x.Id), x.Name)));
-            var window = new CurtainWindow(rows, types, dimTypes, textTypes);
+            var window = new CurtainWindow(rows, types, dimTypes, textTypes, CurtainPreferences.PathFor(doc.PathName));
             new WindowInteropHelper(window).Owner = commandData.Application.MainWindowHandle;
             if (window.ShowDialog() != true) return Result.Cancelled;
             var report = CurtainService.Create(doc, window.SelectedRows, window.SectionTypeId,
@@ -52,7 +52,7 @@ public sealed class CurtainWallElevationsCommand : IExternalCommand
                 MainInstruction = $"Создано: {report.Created}; обновлено: {report.Updated}; пропущено: {report.Skipped}; ошибки: {report.Errors}; замечания: {report.AnnotationWarnings}.",
                 MainContent = string.Join("\n", report.Lines.Take(8)),
                 ExpandedContent = string.Join("\n", report.Lines.Take(100)),
-                FooterText = "Контур проёма расчётный. Цепочки привязаны к осевым штрихам; после изменения модели обновите оформление. Полный отчёт в логах."
+                FooterText = "Контур проёма расчётный. Радиусные витражи — чертёжные схемы по оси дуги, не модельные виды. После изменения модели обновите оформление. Полный отчёт в логах."
             };
             dialog.Show();
             return Result.Succeeded;
