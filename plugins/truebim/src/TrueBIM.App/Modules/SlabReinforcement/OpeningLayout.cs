@@ -65,7 +65,10 @@ public static class OpeningLayout
     public static List<OpeningRow> Rows(IReadOnlyList<OpeningBox> groups, bool alongY, double a, double b, double anchor)
     {
         var merged = new List<OpeningRow>();
-        foreach (var row in ExteriorRows(groups, alongY, a, b, anchor).OrderBy(r => r.Start))
+        var faces = BoxFaces(groups, alongY, anchor).ToList();
+        var spacing = OpeningPierSpacing.ForFaces(faces, a, b);
+        var rows = faces.SelectMany((face, i) => new[] { face.AtOffset(a), face.AtOffset(a + spacing[i]) });
+        foreach (var row in rows.OrderBy(r => r.Start))
         {
             int index = merged.FindIndex(r => r.Meets(row, anchor));
             if (index < 0) merged.Add(row);
@@ -74,27 +77,27 @@ public static class OpeningLayout
         return merged;
     }
 
-    internal static IEnumerable<OpeningRow> ExteriorRows(IReadOnlyList<OpeningBox> groups, bool alongY, double a, double b, double anchor)
+    internal static IEnumerable<OpeningFace> BoxFaces(IReadOnlyList<OpeningBox> groups, bool alongY, double anchor)
     {
         var boxes = groups.Select(g => alongY ? g.AcrossY() : g).ToList();
         foreach (int sign in new[] { -1, 1 })
         {
             // Only sides facing the same way and lying alongside one another can share exterior bars.
-            var faces = boxes.Select(box => new OpeningRow(sign < 0 ? box.Y0 : box.Y1, box.X0, box.X1))
-                .OrderByDescending(face => sign * face.Station).ThenBy(face => face.Start).ToList();
+            var faces = boxes.Select((box, group) => (Group: group, Edge: new OpeningRow(sign < 0 ? box.Y0 : box.Y1, box.X0, box.X1)))
+                .OrderByDescending(face => sign * face.Edge.Station).ThenBy(face => face.Edge.Start).ToList();
             while (faces.Count > 0)
             {
                 var first = faces[0];
                 faces.RemoveAt(0);
-                var connected = new List<OpeningRow> { first };
+                var connected = new List<(int Group, OpeningRow Edge)> { first };
                 for (int i = 0; i < connected.Count; i++)
                 {
-                    var otherSide = connected[i];
+                    var otherSide = connected[i].Edge;
                     for (int j = faces.Count - 1; j >= 0; j--)
                     {
                         var next = faces[j];
-                        double gap = Math.Max(next.Start - otherSide.End, otherSide.Start - next.End);
-                        if (Math.Abs(first.Station - next.Station) > 150 + Noise || gap < -Noise || gap > 2 * anchor + Noise) continue;
+                        double gap = Math.Max(next.Edge.Start - otherSide.End, otherSide.Start - next.Edge.End);
+                        if (Math.Abs(first.Edge.Station - next.Edge.Station) > 150 + Noise || gap < -Noise || gap > 2 * anchor + Noise) continue;
                         connected.Add(next);
                         faces.RemoveAt(j);
                     }
@@ -102,10 +105,7 @@ public static class OpeningLayout
                 // Project each face onto the common stations. Revit checks the concrete
                 // between these extents before joining them into a single bar.
                 foreach (var face in connected)
-                {
-                    yield return new(first.Station + sign * a, face.Start, face.End);
-                    yield return new(first.Station + sign * (a + b), face.Start, face.End);
-                }
+                    yield return new(face.Group, face.Edge, sign, first.Edge.Station);
             }
         }
     }
