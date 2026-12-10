@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>Academy Roadmap Acceptance</Name>
+    <Assembly>AcademyRoadmapAcceptance.dll</Assembly>
+    <FullClassName>AcademyRoadmapAcceptance</FullClassName>
+    <AddInId>08E26518-0E1A-49C7-8714-27675097651F</AddInId>
+    <VendorId>QA24</VendorId>
+    <VendorDescription>Academy Revit 2024 model checks</VendorDescription>
+  </AddIn>
+</RevitAddIns>
