@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../scripts/resolve-dotnet-sdk.ps1')
 $dotnet = Resolve-DotNetSdk
 $version = ([xml](Get-Content -Raw (Join-Path $PSScriptRoot '../Version.props'))).Project.PropertyGroup.Version
+$installerVersion = "$version.1"
 $commands = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot 'commands.json') | ConvertFrom-Json
 foreach ($id in $CatalogId) {
     if ($id -notin $commands.id) { throw "Unknown command: $id" }
@@ -40,6 +41,20 @@ foreach ($item in $commands) {
         }
         $label = [Security.SecurityElement]::Escape($item.text)
         $availability = if ($item.availability) { "<AvailabilityClassName>TrueBIM.App.Commands.$($item.availability)</AvailabilityClassName>" }
+        $application = if ($item.application) {
+            @"
+  <AddIn Type="Application">
+    <Name>$label</Name>
+    <Assembly>$library\$library.dll</Assembly>
+    <AddInId>$($item.applicationGuid)</AddInId>
+    <FullClassName>$($item.application)</FullClassName>
+    <VendorId>TBIM</VendorId>
+  </AddIn>
+"@
+        }
+        foreach ($size in 16,32) {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot "icons/$($item.icon)-$size.png") -Destination (Join-Path $payload "command-$size.png")
+        }
         $manifest = Join-Path $work "$library.addin"
         @"
 <?xml version="1.0" encoding="utf-8"?>
@@ -52,10 +67,13 @@ foreach ($item in $commands) {
     <VendorId>TBIM</VendorId>
     <VendorDescription>TrueBIM</VendorDescription>
     $availability
+    <LargeImage>$library\command-32.png</LargeImage>
+    <SmallImage>$library\command-16.png</SmallImage>
   </AddIn>
+  $application
 </RevitAddIns>
 "@ | Set-Content -Encoding UTF8 -LiteralPath $manifest
-        & $Compiler /Qp "/DCatalogId=$id" "/DDisplayName=$($item.text)" "/DProductVersion=$version" "/DOutputPath=$output" "/DPayload=$payload" "/DManifest=$manifest" (Join-Path $PSScriptRoot 'Standalone.iss')
+        & $Compiler /Qp "/DCatalogId=$id" "/DDisplayName=$($item.text)" "/DProductVersion=$installerVersion" "/DOutputPath=$output" "/DPayload=$payload" "/DManifest=$manifest" (Join-Path $PSScriptRoot 'Standalone.iss')
         if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed: $id" }
     }
     finally {

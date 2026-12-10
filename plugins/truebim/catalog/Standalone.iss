@@ -22,4 +22,21 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
 Source: "{#Payload}\*.dll"; DestDir: "{app}\TrueBIM.Catalog.{#CatalogId}"; Flags: ignoreversion
 Source: "{#Payload}\Licenses\*"; DestDir: "{app}\TrueBIM.Catalog.{#CatalogId}\Licenses"; Flags: recursesubdirs ignoreversion skipifsourcedoesntexist
-Source: "{#Manifest}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Payload}\command-*.png"; DestDir: "{app}\TrueBIM.Catalog.{#CatalogId}"; Flags: ignoreversion
+Source: "{#Manifest}"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: ResolveIconPaths
+
+[Code]
+procedure ResolveIconPaths;
+var
+  Document: Variant;
+  Manifest, ImageDirectory: String;
+begin
+  Manifest := ExpandConstant('{app}\TrueBIM.Catalog.{#CatalogId}.addin');
+  ImageDirectory := ExpandConstant('{app}\TrueBIM.Catalog.{#CatalogId}\');
+  Document := CreateOleObject('Msxml2.DOMDocument.6.0');
+  Document.async := False;
+  if not Document.load(Manifest) then RaiseException('Ошибка чтения ' + Manifest);
+  Document.selectSingleNode('/RevitAddIns/AddIn[@Type="Command"]/LargeImage').text := ImageDirectory + 'command-32.png';
+  Document.selectSingleNode('/RevitAddIns/AddIn[@Type="Command"]/SmallImage').text := ImageDirectory + 'command-16.png';
+  Document.save(Manifest);
+end;

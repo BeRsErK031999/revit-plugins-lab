@@ -19,7 +19,10 @@
     <Compile Include="$(AppSource)/Guard.cs;$(AppSource)/Compatibility/*.cs;$(AppSource)/Services/RevitElementIds.cs;$(AppSource)/Services/Logging/*.cs" />
     <Compile Include="$(AppSource)/Commands/$(CommandClass).cs;$(AppSource)/Modules/$(ModulePath)/**/*.cs" />
   </ItemGroup>
-  <ItemGroup Condition="'$(CatalogId)' != 'SystemDesignation'">
+  <ItemGroup Condition="'$(CatalogId)' == 'SelectionBox'">
+    <Compile Include="SelectionBoxLifecycle.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(CatalogId)' != 'SystemDesignation' and '$(CatalogId)' != 'SelectionBox'">
     <Compile Include="$(AppSource)/UI/TrueBimWindow.cs;$(AppSource)/UI/IconFactory.cs;$(AppSource)/UI/DesignSystem/*.cs;$(AppSource)/UI/RevitModalWindowService.cs;$(AppSource)/UI/RevitActionDispatcher.cs;$(AppSource)/UI/ModelessWindowService.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(CatalogId)' == 'DatumExtents' or '$(CatalogId)' == 'CreateWorksets' or '$(CatalogId)' == 'SharedParameterInspector'">
@@ -28,7 +31,7 @@
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
   </ItemGroup>
-  <ItemGroup Condition="'$(CatalogId)' != 'SystemDesignation' and '$(CatalogId)' != 'SlabReinforcement'">
+  <ItemGroup Condition="'$(CatalogId)' != 'SystemDesignation' and '$(CatalogId)' != 'SlabReinforcement' and '$(CatalogId)' != 'SelectionBox'">
     <PackageReference Include="System.Text.Json" Version="8.0.5" />
   </ItemGroup>
 </Project>

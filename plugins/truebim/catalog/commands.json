@@ -1,6 +1,7 @@
 [
   {
     "id": "SlabReinforcement",
+    "icon": "RebarSplit",
     "text": "Армирование плит",
     "module": "SlabReinforcement",
     "command": "SlabReinforcementCommand",
@@ -8,6 +9,7 @@
   },
   {
     "id": "SystemDesignation",
+    "icon": "CopyParameters",
     "text": "Обозначение системы",
     "module": "SystemDesignation",
     "command": "SystemDesignationCommand",
@@ -15,6 +17,7 @@
   },
   {
     "id": "CurtainWallElevations",
+    "icon": "OpeningViews",
     "text": "Схемы витражей",
     "module": "CurtainWallElevations",
     "command": "CurtainWallElevationsCommand",
@@ -22,6 +25,7 @@
   },
   {
     "id": "DatumExtents",
+    "icon": "DatumExtents",
     "text": "Оси 2D/3D",
     "module": "BimTools/DatumExtents",
     "command": "DatumExtentCommand",
@@ -30,6 +34,7 @@
   },
   {
     "id": "CreateWorksets",
+    "icon": "Worksets",
     "text": "Рабочие наборы",
     "module": "BimTools/Worksets",
     "command": "CreateWorksetsCommand",
@@ -37,9 +42,20 @@
   },
   {
     "id": "SharedParameterInspector",
+    "icon": "SharedParameters",
     "text": "Общие параметры",
     "module": "SharedParameters",
     "command": "SharedParameterInspectorCommand",
     "guid": "B25EE040-C1CD-49BC-9B9C-4456E9FF4461"
+  },
+  {
+    "id": "SelectionBox",
+    "text": "Рамка выбора",
+    "icon": "SelectionBox",
+    "module": "SelectionBox",
+    "command": "SelectionBoxCommand",
+    "guid": "37A2F728-814F-4F29-A0C3-742F5806BAE9",
+    "application": "TrueBIM.Catalog.SelectionBoxLifecycle",
+    "applicationGuid": "DC101136-56C9-49F2-94AC-BE420C61B5FC"
   }
 ]
