@@ -1,4 +1,3 @@
-using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using TrueBIM.App.Modules.GeometricFinishes;
@@ -7,21 +6,6 @@ using TrueBIM.App.UI;
 
 namespace TrueBIM.App.Commands;
 
-[Transaction(TransactionMode.Manual)]
-public sealed class FloorFinishingCommand : IExternalCommand
-{
-    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) => GeometricFinishCommand.Execute(data, FinishKind.Floors, ref message);
-}
-[Transaction(TransactionMode.Manual)]
-public sealed class WallFinishingCommand : IExternalCommand
-{
-    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) => GeometricFinishCommand.Execute(data, FinishKind.Walls, ref message);
-}
-[Transaction(TransactionMode.Manual)]
-public sealed class CeilingFinishingCommand : IExternalCommand
-{
-    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) => GeometricFinishCommand.Execute(data, FinishKind.Ceilings, ref message);
-}
 internal static class GeometricFinishCommand
 {
     public static Result Execute(ExternalCommandData data, FinishKind kind, ref string message)

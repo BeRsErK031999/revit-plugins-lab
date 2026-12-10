@@ -1,0 +1,8 @@
+{
+  "id": "ColorByParameter",
+  "text": "Цвета по параметрам",
+  "icon": "ColorByParameter",
+  "module": "BimTools/ColorByParameter",
+  "command": "ColorByParameterCommand",
+  "guid": "853D2D2F-0B1C-4B57-8647-C006D9BED36F"
+}

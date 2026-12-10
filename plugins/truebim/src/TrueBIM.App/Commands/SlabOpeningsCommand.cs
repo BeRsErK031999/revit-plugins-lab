@@ -18,9 +18,9 @@ public sealed class SlabOpeningsCommand : IExternalCommand
         ElementId? floorId = null;
         try
         {
-            var floor = SlabReinforcementCommand.PickFloor(ui);
+            var floor = SlabSelection.PickFloor(ui);
             floorId = floor.Id;
-            var edge = SlabReinforcementCommand.PickEdge(ui, floor, "Выделите грань плиты вдоль буквенных осей для обрамления отверстий");
+            var edge = SlabSelection.PickEdge(ui, floor, "Выделите грань плиты вдоль буквенных осей для обрамления отверстий");
             var geometry = new SlabGeometry(floor, edge.Direction);
             var plan = new SlabOpeningPlan(floor, geometry);
             var layers = plan.Groups.Count > 0 ? SlabOpeningService.ReadLayers(floor, geometry) : Array.Empty<List<OpeningLayer>>();

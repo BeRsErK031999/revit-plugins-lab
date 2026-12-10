@@ -1,0 +1,8 @@
+{
+  "id": "SlabOpenings",
+  "text": "Обрамление отверстий",
+  "icon": "RebarSplit",
+  "module": "SlabReinforcement",
+  "command": "SlabOpeningsCommand",
+  "guid": "2B944CC1-1D3C-4DFA-93E4-3758AC343BC7"
+}

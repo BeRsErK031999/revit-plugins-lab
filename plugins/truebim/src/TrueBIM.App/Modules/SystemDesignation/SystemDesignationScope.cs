@@ -3,7 +3,6 @@ using TrueBIM.App.Services;
 
 namespace TrueBIM.App.Modules.SystemDesignation;
 
-internal enum DesignationScope { Selection, View, Project }
 
 internal static class SystemDesignationScope
 {

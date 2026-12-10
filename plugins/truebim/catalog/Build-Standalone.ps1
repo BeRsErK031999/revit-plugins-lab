@@ -9,7 +9,15 @@ $ErrorActionPreference = 'Stop'
 $dotnet = Resolve-DotNetSdk
 $version = ([xml](Get-Content -Raw (Join-Path $PSScriptRoot '../Version.props'))).Project.PropertyGroup.Version
 $installerVersion = "$version.1"
-$commands = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot 'commands.json') | ConvertFrom-Json
+$commands = @(Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot 'commands.json') | ConvertFrom-Json)
+$definitions = Get-ChildItem -Path (Join-Path $PSScriptRoot 'modules/*/command.json') -File | Sort-Object FullName
+foreach ($definition in $definitions) {
+    $item = Get-Content -Raw -Encoding UTF8 -LiteralPath $definition.FullName | ConvertFrom-Json
+    if ($item.id -cne $definition.Directory.Name -or $item.id -in $commands.id -or $item.guid -in $commands.guid) {
+        throw "Conflicting catalog definition in $($definition.FullName)"
+    }
+    $commands += $item
+}
 foreach ($id in $CatalogId) {
     if ($id -notin $commands.id) { throw "Unknown command: $id" }
 }
@@ -28,14 +36,32 @@ foreach ($item in $commands) {
         $assets = Get-Content -Raw (Join-Path $work 'obj/project.assets.json') | ConvertFrom-Json
         foreach ($package in $assets.libraries.PSObject.Properties) {
             $packageName = $package.Name.Split('/')[0]
-            if (!(Test-Path (Join-Path $payload "$packageName.dll"))) { continue }
+            $shipsLibrary = @($package.Value.files | Where-Object {
+                $_ -match '^(lib|runtimes)/.+\.dll$' -and (Test-Path -LiteralPath (Join-Path $payload ([IO.Path]::GetFileName($_))))
+            }).Count -gt 0
+            if (!$shipsLibrary) { continue }
+            if (Get-ChildItem (Join-Path $payload "Licenses/$packageName/LICENSE*") -File -ErrorAction SilentlyContinue) { continue }
             $notices = foreach ($root in $assets.packageFolders.PSObject.Properties.Name) {
                 $directory = Join-Path $root $package.Value.path
                 if (Test-Path -LiteralPath $directory) {
-                    Get-ChildItem -LiteralPath $directory -File | Where-Object Name -Match '^(LICENSE|THIRD-PARTY-NOTICES)'
+                    Get-ChildItem -LiteralPath $directory -File | Where-Object Name -Match '^(LICENSE|THIRD-PARTY-NOTICES|NOTICE)'
                 }
             }
-            if (!$notices) { throw "Missing third-party license: $packageName" }
+            if (!($notices | Where-Object Name -Match '^LICENSE')) {
+                $licensePaths = @("modules/$id/Licenses/$packageName", "Licenses/$packageName")
+                if ($packageName -in @('System.Buffers', 'System.Memory', 'System.Numerics.Vectors', 'System.Runtime.CompilerServices.Unsafe')) {
+                    # The pinned maintenance packages share Microsoft's MIT license.
+                    $licensePaths += 'Licenses/Microsoft.Bcl.HashCode'
+                }
+                foreach ($path in $licensePaths) {
+                    $provided = Get-ChildItem (Join-Path $PSScriptRoot "$path/*") -File -ErrorAction SilentlyContinue
+                    if ($provided | Where-Object Name -Match '^LICENSE') {
+                        $notices = @($notices | Where-Object { $_ }) + $provided
+                        break
+                    }
+                }
+            }
+            if (!($notices | Where-Object Name -Match '^LICENSE')) { throw "Missing third-party license: $packageName" }
             $licenses = [IO.Directory]::CreateDirectory((Join-Path $payload "Licenses/$packageName")).FullName
             $notices | Copy-Item -Destination $licenses
         }
@@ -55,10 +81,9 @@ foreach ($item in $commands) {
         foreach ($size in 16,32) {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot "icons/$($item.icon)-$size.png") -Destination (Join-Path $payload "command-$size.png")
         }
-        $manifest = Join-Path $work "$library.addin"
-        @"
-<?xml version="1.0" encoding="utf-8"?>
-<RevitAddIns>
+        if ($item.applicationOnly -and !$application) { throw "Missing application entry for $id" }
+        $command = if (!$item.applicationOnly) {
+            @"
   <AddIn Type="Command">
     <Assembly>$library\$library.dll</Assembly>
     <AddInId>$($item.guid)</AddInId>
@@ -70,6 +95,13 @@ foreach ($item in $commands) {
     <LargeImage>$library\command-32.png</LargeImage>
     <SmallImage>$library\command-16.png</SmallImage>
   </AddIn>
+"@
+        }
+        $manifest = Join-Path $work "$library.addin"
+        @"
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  $command
   $application
 </RevitAddIns>
 "@ | Set-Content -Encoding UTF8 -LiteralPath $manifest

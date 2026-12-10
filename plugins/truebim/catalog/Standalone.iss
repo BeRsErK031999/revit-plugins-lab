@@ -36,6 +36,7 @@ begin
   Document := CreateOleObject('Msxml2.DOMDocument.6.0');
   Document.async := False;
   if not Document.load(Manifest) then RaiseException('Ошибка чтения ' + Manifest);
+  if Document.selectNodes('/RevitAddIns/AddIn[@Type="Command"]').length = 0 then Exit;
   Document.selectSingleNode('/RevitAddIns/AddIn[@Type="Command"]/LargeImage').text := ImageDirectory + 'command-32.png';
   Document.selectSingleNode('/RevitAddIns/AddIn[@Type="Command"]/SmallImage').text := ImageDirectory + 'command-16.png';
   Document.save(Manifest);

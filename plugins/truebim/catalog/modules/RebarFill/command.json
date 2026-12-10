@@ -1,0 +1,8 @@
+{
+  "id": "RebarFill",
+  "text": "Заполнятор арматуры",
+  "icon": "Parameter",
+  "module": "RebarFill",
+  "command": "RebarFillCommand",
+  "guid": "6EAA2581-1E58-4D7C-A713-B8FD27496E32"
+}

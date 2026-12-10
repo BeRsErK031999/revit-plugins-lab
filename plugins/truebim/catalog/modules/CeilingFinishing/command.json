@@ -1,0 +1,8 @@
+{
+  "id": "CeilingFinishing",
+  "text": "Отделка потолков",
+  "icon": "CeilingFinishing",
+  "module": "GeometricFinishes",
+  "command": "CeilingFinishingCommand",
+  "guid": "69790F9E-2496-4A82-9F39-4ACDC829BD52"
+}

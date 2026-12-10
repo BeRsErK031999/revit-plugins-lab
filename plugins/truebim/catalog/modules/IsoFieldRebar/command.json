@@ -1,0 +1,8 @@
+{
+  "id": "IsoFieldRebar",
+  "text": "Армирование по изополям",
+  "icon": "IsoFieldRebar",
+  "module": "IsoFieldRebar",
+  "command": "IsoFieldRebarCommand",
+  "guid": "8A2F7F89-BABA-4F94-8323-0C4B0B449693"
+}

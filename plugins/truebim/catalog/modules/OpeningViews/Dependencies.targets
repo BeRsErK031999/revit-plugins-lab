@@ -1,0 +1,7 @@
+<Project>
+  <ItemGroup>
+    <Compile Include="modules/PulldownMenu.cs;$(AppSource)/TrueBimRibbonPulldownItemDefinition.cs;$(AppSource)/OpeningViewsRibbonItems.cs" />
+    <Compile Include="$(AppSource)/Commands/OpeningViewAnnotationCommand.cs;$(AppSource)/Commands/OpeningViewsGuideCommand.cs" />
+    <Compile Include="$(AppSource)/Modules/BimTools/Common/Services/Export/CsvExportService.cs;$(AppSource)/Modules/BimTools/Common/Services/Storage/JsonSettingsStorage.cs" />
+  </ItemGroup>
+</Project>

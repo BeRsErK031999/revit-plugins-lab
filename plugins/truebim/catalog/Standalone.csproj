@@ -17,7 +17,9 @@
     <Reference Include="RevitAPI" HintPath="$(RevitApiRoot)/RevitAPI.dll" Private="false" />
     <Reference Include="RevitAPIUI" HintPath="$(RevitApiRoot)/RevitAPIUI.dll" Private="false" />
     <Compile Include="$(AppSource)/Guard.cs;$(AppSource)/Compatibility/*.cs;$(AppSource)/Services/RevitElementIds.cs;$(AppSource)/Services/Logging/*.cs" />
-    <Compile Include="$(AppSource)/Commands/$(CommandClass).cs;$(AppSource)/Modules/$(ModulePath)/**/*.cs" />
+    <Compile Include="$(AppSource)/Commands/$(CommandClass).cs" Condition="Exists('$(AppSource)/Commands/$(CommandClass).cs')" />
+    <Compile Include="$(AppSource)/Modules/$(ModulePath)/**/*.cs" Condition="'$(ModulePath)' != ''" />
+    <Compile Include="modules/$(CatalogId)/*.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(CatalogId)' == 'SelectionBox'">
     <Compile Include="SelectionBoxLifecycle.cs" />
@@ -34,4 +36,5 @@
   <ItemGroup Condition="'$(CatalogId)' != 'SystemDesignation' and '$(CatalogId)' != 'SlabReinforcement' and '$(CatalogId)' != 'SelectionBox'">
     <PackageReference Include="System.Text.Json" Version="8.0.5" />
   </ItemGroup>
+  <Import Project="modules/$(CatalogId)/Dependencies.targets" Condition="Exists('modules/$(CatalogId)/Dependencies.targets')" />
 </Project>

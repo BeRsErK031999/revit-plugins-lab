@@ -1,0 +1,8 @@
+{
+  "id": "Tep",
+  "text": "Проверка ТЭП",
+  "icon": "Check",
+  "module": "Tep",
+  "command": "TepCommand",
+  "guid": "9682481C-C14A-4F5C-B289-9EDA118E588F"
+}

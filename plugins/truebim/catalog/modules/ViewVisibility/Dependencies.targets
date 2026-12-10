@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup>
+    <Compile Include="modules/PulldownMenu.cs;$(AppSource)/TrueBimRibbonPulldownItemDefinition.cs;$(AppSource)/ViewVisibilityRibbonItems.cs;$(AppSource)/Commands/ViewVisibilityDropdownCommands.cs" />
+  </ItemGroup>
+</Project>

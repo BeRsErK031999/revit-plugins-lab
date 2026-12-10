@@ -1,0 +1,8 @@
+{
+  "id": "FinishSchedule",
+  "text": "Ведомость отделки",
+  "icon": "FinishSchedule",
+  "module": "FinishSchedule",
+  "command": "FinishScheduleCommand",
+  "guid": "A8AEBA07-553A-46E0-B0AA-DB04DDA822AC"
+}

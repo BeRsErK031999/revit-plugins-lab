@@ -1,0 +1,8 @@
+{
+  "id": "EngineeringParameters",
+  "text": "Заполнение параметров",
+  "icon": "CopyParameters",
+  "module": "EngineeringParameters",
+  "command": "EngineeringParametersCommand",
+  "guid": "70F05287-13C9-473D-AE10-7ADEAD920C37"
+}
