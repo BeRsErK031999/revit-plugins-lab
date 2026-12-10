@@ -1,7 +1,9 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Runtime.InteropServices;
 using System.Windows.Media;
 using TrueBIM.App.UI.DesignSystem;
@@ -14,8 +16,10 @@ internal sealed class ClashDetailsPanel : Grid
 {
     private readonly TextBlock summary = new() { TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock feedback = new() { Foreground = TrueBimBrushes.TextSecondary, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly Image preview = new() { Width = 160, Height = 108, Margin = new Thickness(12, 0, 0, 0) };
-    private readonly TextBlock imageStatus = new() { Foreground = Brushes.DimGray, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Image preview = new() { Width = 160, Height = 108, Margin = new Thickness(12, 0, 0, 0), Cursor = Cursors.Hand };
+    private readonly TextBlock imageStatus = new() { Foreground = Brushes.DimGray, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+    private readonly Popup imagePopup = new() { Placement = PlacementMode.Center, StaysOpen = false };
+    private string? imagePath;
 
     public ClashDetailsPanel()
     {
@@ -31,6 +35,9 @@ internal sealed class ClashDetailsPanel : Grid
         SetColumn(preview, 2);
         SetRow(preview, 1);
         Children.Add(preview);
+        preview.MouseLeftButtonDown += OpenImage;
+        Children.Add(imagePopup);
+        Unloaded += (_, _) => imagePopup.IsOpen = false;
         SetColumn(imageStatus, 2);
         SetRow(imageStatus, 1);
         Children.Add(imageStatus);
@@ -97,6 +104,8 @@ internal sealed class ClashDetailsPanel : Grid
 
     public void Show(ClashItem? item, string reportPath)
     {
+        imagePopup.IsOpen = false;
+        imagePath = null;
         DataContext = item;
         Visibility = item == null ? Visibility.Collapsed : Visibility.Visible;
         if (item == null) return;
@@ -119,21 +128,70 @@ internal sealed class ClashDetailsPanel : Grid
                 return;
             }
 
-            using FileStream stream = File.OpenRead(path);
-            BitmapImage bitmap = new();
-            bitmap.BeginInit();
-            bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            bitmap.DecodePixelWidth = 640;
-            bitmap.StreamSource = stream;
-            bitmap.EndInit();
-            bitmap.Freeze();
+            BitmapImage bitmap = ReadImage(path, 640);
+            imagePath = path;
             preview.Source = bitmap;
             preview.Visibility = Visibility.Visible;
             preview.ToolTip = new Image { Source = bitmap, MaxWidth = 580, MaxHeight = 440 };
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or FormatException or NotSupportedException or InvalidOperationException or COMException)
+        catch (Exception e) when (IsImageError(e))
         {
             imageStatus.Text = "Снимок недоступен";
         }
     }
+
+    private void OpenImage(object sender, MouseButtonEventArgs e)
+    {
+        if (imagePopup.IsOpen || imagePath == null || preview.Source is not BitmapSource thumbnail || Window.GetWindow(this) is not Window owner)
+            return;
+
+        e.Handled = true;
+        Image enlarged = new() { Source = thumbnail, MaxWidth = owner.ActualWidth * 0.9, MaxHeight = owner.ActualHeight * 0.9 };
+        double width = Math.Min(enlarged.MaxWidth, enlarged.MaxHeight * thumbnail.Width / thumbnail.Height);
+        enlarged.Width = width;
+        int pixelWidth = (int)Math.Ceiling(width * VisualTreeHelper.GetDpi(owner).DpiScaleX);
+        if (pixelWidth > thumbnail.PixelWidth)
+        {
+            try { enlarged.Source = ReadImage(imagePath, pixelWidth); }
+            catch (Exception error) when (IsImageError(error)) { /* The cached preview is still available. */ }
+        }
+
+        ToolTipService.SetIsEnabled(preview, false);
+        imagePopup.PlacementTarget = (UIElement)owner.Content;
+        imagePopup.Child = enlarged;
+        owner.PreviewKeyDown += DismissOnEscape;
+        imagePopup.Closed += OnImageClosed;
+        imagePopup.IsOpen = true;
+
+        void DismissOnEscape(object _, KeyEventArgs key)
+        {
+            if (key.Key != Key.Escape) return;
+            key.Handled = true;
+            imagePopup.IsOpen = false;
+        }
+
+        void OnImageClosed(object? _, EventArgs args)
+        {
+            owner.PreviewKeyDown -= DismissOnEscape;
+            imagePopup.Closed -= OnImageClosed;
+            imagePopup.Child = null;
+            ToolTipService.SetIsEnabled(preview, true);
+        }
+    }
+
+    private static BitmapImage ReadImage(string path, int pixelWidth)
+    {
+        using FileStream stream = File.OpenRead(path);
+        BitmapImage bitmap = new();
+        bitmap.BeginInit();
+        bitmap.CacheOption = BitmapCacheOption.OnLoad;
+        bitmap.DecodePixelWidth = pixelWidth;
+        bitmap.StreamSource = stream;
+        bitmap.EndInit();
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    private static bool IsImageError(Exception e) =>
+        e is IOException or UnauthorizedAccessException or ArgumentException or FormatException or NotSupportedException or InvalidOperationException or COMException;
 }
