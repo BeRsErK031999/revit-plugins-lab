@@ -184,6 +184,8 @@ public static class TrueBimRibbon
             "Создаёт редактируемое армирование выбранной плиты.",
             "Фон в двух направлениях, торцевые стержни формы 200 и поддерживающие каркасы.",
             $"{CommandNamespace}.{nameof(RebarDetailingCommandAvailability)}"),
+#endif
+#if TRUEBIM_SLAB_OPENINGS
         new(
             KrPanelName,
             "TrueBIM_SlabOpenings",
@@ -433,6 +435,8 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_RebarDetailing", prefix: "КР"),
 #if REVIT2024_OR_GREATER && NET48
                 MenuItem("TrueBIM_SlabReinforcement", prefix: "КР"),
+#endif
+#if TRUEBIM_SLAB_OPENINGS
                 MenuItem("TrueBIM_SlabOpenings", prefix: "КР"),
 #endif
                 MenuItem("TrueBIM_CollapseScheduleColumns", prefix: "КР"),

@@ -1,4 +1,4 @@
-#if REVIT2024_OR_GREATER && NET48
+#if TRUEBIM_SLAB_OPENINGS
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
@@ -130,7 +130,7 @@ internal sealed class SlabWindow : TrueBimWindow
                 Margin = new Thickness(0, 2, 8, 2),
                 MinWidth = 200
             };
-            bars[i].SelectedItem = types.FirstOrDefault(b => b.Type.Name.Contains(hints[i]) && Math.Abs(b.Type.BarNominalDiameter / SlabGeometry.Mm - 10) < .1 && b.Type.Name.Contains("п.м.")) ?? types.FirstOrDefault();
+            bars[i].SelectedItem = types.FirstOrDefault(b => b.Type.Name.Contains(hints[i]) && Math.Abs(b.Type.NominalDiameter() / SlabGeometry.Mm - 10) < .1 && b.Type.Name.Contains("п.м.")) ?? types.FirstOrDefault();
             depths[i] = Number(i == 0 || i == 3 ? "45" : "35");
             Cell(grid, new TextBlock { Text = labels[i], VerticalAlignment = VerticalAlignment.Center }, i + 1, 0);
             Cell(grid, bars[i], i + 1, 1);
@@ -140,7 +140,7 @@ internal sealed class SlabWindow : TrueBimWindow
         grid.RowDefinitions.Add(new RowDefinition());
         stirrup.ItemsSource = types;
         stirrup.SelectedItem = types.FirstOrDefault(b => OpeningBarTypes.IsBend(b.Type.Name) &&
-            Math.Abs(b.Type.BarNominalDiameter / SlabGeometry.Mm - 10) < 0.1) ?? bars[0].SelectedItem;
+            Math.Abs(b.Type.NominalDiameter() / SlabGeometry.Mm - 10) < 0.1) ?? bars[0].SelectedItem;
         stirrup.Margin = new Thickness(0, 2, 8, 2);
         Cell(grid, new TextBlock { Text = "Хомуты Х1", VerticalAlignment = VerticalAlignment.Center }, 5, 0);
         Cell(grid, stirrup, 5, 1);

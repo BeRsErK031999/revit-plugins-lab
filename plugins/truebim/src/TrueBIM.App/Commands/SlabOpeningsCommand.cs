@@ -1,4 +1,4 @@
-#if REVIT2024_OR_GREATER && NET48
+#if TRUEBIM_SLAB_OPENINGS
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;

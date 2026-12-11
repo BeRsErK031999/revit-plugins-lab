@@ -1,4 +1,4 @@
-#if REVIT2024_OR_GREATER && NET48
+#if TRUEBIM_SLAB_OPENINGS
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.ExtensibleStorage;
 using static TrueBIM.App.Modules.SlabReinforcement.SlabGeometry;
@@ -171,7 +171,7 @@ internal static class OpeningPierFrames
         XYZ across, double anchor, Lazy<Solid> concrete)
     {
         var length = frame.get_Parameter(InstanceLength);
-        if (length == null || length.IsReadOnly || length.Definition.GetDataType() != SpecTypeId.Length)
+        if (length == null || length.IsReadOnly || !SlabApi.IsLength(length.Definition))
             throw new InvalidOperationException("У экземпляра недоступен параметр «• Сборка • Длина».");
         var span = PierFrameSpan.Anchored(g, pier, along, anchor);
         // A shorter family may redistribute its transverse bars and shift the balanced position.

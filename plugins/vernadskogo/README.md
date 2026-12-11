@@ -1,10 +1,10 @@
 # Вернадского — маркировка панелей
 
-Отдельный плагин для **Revit 2024**. Вкладка **Вернадского**, панель **АР**, команда **Маркировка панелей**. Не зависит от TrueBIM и не ограничивает запуск по проекту.
+Отдельный плагин для **Revit 2021 и 2024**. Вкладка **Вернадского**, панель **АР**, команда **Маркировка панелей**. Не зависит от TrueBIM и не ограничивает запуск по проекту.
 
 ## Использование
 
-1. Закройте Revit 2024 и запустите `Vernadskogo-Revit2024-Setup.exe`. Установка для текущего пользователя, без прав администратора.
+1. Закройте целевую версию Revit и запустите соответствующий установщик, `Vernadskogo-Revit2021-Setup.exe` или `Vernadskogo-Revit2024-Setup.exe`. Установка для текущего пользователя, без прав администратора.
 2. Откройте модель, в имени которой есть `_К1_`, `_К2_` или другой однозначный фрагмент `_К<число>_` (кириллическая К).
 3. Откройте **Вернадского → АР → Маркировка панелей**.
 4. Выберите начальное направление: юг, юго-восток, восток, северо-восток, север, северо-запад, запад или юго-запад. По умолчанию — юг.
@@ -46,14 +46,14 @@
 .\plugins\vernadskogo\scripts\build.ps1
 ```
 
-Нужны .NET SDK 8, .NET Framework 4.8 targeting pack, API установленного Revit 2024 и Inno Setup 6. Сценарий сначала запускает тесты, затем собирает DLL и установщик. Доступны параметры `-DotNetPath`, `-RevitApiRoot`, `-InnoCompilerPath` и `-SkipInstaller`.
+Нужны .NET SDK 8, .NET Framework 4.8 targeting pack, API выбранной версии Revit и Inno Setup 6. Сценарий сначала запускает тесты, затем собирает DLL и установщик. По умолчанию собирается версия 2024. Для Revit 2021 передайте `-RevitYear 2021`. Доступны параметры `-DotNetPath`, `-RevitApiRoot`, `-InnoCompilerPath` и `-SkipInstaller`.
 
 Результаты:
 
-- `dist/vernadskogo/2024/Vernadskogo.App.dll`;
-- `dist/vernadskogo/installer/Vernadskogo-Revit2024-Setup.exe`.
+- `dist/vernadskogo/<год>/Vernadskogo.App.dll`;
+- `dist/vernadskogo/installer/Vernadskogo-Revit<год>-Setup.exe`.
 
-Установщик размещает DLL в `%APPDATA%\Vernadskogo\2024`, а собственный манифест — в `%APPDATA%\Autodesk\Revit\Addins\2024\Vernadskogo.addin`. Удаление через список установленных приложений Windows удаляет только этот плагин. DLL Revit API не распространяются.
+Установщик размещает DLL в `%APPDATA%\Vernadskogo\<год>`, а собственный манифест — в `%APPDATA%\Autodesk\Revit\Addins\<год>\Vernadskogo.addin`. Удаление через список установленных приложений Windows удаляет только этот плагин. DLL Revit API не распространяются.
 
 ## Проверка в Revit на копии модели
 

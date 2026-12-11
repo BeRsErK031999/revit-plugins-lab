@@ -1,15 +1,19 @@
+#ifndef RevitYear
+#define RevitYear "2024"
+#endif
+
 [Setup]
-AppId=TrueBIM.Catalog.{#CatalogId}.2024
-AppName=TrueBIM · {#DisplayName} (Revit 2024)
+AppId=TrueBIM.Catalog.{#CatalogId}.{#RevitYear}
+AppName=TrueBIM · {#DisplayName} (Revit {#RevitYear})
 AppVersion={#ProductVersion}
-DefaultDirName={userappdata}\Autodesk\Revit\Addins\2024
+DefaultDirName={userappdata}\Autodesk\Revit\Addins\{#RevitYear}
 UsePreviousAppDir=no
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 OutputDir={#OutputPath}
-OutputBaseFilename=TrueBIM-{#CatalogId}-{#ProductVersion}-Revit2024
+OutputBaseFilename=TrueBIM-{#CatalogId}-{#ProductVersion}-Revit{#RevitYear}
 UninstallFilesDir={app}\TrueBIM.Catalog.{#CatalogId}\Uninstall
 Compression=lzma2
 SolidCompression=yes

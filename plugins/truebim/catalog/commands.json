@@ -1,6 +1,7 @@
 [
   {
     "id": "SlabReinforcement",
+    "revitYears": ["2024"],
     "icon": "RebarSplit",
     "text": "Армирование плит",
     "module": "SlabReinforcement",

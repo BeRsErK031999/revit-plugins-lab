@@ -9,9 +9,11 @@
     <AssemblyName>TrueBIM.Catalog.$(CatalogId)</AssemblyName>
     <RootNamespace>TrueBIM.App</RootNamespace>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <DefineConstants>$(DefineConstants);REVIT2020_OR_GREATER;REVIT2021_OR_GREATER;REVIT2022_OR_GREATER;REVIT2023_OR_GREATER;REVIT2024_OR_GREATER</DefineConstants>
+    <RevitYear Condition="'$(RevitYear)' == ''">2024</RevitYear>
+    <DefineConstants>$(DefineConstants);REVIT2020_OR_GREATER;REVIT2021_OR_GREATER;TRUEBIM_SLAB_OPENINGS</DefineConstants>
+    <DefineConstants Condition="'$(RevitYear)' == '2024'">$(DefineConstants);REVIT2022_OR_GREATER;REVIT2023_OR_GREATER;REVIT2024_OR_GREATER</DefineConstants>
     <AppSource>../src/TrueBIM.App</AppSource>
-    <RevitApiRoot Condition="'$(RevitApiRoot)' == ''">$(ProgramW6432)/Autodesk/Revit 2024</RevitApiRoot>
+    <RevitApiRoot Condition="'$(RevitApiRoot)' == ''">$(ProgramW6432)/Autodesk/Revit $(RevitYear)</RevitApiRoot>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="RevitAPI" HintPath="$(RevitApiRoot)/RevitAPI.dll" Private="false" />
@@ -20,6 +22,7 @@
     <Compile Include="$(AppSource)/Commands/$(CommandClass).cs" Condition="Exists('$(AppSource)/Commands/$(CommandClass).cs')" />
     <Compile Include="$(AppSource)/Modules/$(ModulePath)/**/*.cs" Condition="'$(ModulePath)' != ''" />
     <Compile Include="modules/$(CatalogId)/*.cs" />
+    <Compile Include="$(CatalogContract)" Condition="'$(CatalogContract)' != ''" />
   </ItemGroup>
   <ItemGroup Condition="'$(CatalogId)' == 'SelectionBox'">
     <Compile Include="SelectionBoxLifecycle.cs" />
@@ -37,4 +40,7 @@
     <PackageReference Include="System.Text.Json" Version="8.0.5" />
   </ItemGroup>
   <Import Project="modules/$(CatalogId)/Dependencies.targets" Condition="Exists('modules/$(CatalogId)/Dependencies.targets')" />
+  <Target Name="ValidateCatalogHost" BeforeTargets="ResolveReferences">
+    <Error Condition="'$(RevitYear)' != '2021' and '$(RevitYear)' != '2024'" Text="Supported catalog targets are Revit 2021 and 2024." />
+  </Target>
 </Project>

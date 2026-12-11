@@ -1,4 +1,4 @@
-#if REVIT2024_OR_GREATER && NET48
+#if TRUEBIM_SLAB_OPENINGS
 using Autodesk.Revit.DB;
 
 namespace TrueBIM.App.Modules.SlabReinforcement;

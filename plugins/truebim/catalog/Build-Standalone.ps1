@@ -2,7 +2,8 @@
 param(
     [string[]] $CatalogId,
     [string] $OutputDirectory = (Join-Path $PSScriptRoot '../artifacts/catalog'),
-    [string] $Compiler = (Join-Path $env:LOCALAPPDATA 'Programs/Inno Setup 6/ISCC.exe')
+    [string] $Compiler = (Join-Path $env:LOCALAPPDATA 'Programs/Inno Setup 6/ISCC.exe'),
+    [ValidateSet('2021','2024')] [string] $RevitYear = '2024'
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../scripts/resolve-dotnet-sdk.ps1')
@@ -21,14 +22,28 @@ foreach ($definition in $definitions) {
 foreach ($id in $CatalogId) {
     if ($id -notin $commands.id) { throw "Unknown command: $id" }
 }
+$unsupported = @($commands | Where-Object { $_.revitYears -and $RevitYear -notin $_.revitYears })
+foreach ($item in $unsupported) {
+    if ($item.id -in $CatalogId) { throw "$($item.id) does not support Revit $RevitYear." }
+    if (!$CatalogId) { Write-Warning "Skipping $($item.id) for Revit $RevitYear." }
+}
 $output = [IO.Directory]::CreateDirectory($OutputDirectory).FullName
 foreach ($item in $commands) {
     if ($CatalogId -and $item.id -notin $CatalogId) { continue }
+    if ($item.id -in $unsupported.id) { continue }
     $id = $item.id
     $work = Join-Path ([IO.Path]::GetTempPath()) ('TrueBIM-catalog-' + [guid]::NewGuid().ToString('N'))
     $payload = Join-Path $work 'payload'
     try {
-        & $dotnet build (Join-Path $PSScriptRoot 'Standalone.csproj') -c Release -o $payload "-p:BaseIntermediateOutputPath=$work/obj/" "-p:CatalogId=$id" "-p:CommandClass=$($item.command)" "-p:ModulePath=$($item.module)" --nologo
+        [IO.Directory]::CreateDirectory($work) | Out-Null
+        $contract = Join-Path $work 'CatalogEntryPoints.cs'
+        $checks = @(
+            if (!$item.applicationOnly) { "static IExternalCommand Command(TrueBIM.App.Commands.$($item.command) value) => value;" }
+            if ($item.application) { "static IExternalApplication Application($($item.application) value) => value;" }
+            if ($item.availability) { "static IExternalCommandAvailability Availability(TrueBIM.App.Commands.$($item.availability) value) => value;" }
+        )
+        @('using Autodesk.Revit.UI;', 'internal static class CatalogEntryPoints {') + $checks + '}' | Set-Content -Encoding UTF8 -LiteralPath $contract
+        & $dotnet build (Join-Path $PSScriptRoot 'Standalone.csproj') -c Release -o $payload "-p:BaseIntermediateOutputPath=$work/obj/" "-p:CatalogContract=$contract" "-p:RevitYear=$RevitYear" "-p:CatalogId=$id" "-p:CommandClass=$($item.command)" "-p:ModulePath=$($item.module)" --nologo
         if ($LASTEXITCODE -ne 0) { throw "Build failed: $id" }
         $library = "TrueBIM.Catalog.$id"
         if (!(Test-Path (Join-Path $payload "$library.dll"))) { throw "Missing assembly: $library" }
@@ -105,7 +120,7 @@ foreach ($item in $commands) {
   $application
 </RevitAddIns>
 "@ | Set-Content -Encoding UTF8 -LiteralPath $manifest
-        & $Compiler /Qp "/DCatalogId=$id" "/DDisplayName=$($item.text)" "/DProductVersion=$installerVersion" "/DOutputPath=$output" "/DPayload=$payload" "/DManifest=$manifest" (Join-Path $PSScriptRoot 'Standalone.iss')
+        & $Compiler /Qp "/DRevitYear=$RevitYear" "/DCatalogId=$id" "/DDisplayName=$($item.text)" "/DProductVersion=$installerVersion" "/DOutputPath=$output" "/DPayload=$payload" "/DManifest=$manifest" (Join-Path $PSScriptRoot 'Standalone.iss')
         if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed: $id" }
     }
     finally {

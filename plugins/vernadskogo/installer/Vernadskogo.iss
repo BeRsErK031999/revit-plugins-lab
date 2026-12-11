@@ -1,11 +1,19 @@
 #define AppVersion "1.0.2"
 
+#ifndef RevitYear
+#define RevitYear "2024"
+#endif
+
 [Setup]
+#if RevitYear == "2024"
 AppId={{58C1AEB9-88B9-4DFC-A8FA-93C632214B71}
+#else
+AppId=Vernadskogo.Revit.{#RevitYear}
+#endif
 AppName=Вернадского
 AppVersion={#AppVersion}
 AppPublisher=Вернадского
-DefaultDirName={userappdata}\Vernadskogo\2024
+DefaultDirName={userappdata}\Vernadskogo\{#RevitYear}
 UsePreviousAppDir=no
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -13,23 +21,23 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\..\..\dist\vernadskogo\installer
-OutputBaseFilename=Vernadskogo-Revit2024-Setup
+OutputBaseFilename=Vernadskogo-Revit{#RevitYear}-Setup
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
 SetupLogging=yes
-UninstallDisplayName=Вернадского — Revit 2024
+UninstallDisplayName=Вернадского — Revit {#RevitYear}
 
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [Files]
-Source: "..\..\..\dist\vernadskogo\2024\Vernadskogo.App.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\..\dist\vernadskogo\{#RevitYear}\Vernadskogo.App.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [UninstallDelete]
-Type: files; Name: "{userappdata}\Autodesk\Revit\Addins\2024\Vernadskogo.addin"
+Type: files; Name: "{userappdata}\Autodesk\Revit\Addins\{#RevitYear}\Vernadskogo.addin"
 
 [Code]
 function EscapeXml(Value: String): String;
@@ -47,9 +55,9 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
-    AddinDirectory := ExpandConstant('{userappdata}\Autodesk\Revit\Addins\2024');
+    AddinDirectory := ExpandConstant('{userappdata}\Autodesk\Revit\Addins\{#RevitYear}');
     if not ForceDirectories(AddinDirectory) then
-      RaiseException('Не удалось создать папку надстроек Revit 2024.');
+      RaiseException('Не удалось создать папку надстроек Revit {#RevitYear}.');
     ManifestPath := AddinDirectory + '\Vernadskogo.addin';
     Manifest := '<?xml version="1.0" encoding="utf-8"?>' + #13#10 +
       '<RevitAddIns><AddIn Type="Application">' + #13#10 +
@@ -61,6 +69,6 @@ begin
       '<VendorDescription>Vernadskogo</VendorDescription>' + #13#10 +
       '</AddIn></RevitAddIns>';
     if not SaveStringToFile(ManifestPath, Utf8Encode(Manifest), False) then
-      RaiseException('Не удалось записать манифест надстройки Revit 2024.');
+      RaiseException('Не удалось записать манифест надстройки Revit {#RevitYear}.');
   end;
 end;

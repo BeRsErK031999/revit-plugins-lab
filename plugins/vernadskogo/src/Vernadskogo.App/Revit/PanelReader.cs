@@ -23,14 +23,14 @@ internal static class PanelReader
                      .OfCategory(BuiltInCategory.OST_Walls).WhereElementIsNotElementType())
         {
             ElementId typeId = element.GetTypeId();
-            if (!typeMaterials.TryGetValue(typeId.Value, out Material? material))
+            if (!typeMaterials.TryGetValue(PanelApi.IdValue(typeId), out Material? material))
             {
                 Element? type = document.GetElement(typeId);
                 if (type == null
                     || type.get_Parameter(BuiltInParameter.ALL_MODEL_MODEL)?.AsString() != "Фасад"
                     || type.get_Parameter(BuiltInParameter.ALL_MODEL_DESCRIPTION)?.AsString() != "Стеновая панель")
                 {
-                    typeMaterials[typeId.Value] = null;
+                    typeMaterials[PanelApi.IdValue(typeId)] = null;
                     continue;
                 }
                 Parameter? parameter = type.get_Parameter(BuiltInParameter.STRUCTURAL_MATERIAL_PARAM)
@@ -39,7 +39,7 @@ internal static class PanelReader
                     ? document.GetElement(parameter.AsElementId()) as Material : null;
                 if (material == null)
                     throw Error(element, "у типа «" + type.Name + "» не задан материал в параметре «Материал несущих конструкций».");
-                typeMaterials[typeId.Value] = material;
+                typeMaterials[PanelApi.IdValue(typeId)] = material;
             }
             if (material == null) continue;
 
@@ -50,11 +50,11 @@ internal static class PanelReader
                 ? levelParameter.AsElementId() : element.LevelId;
             Level? level = document.GetElement(levelId) as Level;
             if (level == null) throw Error(element, "не удалось определить «Уровень».");
-            if (!floorNames.TryGetValue(levelId.Value, out string? floor))
+            if (!floorNames.TryGetValue(PanelApi.IdValue(levelId), out string? floor))
             {
                 try { floor = PanelNumbering.ParseFloor(level.Name); }
                 catch (InvalidOperationException exception) { throw Error(element, exception.Message); }
-                floorNames[levelId.Value] = floor;
+                floorNames[PanelApi.IdValue(levelId)] = floor;
             }
 
             BoundingBoxXYZ? box = element.get_BoundingBox(null);
@@ -64,7 +64,7 @@ internal static class PanelReader
                            from y in new[] { box.Min.Y, box.Max.Y }
                            from z in new[] { box.Min.Z, box.Max.Z }
                            select box.Transform.OfPoint(new XYZ(x, y, z))).ToArray();
-            result.Panels.Add(new PanelPosition(element.Id.Value, floor, material.UniqueId,
+            result.Panels.Add(new PanelPosition(PanelApi.IdValue(element.Id), floor, material.UniqueId,
                 corners.Min(p => p.X), corners.Min(p => p.Y), corners.Max(p => p.X), corners.Max(p => p.Y)));
             result.Materials[material.UniqueId] = material.Name;
         }
@@ -79,5 +79,5 @@ internal static class PanelReader
     }
 
     internal static InvalidOperationException Error(Element element, string message) =>
-        new("Элемент " + element.Id.Value + ": " + message);
+        new("Элемент " + PanelApi.IdValue(element.Id) + ": " + message);
 }

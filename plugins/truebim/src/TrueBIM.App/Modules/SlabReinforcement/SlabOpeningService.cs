@@ -1,4 +1,4 @@
-#if REVIT2024_OR_GREATER && NET48
+#if TRUEBIM_SLAB_OPENINGS
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Structure;
 using static TrueBIM.App.Modules.SlabReinforcement.SlabGeometry;
@@ -28,7 +28,7 @@ internal static class SlabOpeningService
             if (direction < 0) return;
             double depth = -g.Coord(line.GetEndPoint(0), g.N);
             bool lower = depth > g.Thickness / 2;
-            var value = new OpeningLayer(Math.Round(type.BarNominalDiameter / Mm, 3),
+            var value = new OpeningLayer(Math.Round(type.NominalDiameter() / Mm, 3),
                 Math.Round((lower ? g.Thickness - depth : depth) / Mm, 2));
             var slot = layers[direction + (lower ? 2 : 0)];
             if (!slot.Contains(value)) slot.Add(value);
@@ -77,7 +77,7 @@ internal static class SlabOpeningService
         var outside = new Dictionary<double, CurveLoop>();
         RebarBarType TypeFor(double diameter, bool bend)
         {
-            var sized = types.Where(t => Math.Abs(t.BarNominalDiameter / Mm - diameter) < .05).ToList();
+            var sized = types.Where(t => Math.Abs(t.NominalDiameter() / Mm - diameter) < .05).ToList();
             var matches = sized.Where(t => bend ? OpeningBarTypes.IsBend(t.Name) : OpeningBarTypes.IsStraight(t.Name)).ToList();
             if (!bend && matches.Count == 0)
             {
@@ -90,7 +90,7 @@ internal static class SlabOpeningService
                         .OrderBy(group => group.Key).FirstOrDefault()?.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
                     if (background != null && background.All(t =>
                         OpeningBarTypes.MetreName(t.Name) == OpeningBarTypes.MetreName(background[0].Name) &&
-                        Math.Abs(t.BarModelDiameter - background[0].BarModelDiameter) < Tolerance))
+                        Math.Abs(t.ModelDiameter() - background[0].ModelDiameter()) < Tolerance))
                         return background[0];
                 }
                 if (matches.Count == 0)
@@ -102,7 +102,7 @@ internal static class SlabOpeningService
         }
         if (groups.Count > 0)
         {
-            var diameters = o.Layers.Select(l => TypeFor(l.Diameter, false).BarModelDiameter / Mm).ToArray();
+            var diameters = o.Layers.Select(l => TypeFor(l.Diameter, false).ModelDiameter() / Mm).ToArray();
             if (o.A < o.Cover + diameters.Max() / 2 - .05 || o.B < diameters.Max() - .05)
                 throw new InvalidOperationException("Увеличьте a для соблюдения защитного слоя или b для размещения двух отдельных стержней.");
             foreach (int i in new[] { 0, 2 })
@@ -117,9 +117,9 @@ internal static class SlabOpeningService
             var anchors = layers.Select(l => SlabLayoutRules.OpeningAnchor(l.Diameter, o.Rs, o.Rbt)).ToArray();
             var depths = new[] { layers[0].Depth * Mm, g.Thickness - layers[1].Depth * Mm };
             for (int i = 0; i < 2; i++)
-                if (layers[i].Depth * Mm < bars[i].BarModelDiameter / 2 || depths[1] <= depths[0])
+                if (layers[i].Depth * Mm < bars[i].ModelDiameter() / 2 || depths[1] <= depths[0])
                     throw new InvalidOperationException("Проверьте отметки осей обрамления по толщине плиты.");
-            double radius = bars.Max(t => t.BarModelDiameter) / 2;
+            double radius = bars.Max(t => t.ModelDiameter()) / 2;
             if (!solids.TryGetValue(radius, out var solid))
             {
                 solids.Add(radius, solid = SlabBands.CoveredSolid(g, o.Cover * Mm + radius));
@@ -160,7 +160,7 @@ internal static class SlabOpeningService
                     continue;
                 }
                 var type = TypeFor(layers[0].Diameter, true);
-                if (Math.Abs(type.BarModelDiameter / 2 - radius) > Tolerance)
+                if (Math.Abs(type.ModelDiameter() / 2 - radius) > Tolerance)
                     throw new InvalidOperationException("У выбранных типов форм 000 и 200 разные физические диаметры. Проверьте защитный слой.");
                 double tip = left ? row.End + lan : row.Start - lan;
                 var points = new[] { Point(tip, 0), Point(web, 0), Point(web, 1), Point(tip, 1) };
