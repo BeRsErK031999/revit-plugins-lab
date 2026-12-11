@@ -1,0 +1,8 @@
+{
+  "id": "ScheduleRegister",
+  "icon": "ScheduleRegister",
+  "text": "Ведомость спецификаций",
+  "module": "BimTools/ScheduleRegister",
+  "command": "ScheduleRegisterCommand",
+  "guid": "DFD036E4-8CC4-459B-AAB3-5B5B10438C05"
+}

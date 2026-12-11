@@ -1,0 +1,8 @@
+{
+  "id": "RebarDetailing",
+  "text": "Оформление сечений и узлов",
+  "icon": "RebarSplit",
+  "module": "RebarDetailing",
+  "command": "RebarDetailingCommand",
+  "guid": "A5D01A16-5226-45F8-9B75-7A3ECF7376CE"
+}

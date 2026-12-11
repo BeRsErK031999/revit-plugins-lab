@@ -5,7 +5,6 @@ using TrueBIM.App.Services;
 
 namespace TrueBIM.App.Modules.RebarSplit.Revit;
 
-internal sealed record RebarSplitBar(int Position, ElementId Id, IList<Curve> ExpectedCurves);
 internal sealed record RebarSplitSet(ElementId SourceId, Rebar Source, ElementId TypeId, ElementId HostId,
     RebarSplitParameters Parameters, IReadOnlyList<RebarSplitBar> Bars, bool Pinned, ElementId GroupId);
 public sealed record RebarSplitResult(bool Cancelled, int SetCount, int SkippedCount, IReadOnlyList<ElementId> CreatedIds)

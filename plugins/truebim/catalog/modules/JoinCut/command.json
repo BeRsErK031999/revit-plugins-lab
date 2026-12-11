@@ -1,0 +1,8 @@
+{
+  "id": "JoinCut",
+  "text": "Соединить / Вырезать",
+  "icon": "JoinCut",
+  "module": "BimTools/JoinCut",
+  "command": "JoinCutCommand",
+  "guid": "D7AA48B3-6EF5-4748-B531-5C970E67731D"
+}

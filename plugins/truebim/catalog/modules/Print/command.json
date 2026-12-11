@@ -1,0 +1,8 @@
+{
+  "id": "Print",
+  "icon": "Print",
+  "text": "Печать",
+  "module": "Print",
+  "command": "OpenPrintCommand",
+  "guid": "41E30DFE-CDE1-4913-AE36-A796D64AD4F8"
+}

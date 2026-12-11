@@ -1,0 +1,7 @@
+<Project>
+  <ItemGroup>
+    <Compile Include="$(AppSource)/Modules/BimTools/Common/Services/Storage/JsonSettingsStorage.cs" />
+    <Compile Include="$(AppSource)/Modules/SystemDesignation/DesignationScope.cs;$(AppSource)/Modules/SystemDesignation/DesignationViewVisibility.cs" />
+    <Page Include="$(AppSource)/Modules/EngineeringParameters/*.xaml" Link="Modules/EngineeringParameters/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

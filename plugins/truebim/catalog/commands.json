@@ -1,0 +1,62 @@
+[
+  {
+    "id": "SlabReinforcement",
+    "revitYears": ["2024"],
+    "icon": "RebarSplit",
+    "text": "Армирование плит",
+    "module": "SlabReinforcement",
+    "command": "SlabReinforcementCommand",
+    "guid": "07046253-FAE2-4FE3-91B1-FBD324114D28"
+  },
+  {
+    "id": "SystemDesignation",
+    "icon": "CopyParameters",
+    "text": "Обозначение системы",
+    "module": "SystemDesignation",
+    "command": "SystemDesignationCommand",
+    "guid": "F6068CA1-4F62-4AA0-8574-33738E5EAC22"
+  },
+  {
+    "id": "CurtainWallElevations",
+    "icon": "OpeningViews",
+    "text": "Схемы витражей",
+    "module": "CurtainWallElevations",
+    "command": "CurtainWallElevationsCommand",
+    "guid": "9CFCB1A2-ABA6-45A3-BC91-32ECC24A2615"
+  },
+  {
+    "id": "DatumExtents",
+    "icon": "DatumExtents",
+    "text": "Оси 2D/3D",
+    "module": "BimTools/DatumExtents",
+    "command": "DatumExtentCommand",
+    "availability": "DatumExtentCommandAvailability",
+    "guid": "8BA1562F-21B7-4FFE-88EE-ECE525F16DEA"
+  },
+  {
+    "id": "CreateWorksets",
+    "icon": "Worksets",
+    "text": "Рабочие наборы",
+    "module": "BimTools/Worksets",
+    "command": "CreateWorksetsCommand",
+    "guid": "19210092-541E-4FAB-ADA4-00A78F37C60D"
+  },
+  {
+    "id": "SharedParameterInspector",
+    "icon": "SharedParameters",
+    "text": "Общие параметры",
+    "module": "SharedParameters",
+    "command": "SharedParameterInspectorCommand",
+    "guid": "B25EE040-C1CD-49BC-9B9C-4456E9FF4461"
+  },
+  {
+    "id": "SelectionBox",
+    "text": "Рамка выбора",
+    "icon": "SelectionBox",
+    "module": "SelectionBox",
+    "command": "SelectionBoxCommand",
+    "guid": "37A2F728-814F-4F29-A0C3-742F5806BAE9",
+    "application": "TrueBIM.Catalog.SelectionBoxLifecycle",
+    "applicationGuid": "DC101136-56C9-49F2-94AC-BE420C61B5FC"
+  }
+]

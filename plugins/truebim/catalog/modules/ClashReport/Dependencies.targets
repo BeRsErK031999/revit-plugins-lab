@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup>
+    <Compile Include="$(AppSource)/Modules/SelectionBox/SelectionBoxBounds.cs" />
+    <Compile Include="$(AppSource)/Modules/BimTools/Common/Services/Storage/JsonSettingsStorage.cs" />
+  </ItemGroup>
+</Project>

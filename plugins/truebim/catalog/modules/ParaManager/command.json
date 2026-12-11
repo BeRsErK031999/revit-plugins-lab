@@ -1,0 +1,8 @@
+{
+  "id": "ParaManager",
+  "text": "ParaManager",
+  "icon": "Parameters",
+  "module": "BimTools/ParaManager",
+  "command": "ParaManagerCommand",
+  "guid": "031EE24C-942E-4DCA-811F-37D4BE9C5FE7"
+}

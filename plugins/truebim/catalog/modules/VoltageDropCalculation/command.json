@@ -1,0 +1,8 @@
+{
+  "id": "VoltageDropCalculation",
+  "text": "Расчет потери напряжения",
+  "icon": "VoltageDrop",
+  "module": "VoltageDrop",
+  "command": "OpenVoltageDropCalculationCommand",
+  "guid": "E095AECE-F06C-42E3-ACD1-FCD3D75BDC9B"
+}

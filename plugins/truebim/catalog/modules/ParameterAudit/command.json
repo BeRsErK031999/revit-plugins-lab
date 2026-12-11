@@ -1,0 +1,8 @@
+{
+  "id": "ParameterAudit",
+  "text": "Проверка параметров",
+  "icon": "Check",
+  "module": "BimTools/ParameterAudit",
+  "command": "ParameterAuditCommand",
+  "guid": "F44CFD62-61F1-4BCE-8C89-4A8AA4668647"
+}

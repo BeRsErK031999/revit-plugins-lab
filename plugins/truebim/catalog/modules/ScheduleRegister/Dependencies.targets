@@ -1,0 +1,7 @@
+<Project>
+  <ItemGroup>
+    <Compile Include="$(AppSource)/Modules/BimTools/Common/Services/Storage/*.cs" />
+    <Compile Include="$(AppSource)/Modules/Print/Services/PrintSheetNumberComparer.cs" />
+    <Compile Include="$(AppSource)/Modules/Print/Models/PrintSheetInfo.cs" />
+  </ItemGroup>
+</Project>

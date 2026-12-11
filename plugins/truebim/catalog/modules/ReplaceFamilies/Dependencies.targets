@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup>
+    <Compile Include="$(AppSource)/Modules/BimTools/FamilyManager/Models/FamilyFileItem.cs;$(AppSource)/Modules/BimTools/FamilyManager/Models/FamilyManagerDefaults.cs;$(AppSource)/Modules/BimTools/FamilyManager/Models/FamilyTypeInfo.cs;$(AppSource)/Modules/BimTools/FamilyManager/Models/FamilyTypeParameterInfo.cs" />
+    <Compile Include="$(AppSource)/Modules/BimTools/FamilyManager/Services/FamilySearchMatchService.cs;$(AppSource)/Modules/BimTools/FamilyManager/UI/SearchHighlightTextBlock.cs" />
+  </ItemGroup>
+</Project>

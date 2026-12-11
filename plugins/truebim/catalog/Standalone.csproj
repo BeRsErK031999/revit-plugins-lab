@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../Version.props" />
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>TrueBIM.Catalog.$(CatalogId)</AssemblyName>
+    <RootNamespace>TrueBIM.App</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <RevitYear Condition="'$(RevitYear)' == ''">2024</RevitYear>
+    <DefineConstants>$(DefineConstants);REVIT2020_OR_GREATER;REVIT2021_OR_GREATER;TRUEBIM_SLAB_OPENINGS</DefineConstants>
+    <DefineConstants Condition="'$(RevitYear)' == '2024'">$(DefineConstants);REVIT2022_OR_GREATER;REVIT2023_OR_GREATER;REVIT2024_OR_GREATER</DefineConstants>
+    <AppSource>../src/TrueBIM.App</AppSource>
+    <RevitApiRoot Condition="'$(RevitApiRoot)' == ''">$(ProgramW6432)/Autodesk/Revit $(RevitYear)</RevitApiRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="RevitAPI" HintPath="$(RevitApiRoot)/RevitAPI.dll" Private="false" />
+    <Reference Include="RevitAPIUI" HintPath="$(RevitApiRoot)/RevitAPIUI.dll" Private="false" />
+    <Compile Include="$(AppSource)/Guard.cs;$(AppSource)/Compatibility/*.cs;$(AppSource)/Services/RevitElementIds.cs;$(AppSource)/Services/Logging/*.cs" />
+    <Compile Include="$(AppSource)/Commands/$(CommandClass).cs" Condition="Exists('$(AppSource)/Commands/$(CommandClass).cs')" />
+    <Compile Include="$(AppSource)/Modules/$(ModulePath)/**/*.cs" Condition="'$(ModulePath)' != ''" />
+    <Compile Include="modules/$(CatalogId)/*.cs" />
+    <Compile Include="$(CatalogContract)" Condition="'$(CatalogContract)' != ''" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(CatalogId)' == 'SelectionBox'">
+    <Compile Include="SelectionBoxLifecycle.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(CatalogId)' != 'SystemDesignation' and '$(CatalogId)' != 'SelectionBox'">
+    <Compile Include="$(AppSource)/UI/TrueBimWindow.cs;$(AppSource)/UI/IconFactory.cs;$(AppSource)/UI/DesignSystem/*.cs;$(AppSource)/UI/RevitModalWindowService.cs;$(AppSource)/UI/RevitActionDispatcher.cs;$(AppSource)/UI/ModelessWindowService.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(CatalogId)' == 'DatumExtents' or '$(CatalogId)' == 'CreateWorksets' or '$(CatalogId)' == 'SharedParameterInspector'">
+    <Reference Include="System.Windows.Forms" Condition="'$(CatalogId)' == 'SharedParameterInspector'" />
+    <Compile Include="$(AppSource)/Modules/BimTools/Common/**/*.cs" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(CatalogId)' != 'SystemDesignation' and '$(CatalogId)' != 'SlabReinforcement' and '$(CatalogId)' != 'SelectionBox'">
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+  </ItemGroup>
+  <Import Project="modules/$(CatalogId)/Dependencies.targets" Condition="Exists('modules/$(CatalogId)/Dependencies.targets')" />
+  <Target Name="ValidateCatalogHost" BeforeTargets="ResolveReferences">
+    <Error Condition="'$(RevitYear)' != '2021' and '$(RevitYear)' != '2024'" Text="Supported catalog targets are Revit 2021 and 2024." />
+  </Target>
+</Project>

@@ -1,0 +1,8 @@
+{
+  "id": "ClashReport",
+  "text": "Отчёт коллизий",
+  "icon": "ClashReport",
+  "module": "BimTools/ClashReport",
+  "command": "ClashReportCommand",
+  "guid": "9427CA77-FA2F-414B-80A2-1AD5B4347721"
+}

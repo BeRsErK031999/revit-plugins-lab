@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <LangVersion>latest</LangVersion>
+    <RevitDir Condition="'$(RevitDir)' == ''">$(ProgramW6432)\Autodesk\Revit 2024</RevitDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="RevitAPI" HintPath="$(RevitDir)\RevitAPI.dll" Private="false"/>
+    <Reference Include="RevitAPIUI" HintPath="$(RevitDir)\RevitAPIUI.dll" Private="false"/>
+    <Reference Include="AdWindows" HintPath="$(RevitDir)\AdWindows.dll" Private="false"/>
+    <Reference Include="System.Xml.Linq"/>
+    <Reference Include="System.IO.Compression"/>
+    <Reference Include="System.IO.Compression.FileSystem"/>
+    <Reference Include="System.Windows.Forms"/>
+    <Reference Include="UIAutomationProvider"/>
+    <Reference Include="UIAutomationClient"/>
+    <Reference Include="UIAutomationTypes"/>
+    <Compile Include="AcademyRoadmapAcceptance.cs"/>
+    <Compile Include="Engineering.cs"/>
+    <Compile Include="Structure.cs"/>
+    <Compile Include="Documentation.cs"/>
+    <Compile Include="RoadmapQaModels.cs"/>
+    <Compile Include="RoadmapQaRun.cs"/>
+  </ItemGroup>
+</Project>

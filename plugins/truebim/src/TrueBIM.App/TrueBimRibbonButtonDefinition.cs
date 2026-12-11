@@ -19,15 +19,6 @@ public sealed record TrueBimRibbonButtonDefinition(
     public bool IsPulldown => Items.Count > 0;
 }
 
-public sealed record TrueBimRibbonPulldownItemDefinition(
-    string Name,
-    string Text,
-    string CommandClassName,
-    TrueBimIcon Icon,
-    string Tooltip,
-    bool BeginsGroup = false,
-    string AvailabilityClassName = "",
-    string LongDescription = "");
 
 public sealed record TrueBimRibbonPanelDefinition(
     string Name,
@@ -56,267 +47,9 @@ public static class TrueBimRibbon
 
     private const string CommandNamespace = "TrueBIM.App.Commands";
 
-    public static IReadOnlyList<TrueBimRibbonPulldownItemDefinition> ViewVisibilityPulldownItems { get; } =
-    [
-        new(
-            "TrueBIM_ViewVisibility_All",
-            "Все",
-            $"{CommandNamespace}.{nameof(OpenViewVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Показывает все доступные категории на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Windows",
-            "Окна",
-            $"{CommandNamespace}.{nameof(ToggleWindowsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость окон на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Doors",
-            "Двери",
-            $"{CommandNamespace}.{nameof(ToggleDoorsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость дверей на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Walls",
-            "Стены",
-            $"{CommandNamespace}.{nameof(ToggleWallsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость стен на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Columns",
-            "Колонны",
-            $"{CommandNamespace}.{nameof(ToggleColumnsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость колонн на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_StructuralFraming",
-            "Каркас несущий",
-            $"{CommandNamespace}.{nameof(ToggleStructuralFramingVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость несущего каркаса на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_StructuralFoundation",
-            "Фундамент несущей конструкции",
-            $"{CommandNamespace}.{nameof(ToggleStructuralFoundationVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость несущих фундаментов на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Rebar",
-            "Армирование",
-            $"{CommandNamespace}.{nameof(ToggleRebarVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость арматуры на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Components",
-            "Компоненты",
-            $"{CommandNamespace}.{nameof(ToggleComponentsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость компонентов на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_GenericModels",
-            "Обобщенные модели",
-            $"{CommandNamespace}.{nameof(ToggleGenericModelsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость обобщенных моделей на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Roofs",
-            "Крыши",
-            $"{CommandNamespace}.{nameof(ToggleRoofsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость крыш на активном виде.",
-            BeginsGroup: true),
-        new(
-            "TrueBIM_ViewVisibility_Floors",
-            "Перекрытия",
-            $"{CommandNamespace}.{nameof(ToggleFloorsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость перекрытий на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Ceilings",
-            "Потолки",
-            $"{CommandNamespace}.{nameof(ToggleCeilingsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость потолков на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Stairs",
-            "Лестницы",
-            $"{CommandNamespace}.{nameof(ToggleStairsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость лестниц на активном виде.",
-            BeginsGroup: true),
-        new(
-            "TrueBIM_ViewVisibility_Railings",
-            "Ограждения",
-            $"{CommandNamespace}.{nameof(ToggleRailingsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость ограждений на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Ramps",
-            "Пандусы",
-            $"{CommandNamespace}.{nameof(ToggleRampsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость пандусов на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Grids",
-            "Оси",
-            $"{CommandNamespace}.{nameof(ToggleGridsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость осей на активном виде.",
-            BeginsGroup: true),
-        new(
-            "TrueBIM_ViewVisibility_Levels",
-            "Уровни",
-            $"{CommandNamespace}.{nameof(ToggleLevelsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость уровней на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Sections",
-            "Разрезы",
-            $"{CommandNamespace}.{nameof(ToggleSectionsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость разрезов на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Elevations",
-            "Фасады",
-            $"{CommandNamespace}.{nameof(ToggleElevationsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость фасадов на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Tags",
-            "Марки",
-            $"{CommandNamespace}.{nameof(ToggleTagsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость марок на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_ReferencePlanes",
-            "Опорные плоскости",
-            $"{CommandNamespace}.{nameof(ToggleReferencePlanesVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость опорных плоскостей на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Lines",
-            "Линии",
-            $"{CommandNamespace}.{nameof(ToggleLinesVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость линий на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Mass",
-            "Формообразующие",
-            $"{CommandNamespace}.{nameof(ToggleMassVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость формообразующих на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Ducts",
-            "Воздуховоды",
-            $"{CommandNamespace}.{nameof(ToggleDuctsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость воздуховодов на активном виде.",
-            BeginsGroup: true),
-        new(
-            "TrueBIM_ViewVisibility_FlexDucts",
-            "Гибкие воздуховоды",
-            $"{CommandNamespace}.{nameof(ToggleFlexDuctsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость гибких воздуховодов на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Pipes",
-            "Трубы",
-            $"{CommandNamespace}.{nameof(TogglePipesVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость труб на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Wires",
-            "Провода",
-            $"{CommandNamespace}.{nameof(ToggleWiresVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость проводов на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_CableTrays",
-            "Кабельные лотки",
-            $"{CommandNamespace}.{nameof(ToggleCableTraysVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость кабельных лотков на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Conduits",
-            "Короба",
-            $"{CommandNamespace}.{nameof(ToggleConduitsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость коробов на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_MechanicalEquipment",
-            "Оборудование",
-            $"{CommandNamespace}.{nameof(ToggleMechanicalEquipmentVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость оборудования на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_ElectricalEquipment",
-            "Электрооборудование",
-            $"{CommandNamespace}.{nameof(ToggleElectricalEquipmentVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость электрооборудования на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_AnalyticalModel",
-            "Все категории аналитической модели",
-            $"{CommandNamespace}.{nameof(ToggleAnalyticalModelVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость категорий аналитической модели на активном виде.",
-            BeginsGroup: true),
-        new(
-            "TrueBIM_ViewVisibility_PointClouds",
-            "Облака точек",
-            $"{CommandNamespace}.{nameof(TogglePointCloudsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость облаков точек на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_Links",
-            "Связи",
-            $"{CommandNamespace}.{nameof(ToggleLinksVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость связей Revit на активном виде.",
-            BeginsGroup: true),
-        new(
-            "TrueBIM_ViewVisibility_ImportSymbols",
-            "Обозначения импорта",
-            $"{CommandNamespace}.{nameof(ToggleImportSymbolsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость импортированных обозначений на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_RasterImages",
-            "Растровые изображения",
-            $"{CommandNamespace}.{nameof(ToggleRasterImagesVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость растровых изображений на активном виде."),
-        new(
-            "TrueBIM_ViewVisibility_GenericAnnotations",
-            "Аннотации",
-            $"{CommandNamespace}.{nameof(ToggleGenericAnnotationsVisibilityCommand)}",
-            TrueBimIcon.Visibility,
-            "Переключает видимость аннотаций на активном виде.")
-    ];
+    public static IReadOnlyList<TrueBimRibbonPulldownItemDefinition> ViewVisibilityPulldownItems => ViewVisibilityRibbonItems.All;
 
-    public static IReadOnlyList<TrueBimRibbonPulldownItemDefinition> OpeningViewsPulldownItems { get; } =
-    [
-        new(
-            "TrueBIM_OpeningViews_Create",
-            "Шаги 1–2: создать фасады",
-            $"{CommandNamespace}.{nameof(OpeningViewsCommand)}",
-            TrueBimIcon.OpeningViews,
-            "Собирает двери, окна и прямолинейные витражи активного плана и создаёт фасадные elevation-виды."),
-        new(
-            "TrueBIM_OpeningViews_Annotate",
-            "Шаг 3: оформить активный фасад",
-            $"{CommandNamespace}.{nameof(OpeningViewAnnotationCommand)}",
-            TrueBimIcon.OpeningViews,
-            "Добавляет марку и ассоциативные размеры проёма на активный фасад TrueBIM.",
-            AvailabilityClassName: $"{CommandNamespace}.{nameof(OpeningViewAnnotationCommandAvailability)}"),
-        new(
-            "TrueBIM_OpeningViews_Guide",
-            "Методичка: как работать",
-            $"{CommandNamespace}.{nameof(OpeningViewsGuideCommand)}",
-            TrueBimIcon.Help,
-            "Открывает пошаговую методичку по созданию фасадов и образмериванию дверей, окон и витражей. Доступна на любом активном виде.",
-            BeginsGroup: true)
-    ];
+    public static IReadOnlyList<TrueBimRibbonPulldownItemDefinition> OpeningViewsPulldownItems => OpeningViewsRibbonItems.All;
 
     // Command metadata stays in one catalog; the compact layout below reuses it.
     public static IReadOnlyList<TrueBimRibbonButtonDefinition> CommandCatalog { get; } =
@@ -451,6 +184,8 @@ public static class TrueBimRibbon
             "Создаёт редактируемое армирование выбранной плиты.",
             "Фон в двух направлениях, торцевые стержни формы 200 и поддерживающие каркасы.",
             $"{CommandNamespace}.{nameof(RebarDetailingCommandAvailability)}"),
+#endif
+#if TRUEBIM_SLAB_OPENINGS
         new(
             KrPanelName,
             "TrueBIM_SlabOpenings",
@@ -700,6 +435,8 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_RebarDetailing", prefix: "КР"),
 #if REVIT2024_OR_GREATER && NET48
                 MenuItem("TrueBIM_SlabReinforcement", prefix: "КР"),
+#endif
+#if TRUEBIM_SLAB_OPENINGS
                 MenuItem("TrueBIM_SlabOpenings", prefix: "КР"),
 #endif
                 MenuItem("TrueBIM_CollapseScheduleColumns", prefix: "КР"),

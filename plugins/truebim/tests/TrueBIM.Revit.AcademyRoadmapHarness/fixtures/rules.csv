@@ -1,0 +1,3 @@
+RuleId;Enabled;Category;ParameterName;Required;Severity
+QA-MISSING;true;Walls;QA_REQUIRED_MISSING;true;Error
+QA-COMMENTS;true;Walls;Comments;true;Error

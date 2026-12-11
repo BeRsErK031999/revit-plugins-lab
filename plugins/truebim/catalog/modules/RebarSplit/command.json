@@ -1,0 +1,9 @@
+{
+  "id": "RebarSplit",
+  "text": "Разбить арматуру",
+  "icon": "RebarSplit",
+  "module": "RebarSplit",
+  "command": "RebarSplitCommand",
+  "guid": "7E5E8EBC-0CFB-4E77-9396-83264A3D9A7F",
+  "availability": "RebarSplitCommandAvailability"
+}
