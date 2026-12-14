@@ -137,4 +137,14 @@ public sealed class PlanAnnotationLayoutTests
         layout.Grid(new(-20, 5.9, 20, 6.1));
         Assert.Equal(new PlanPoint(0, -6), layout.Find(default, 5, 4, false, false, _ => true));
     }
+
+    [Fact]
+    public void CrossingLeadersAreReroutedButACommonHostPointIsAllowed()
+    {
+        var layout = new PlanLayout(1);
+        layout.Leader(new(0, 0), new(6, 8));
+        Assert.False(layout.LeaderFits(new(6, 0), new(0, 8)));
+        Assert.True(layout.LeaderFits(new(0, 0), new(-6, 8)));
+        Assert.True(layout.LeaderFits(new(1, 0), new(7, 8)));
+    }
 }
