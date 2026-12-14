@@ -11,6 +11,12 @@ public readonly record struct PlanBox(double Left, double Bottom, double Right, 
     public bool Intersects(PlanBox other) =>
         Left < other.Right && other.Left < Right && Bottom < other.Top && other.Bottom < Top;
 
+    public PlanBox Expand(double gap) => new(Left - gap, Bottom - gap, Right + gap, Top + gap);
+    public PlanBox Shift(double x, double y) => new(Left + x, Bottom + y, Right + x, Top + y);
+
+    public static PlanBox Span(PlanPoint a, PlanPoint b) =>
+        new(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
+
     public static PlanBox Around(PlanPoint center, double width, double height) =>
         new(center.X - width / 2, center.Y - height / 2, center.X + width / 2, center.Y + height / 2);
 }
@@ -19,7 +25,51 @@ public sealed class PlanLayout(double paper)
 {
     private readonly List<PlanBox> occupied = [];
 
+    private readonly List<PlanBox> model = [];
+    private readonly List<PlanBox> lines = [];
+
     public void Reserve(PlanBox box) => occupied.Add(box);
+    public void Obstacle(PlanBox box) => model.Add(box);
+    public void Stroke(PlanBox box) => lines.Add(box);
+    private readonly List<PlanBox> grids = [];
+    public void Grid(PlanBox line) => grids.Add(line);
+    public bool OverGrid(PlanBox box) => grids.Any(box.Intersects);
+    public bool Clear(PlanBox box) => !occupied.Any(box.Intersects);
+    public bool Free(PlanBox box) => Clear(box) && !lines.Any(box.Intersects) && !model.Any(box.Intersects);
+
+    // Check an oblique leader against the actual segment, not the entire rectangle
+    // between head and host. A leader may cross a wall, but never another label.
+    public bool LeaderFits(PlanPoint start, PlanPoint end)
+    {
+        foreach (var box in occupied)
+        {
+            double from = 0, to = 1;
+            if (Clip(start.X, end.X - start.X, box.Left, box.Right, ref from, ref to) &&
+                Clip(start.Y, end.Y - start.Y, box.Bottom, box.Top, ref from, ref to)) return false;
+        }
+        return true;
+    }
+
+    private static bool Clip(double start, double delta, double min, double max, ref double from, ref double to)
+    {
+        if (Math.Abs(delta) < 1e-9) return start >= min && start <= max;
+        double a = (min - start) / delta, b = (max - start) / delta;
+        from = Math.Max(from, Math.Min(a, b));
+        to = Math.Min(to, Math.Max(a, b));
+        return from <= to;
+    }
+
+    public void Leader(PlanPoint start, PlanPoint end)
+    {
+        var count = Math.Max(1, (int)Math.Ceiling(Math.Max(Math.Abs(end.X - start.X), Math.Abs(end.Y - start.Y)) / paper));
+        var last = start;
+        for (int i = 1; i <= count; i++)
+        {
+            var next = start.Shift((end.X - start.X) * i / count, (end.Y - start.Y) * i / count);
+            Stroke(PlanBox.Span(last, next).Expand(0.15 * paper));
+            last = next;
+        }
+    }
 
     public static bool MatchesFilter(string name, string filter)
     {
@@ -40,28 +90,41 @@ public sealed class PlanLayout(double paper)
     public PlanPoint? Find(PlanPoint origin, double width, double height, bool vertical,
         bool onHost, Func<PlanPoint, bool> allowed)
     {
+        return Find(origin, PlanBox.Around(default, width * paper, height * paper), vertical, onHost, allowed);
+    }
+
+    public PlanPoint? Find(PlanPoint origin, PlanBox relative, bool vertical, bool onHost, Func<PlanPoint, bool> allowed)
+    {
+        PlanPoint? fallback = null;
         foreach (var offset in Candidates(onHost))
         {
             var point = origin.Shift((vertical ? offset.Y : offset.X) * paper,
                 (vertical ? offset.X : offset.Y) * paper);
-            var box = PlanBox.Around(point, (width + 1) * paper, (height + 1) * paper);
-            if (!occupied.Any(box.Intersects) && allowed(point)) return point;
+            var box = relative.Shift(point.X, point.Y).Expand(0.55 * paper);
+            if (fallback.HasValue && Math.Max(Math.Abs(offset.X), Math.Abs(offset.Y)) > 12) return fallback;
+            if (!Free(box) || !allowed(point)) continue;
+            if (!OverGrid(box)) return point;
+            fallback ??= point;
         }
-        return null;
+        return fallback;
     }
 
     private static IEnumerable<PlanPoint> Candidates(bool onHost)
     {
         if (onHost) yield return new(0, 0);
-        foreach (var distance in new[] { 6, 10, 15, 21, 28 })
+        foreach (var distance in new[] { 6, 9, 12, 15, 18, 21, 24, 28 })
         {
             foreach (var sign in new[] { 1, -1 })
-            {
                 yield return new(0, sign * distance);
-                yield return new(distance, sign * distance);
-                yield return new(-distance, sign * distance);
-                yield return new(sign * distance, 0);
-            }
+            for (int step = 3; step <= distance; step += 3)
+                foreach (var sign in new[] { 1, -1 })
+                    foreach (var along in new[] { step, -step })
+                    {
+                        yield return new(along, sign * distance);
+                        if (step < distance) yield return new(sign * distance, along);
+                    }
+            yield return new(distance, 0);
+            yield return new(-distance, 0);
         }
     }
 
@@ -76,4 +139,84 @@ public sealed class PlanLayout(double paper)
 
     public static bool Matches(double? measured, double expected) =>
         measured.HasValue && Math.Abs(Math.Abs(measured.Value) - expected) <= 0.5 / 304.8;
+}
+
+// The text position returned by Revit is a point on the dimension line.
+// Model the printed text above a horizontal line and to the left of a vertical line.
+public readonly record struct PlanDimensionText(PlanPoint Anchor, double Width, double Height, bool Horizontal)
+{
+    public PlanBox Bounds => Horizontal
+        ? new(Anchor.X - Width / 2, Anchor.Y, Anchor.X + Width / 2, Anchor.Y + Height)
+        : new(Anchor.X - Height, Anchor.Y - Width / 2, Anchor.X, Anchor.Y + Width / 2);
+}
+
+public sealed class DimensionLane(bool horizontal, double axis, double paper)
+{
+    public double Axis => axis;
+    public List<PlanBox> Lines { get; } = [];
+    public List<PlanDimensionText> Labels { get; } = [];
+
+    public PlanPoint Point(double along, double across) =>
+        horizontal ? new(along, across) : new(across, along);
+
+    public void AddLine(PlanPoint start, PlanPoint end) =>
+        Lines.Add(PlanBox.Span(start, end).Expand(0.18 * paper));
+
+    public void Reserve(PlanLayout layout)
+    {
+        foreach (var line in Lines) layout.Stroke(line);
+        foreach (var label in Labels) layout.Reserve(label.Bounds.Expand(0.35 * paper));
+    }
+
+    public bool Fit(PlanLayout layout, IReadOnlyList<double> stations, double wallAxis,
+        IReadOnlyList<double> widths, double height, bool witnesses)
+    {
+        AddLine(Point(stations[0], axis), Point(stations[stations.Count - 1], axis));
+        if (witnesses)
+            foreach (var s in stations) AddLine(Point(s, wallAxis), Point(s, axis));
+        if (Lines.Any(line => !layout.Clear(line))) return false;
+
+        for (int i = 0; i < widths.Count; i++)
+        {
+            double from = stations[i], to = stations[i + 1], width = widths[i];
+            var centre = (from + to) / 2;
+            var anchor = Point(centre, axis);
+            bool Place(double position, double offset, bool avoidGrid = false)
+            {
+                var text = new PlanDimensionText(Point(position, axis + offset), width, height, horizontal);
+                var box = text.Bounds.Expand(0.3 * paper);
+                if (avoidGrid && layout.OverGrid(text.Bounds.Expand(-0.2 * paper))) return false;
+                if (!layout.Free(box) || Labels.Any(label => box.Intersects(label.Bounds))) return false;
+                if (offset != 0 && !layout.LeaderFits(anchor, text.Anchor)) return false;
+                Labels.Add(text);
+                if (offset != 0) AddLine(anchor, text.Anchor);
+                return true;
+            }
+
+            // Short outer segments go beyond the last tick, not on top of it.
+            bool Inline(bool avoidGrid)
+            {
+                double slack = (to - from - width) / 2;
+                if (slack > 0.2 * paper && Place(centre, 0, avoidGrid)) return true;
+                for (double shift = 0.5 * paper; shift < slack - 0.15 * paper; shift += 0.5 * paper)
+                    if (Place(centre - shift, 0, avoidGrid) || Place(centre + shift, 0, avoidGrid)) return true;
+                if (slack > 2 * paper) return false;
+                foreach (var step in new[] { 1.0, 0.4, 1.5, 2.0, 3.0, 4.0 })
+                {
+                    if (i == 0 && Place(from - width / 2 - step * paper, 0, avoidGrid)) return true;
+                    if (i == widths.Count - 1 && Place(to + width / 2 + step * paper, 0, avoidGrid)) return true;
+                }
+                return false;
+            }
+            if (Inline(true) || Inline(false)) continue;
+            // A second row is useful only when the text can be moved clear of the ticks.
+            double side = horizontal ? 1 : -1;
+            var reach = Math.Min((to - from) / 2, width / 2 + 0.8 * paper);
+            bool SecondRow(double offset) =>
+                Place(centre, offset) || Place(centre - reach, offset) || Place(centre + reach, offset);
+            if (SecondRow(side * (height + paper)) || SecondRow(-side * (height + paper))) continue;
+            return false;
+        }
+        return true;
+    }
 }

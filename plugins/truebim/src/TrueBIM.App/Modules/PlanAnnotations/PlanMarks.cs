@@ -11,6 +11,8 @@ internal sealed class PlanMarks(PlanContext plan)
     private Document Doc => plan.Document;
     private ViewPlan View => plan.View;
 
+    private sealed record Pending(Element Tag, Element Host, XYZ Anchor, PlanRole Role, string Label);
+
     public void Place(PlanSettings settings)
     {
         if (settings.Sample != null)
@@ -19,6 +21,11 @@ internal sealed class PlanMarks(PlanContext plan)
             CheckValues();
             return;
         }
+
+        // Measure the actual family without its leader. The head can be off centre,
+        // and including the leader in the bounding box makes it useless for layout.
+        var pending = new List<Pending>();
+        var spots = new List<(Floor Floor, ElementType Type, string Label)>();
         foreach (var choice in settings.Choices)
         {
             plan.Progress?.Invoke(choice.Rule.Title);
@@ -37,44 +44,124 @@ internal sealed class PlanMarks(PlanContext plan)
                 var label = $"{rule.Title} · ID {host.Id}";
                 if (spot)
                 {
-                    if (plan.TryCreate(label, () => PlaceSpot((Floor)host, choice.Type, null))) plan.Spots++;
+                    spots.Add(((Floor)host, choice.Type, label));
                     continue;
                 }
-                var size = rule.Role switch
-                {
-                    PlanRole.Apartment => (26, 16),
-                    PlanRole.Room or PlanRole.Floor => (9, 9),
-                    PlanRole.Wall or PlanRole.Curtain => (14, 6),
-                    _ => (11, 6)
-                };
-                PlanBox box = default;
-                if (plan.TryCreate(label, () =>
+                Pending? item = null;
+                if (!plan.TryCreate(label, () =>
                 {
                     var anchor = Anchor(host, View);
-                    var center = plan.Project(anchor);
-                    var room = host as Room;
-                    bool Inside(PlanPoint p) => room == null || p == center || room.IsPointInRoom(plan.Point(p, anchor.Z));
-                    bool onHost = room != null || host is Floor;
                     var vertical = Vertical(host) && rule.Role is PlanRole.Door or PlanRole.Curtain or PlanRole.Window;
-                    double width = vertical ? size.Item2 : size.Item1;
-                    double height = vertical ? size.Item1 : size.Item2;
-                    var point = plan.Layout.Find(center, width, height, Vertical(host), onHost, Inside);
-                    if (point == null && room != null)
-                        point = plan.Layout.Find(center, size.Item1, size.Item2, false, false, _ => true);
-                    if (point == null) throw new InvalidOperationException("Нет свободного места для марки.");
-                    bool leader = !Inside(point.Value) || rule.Role is PlanRole.Wall or PlanRole.Opening or PlanRole.SlabOpening ||
-                        !onHost && Math.Abs(point.Value.X - center.X) + Math.Abs(point.Value.Y - center.Y) > 12 * plan.Paper;
-                    CreateTag(host, choice.Type, point.Value, leader, vertical ? TagOrientation.Vertical : TagOrientation.Horizontal);
-                    box = PlanBox.Around(point.Value, width * plan.Paper, height * plan.Paper);
-                }))
-                {
-                    plan.Layout.Reserve(box);
-                    plan.Tagged.Add((host.Id, choice.Type.Id));
-                    plan.Tags++;
-                }
+                    var tag = CreateTag(host, choice.Type, plan.Project(anchor), false,
+                        vertical ? TagOrientation.Vertical : TagOrientation.Horizontal);
+                    item = new(tag, host, anchor, rule.Role, label);
+                })) continue;
+                pending.Add(item!);
+                plan.Tagged.Add((host.Id, choice.Type.Id));
+                plan.Tags++;
             }
         }
         CheckValues();
+        Arrange(pending);
+        foreach (var (floor, type, label) in spots)
+            if (plan.TryCreate(label, () => PlaceSpot(floor, type, null))) plan.Spots++;
+    }
+
+    private void Arrange(List<Pending> items)
+    {
+        if (items.Count == 0) return;
+        plan.Progress?.Invoke("Проверка габаритов и разноска марок");
+        Doc.Regenerate();
+        var measured = items.Where(e => e.Tag.IsValidObject)
+            .Select(e => (Item: e, Bounds: plan.Bounds(e.Tag))).ToList();
+        var rejected = new List<ElementId>();
+        foreach (var (item, bounds) in measured)
+        {
+            var centre = plan.Project(item.Anchor);
+            var room = item.Host as Room;
+            bool Inside(PlanPoint p) => room == null || p == centre || room.IsPointInRoom(plan.Point(p, item.Anchor.Z));
+            bool NeedsLeader(PlanPoint p) => !Inside(p) ||
+                item.Role is PlanRole.Wall or PlanRole.Opening or PlanRole.SlabOpening ||
+                room == null && (Math.Abs(p.X - centre.X) + Math.Abs(p.Y - centre.Y)) > 12 * plan.Paper;
+            var head = plan.Project(item.Tag is RoomTag t ? t.TagHeadPosition : ((IndependentTag)item.Tag).TagHeadPosition);
+            if (!bounds.HasValue)
+            {
+                plan.Issues.Add($"{item.Label} · Revit не определил границы марки.");
+                rejected.Add(item.Tag.Id);
+                continue;
+            }
+
+            var relative = bounds.Value.Shift(-head.X, -head.Y);
+            if (item.Tag is IndependentTag independent && item.Role is PlanRole.Opening or PlanRole.SlabOpening)
+            {
+                // In some "with shelf" families the invisible vertical reference lines
+                // extend well beyond the printed label. Always cover the printed width.
+                var half = Math.Max(2.5, independent.TagText.TrimEnd('-').Length * 0.85) * plan.Paper;
+                relative = new(Math.Min(relative.Left, -half), relative.Bottom, Math.Max(relative.Right, half), relative.Top);
+            }
+            var routed = item.Tag is IndependentTag && item.Role is PlanRole.Opening or PlanRole.SlabOpening;
+            var start = centre;
+            if (routed && plan.Bounds(item.Host) is { } hostBox)
+                start = new((hostBox.Left + hostBox.Right) / 2, (hostBox.Bottom + hostBox.Top) / 2);
+            PlanPoint Elbow(PlanPoint p) => !routed ? p :
+                p.Shift(start.X < p.X ? relative.Left - plan.Paper : relative.Right + plan.Paper, 0);
+            bool Allowed(PlanPoint p)
+            {
+                if (!NeedsLeader(p)) return true;
+                var bend = Elbow(p);
+                return plan.Layout.LeaderFits(start, bend) && plan.Layout.LeaderFits(bend, p);
+            }
+            var point = plan.Layout.Find(centre, relative, Vertical(item.Host), room != null || item.Host is Floor,
+                p => Inside(p) && Allowed(p));
+            if (point == null && room != null)
+                point = plan.Layout.Find(centre, relative, false, false, Allowed);
+            if (!point.HasValue)
+            {
+                plan.Issues.Add($"{item.Label} · нет места без наложения на размеры, марки или геометрию.");
+                rejected.Add(item.Tag.Id);
+                continue;
+            }
+            var leader = NeedsLeader(point.Value);
+            if (!plan.TryCreate(item.Label, () =>
+            {
+                var target = plan.Point(point.Value, View.GenLevel.ProjectElevation);
+                if (item.Tag is IndependentTag tag)
+                {
+                    if (leader) tag.HasLeader = true;
+                    tag.TagHeadPosition = target;
+                    if (routed && leader)
+                    {
+                        var elbow = plan.Point(Elbow(point.Value), target.Z);
+#if REVIT2022_OR_GREATER
+                        tag.SetLeaderElbow(tag.GetTaggedReferences().Single(), elbow);
+#else
+                        tag.LeaderElbow = elbow;
+#endif
+                    }
+                }
+                else
+                {
+                    var roomTag = (RoomTag)item.Tag;
+                    if (leader) roomTag.HasLeader = true;
+                    if (leader || point.Value != head) roomTag.TagHeadPosition = target;
+                }
+            }))
+            {
+                rejected.Add(item.Tag.Id);
+                continue;
+            }
+            plan.Layout.Reserve(relative.Shift(point.Value.X, point.Value.Y));
+            if (leader)
+            {
+                var bend = Elbow(point.Value);
+                plan.Layout.Leader(start, bend);
+                plan.Layout.Leader(bend, point.Value);
+            }
+        }
+        if (rejected.Count == 0) return;
+        if (Doc.Delete(rejected).Any(id => !rejected.Contains(id)))
+            throw new InvalidOperationException("Снятие пересекающихся марок затронуло бы другие элементы.");
+        plan.Tags -= rejected.Count;
     }
 
     private List<Element> OnePerHeight(List<Element> hosts)
@@ -135,7 +222,7 @@ internal sealed class PlanMarks(PlanContext plan)
         throw new InvalidOperationException(reason);
     }
 
-    private void CreateTag(Element host, ElementType type, PlanPoint point, bool leader, TagOrientation orientation)
+    private Element CreateTag(Element host, ElementType type, PlanPoint point, bool leader, TagOrientation orientation)
     {
         var head = plan.Point(point, View.GenLevel.ProjectElevation);
         if (host is Room room)
@@ -148,12 +235,13 @@ internal sealed class PlanMarks(PlanContext plan)
                 tag.HasLeader = true;
                 tag.TagHeadPosition = head;
             }
-            return;
+            return tag;
         }
         var mark = IndependentTag.Create(Doc, type.Id, View.Id, new Reference(host), leader, orientation, head)
             ?? throw new InvalidOperationException("Revit не создал марку.");
         if (leader) mark.TagHeadPosition = head;
         placed.Add((mark, host.Id));
+        return mark;
     }
 
     // A floor bounding box can span a courtyard, a shaft or several disconnected balconies.
@@ -191,7 +279,7 @@ internal sealed class PlanMarks(PlanContext plan)
         if (!desired.HasValue)
         {
             var face = (PlanarFace)floor.GetGeometryObjectFromReference(top.Reference);
-            var centre = plan.Layout.Find(plan.Project(p), 14, 6, false, true,
+            var centre = plan.Layout.Find(plan.Project(p), 22, 10, false, true,
                 candidate => face.Project(plan.Point(candidate, top.Point.Z))?.Distance < 0.5 / 304.8);
             if (!centre.HasValue) throw new InvalidOperationException("Нет свободного места для отметки на полу.");
             p = plan.Point(centre.Value, top.Point.Z);
@@ -199,7 +287,10 @@ internal sealed class PlanMarks(PlanContext plan)
         var spot = Doc.Create.NewSpotElevation(View, top.Reference, p, p, p, p, false)
             ?? throw new InvalidOperationException("Не удалось поставить отметку.");
         if (spot.GetTypeId() != type.Id) spot.ChangeTypeId(type.Id);
-        plan.Layout.Reserve(PlanBox.Around(plan.Project(p), 14 * plan.Paper, 6 * plan.Paper));
+        Doc.Regenerate();
+        if (plan.Bounds(spot) is not { } box || !desired.HasValue && !plan.Layout.Free(box))
+            throw new InvalidOperationException("Границы отметки пересекают оформление или модель.");
+        plan.Layout.Reserve(box);
     }
 
     private void Repeat(ViewPlan source, bool selectionOnly)
