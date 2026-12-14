@@ -148,4 +148,35 @@ public sealed class PlanAnnotationLayoutTests
         Assert.True(layout.LeaderFits(new(0, 0), new(-6, 8)));
         Assert.True(layout.LeaderFits(new(1, 0), new(7, 8)));
     }
+
+    [Fact]
+    public void DiagonalFloorBoundaryOnlyBlocksTheActualEdge()
+    {
+        var layout = new PlanLayout(1);
+        layout.Boundary(new(-30, -30), new(30, 30));
+        Assert.False(layout.Free(PlanBox.Around(default, 5, 5)));
+        Assert.True(layout.Free(PlanBox.Around(new(0, 10), 5, 5)));
+        Assert.True(layout.Free(PlanBox.Around(new(0, -10), 5, 5)));
+    }
+
+    [Fact]
+    public void MarksAndShortDimensionTextStayOffFloorEdges()
+    {
+        var layout = new PlanLayout(1);
+        layout.Boundary(new(-20, 2), new(20, 2));
+        Assert.Equal(new PlanPoint(0, 6), layout.Find(default, 5, 5, false, true, _ => true));
+        var lane = new DimensionLane(true, 0, 1);
+        Assert.True(lane.Fit(layout, new[] { 0d, 2.6, 16.1, 19.5 }, 15, new[] { 5d, 7d, 5d }, 4, true));
+        Assert.All(lane.Labels, label => Assert.True(layout.Free(label.Bounds)));
+        Assert.True(lane.Labels[0].Bounds.Bottom > 2);
+    }
+
+    [Fact]
+    public void GridFallbackWaitsForClearPositionsBeyondTheNearestRow()
+    {
+        var layout = new PlanLayout(1);
+        layout.Grid(new(-1, -50, 1, 50));
+        Assert.Equal(new PlanPoint(15, 0), layout.Find(default, 4, 4, false, true,
+            p => p.X == 0 || p.X == 15 && p.Y == 0));
+    }
 }

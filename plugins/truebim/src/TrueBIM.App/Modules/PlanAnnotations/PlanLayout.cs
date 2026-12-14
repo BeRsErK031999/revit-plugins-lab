@@ -27,6 +27,7 @@ public sealed class PlanLayout(double paper)
 
     private readonly List<PlanBox> model = [];
     private readonly List<PlanBox> lines = [];
+    private readonly List<(PlanPoint From, PlanPoint To)> boundaries = [];
     private readonly List<(PlanPoint From, PlanPoint To)> leaders = [];
 
     public void Reserve(PlanBox box) => occupied.Add(box);
@@ -36,7 +37,27 @@ public sealed class PlanLayout(double paper)
     public void Grid(PlanBox line) => grids.Add(line);
     public bool OverGrid(PlanBox box) => grids.Any(box.Intersects);
     public bool Clear(PlanBox box) => !occupied.Any(box.Intersects);
-    public bool Free(PlanBox box) => Clear(box) && !lines.Any(box.Intersects) && !model.Any(box.Intersects);
+    public void Boundary(PlanPoint start, PlanPoint end) => boundaries.Add((start, end));
+
+    public bool Free(PlanBox box)
+    {
+        if (!Clear(box) || lines.Any(box.Intersects) || model.Any(box.Intersects)) return false;
+        // A floor may cover the whole building. Only its perimeter and openings obstruct text.
+        foreach (var edge in boundaries)
+        {
+            if (Crosses(edge.From, edge.To, box)) return false;
+        }
+        return true;
+    }
+
+    private static bool Crosses(PlanPoint start, PlanPoint end, PlanBox box)
+    {
+        if (Math.Max(start.X, end.X) < box.Left || Math.Min(start.X, end.X) > box.Right ||
+            Math.Max(start.Y, end.Y) < box.Bottom || Math.Min(start.Y, end.Y) > box.Top) return false;
+        double from = 0, to = 1;
+        return Clip(start.X, end.X - start.X, box.Left, box.Right, ref from, ref to) &&
+            Clip(start.Y, end.Y - start.Y, box.Bottom, box.Top, ref from, ref to);
+    }
 
     // Check an oblique leader against the actual segment, not the entire rectangle
     // between head and host. A leader may cross a wall, but never another label.
@@ -48,11 +69,7 @@ public sealed class PlanLayout(double paper)
                 Side(leader.From, leader.To, start) * Side(leader.From, leader.To, end) < -1e-10) return false;
         }
         foreach (var box in occupied)
-        {
-            double from = 0, to = 1;
-            if (Clip(start.X, end.X - start.X, box.Left, box.Right, ref from, ref to) &&
-                Clip(start.Y, end.Y - start.Y, box.Bottom, box.Top, ref from, ref to)) return false;
-        }
+            if (Crosses(start, end, box)) return false;
         return true;
     }
 
@@ -112,7 +129,6 @@ public sealed class PlanLayout(double paper)
             var point = origin.Shift((vertical ? offset.Y : offset.X) * paper,
                 (vertical ? offset.X : offset.Y) * paper);
             var box = relative.Shift(point.X, point.Y).Expand(0.55 * paper);
-            if (fallback.HasValue && Math.Max(Math.Abs(offset.X), Math.Abs(offset.Y)) > 12) return fallback;
             if (!Free(box) || !allowed(point)) continue;
             if (!OverGrid(box)) return point;
             fallback ??= point;

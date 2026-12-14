@@ -79,6 +79,13 @@ internal sealed class PlanContext
         {
             if (Bounds(host) is { } box) Layout.Obstacle(box);
         }
+        foreach (var floor in Visible.OfType<Floor>()) ReserveFloorEdges(floor);
+        foreach (var line in new FilteredElementCollector(Document, view.Id)
+                     .OfClass(typeof(CurveElement)).Cast<CurveElement>())
+        {
+            if (CategoryOf(line) is BuiltInCategory.OST_Lines or BuiltInCategory.OST_RoomSeparationLines)
+                ReserveCurve(line.GeometryCurve);
+        }
         foreach (var grid in Visible.OfType<Grid>())
         {
             if (grid.Curve is not Line line) continue;
@@ -88,6 +95,37 @@ internal sealed class PlanContext
         }
         foreach (var dimension in Dimensions.Where(d => d is not SpotDimension))
             PlanDimensionLayout.ReserveExisting(this, dimension);
+    }
+
+    private void ReserveFloorEdges(Floor floor)
+    {
+        try
+        {
+            foreach (var reference in HostObjectUtils.GetTopFaces(floor))
+            {
+                if (floor.GetGeometryObjectFromReference(reference) is not Face face) continue;
+                foreach (var loop in face.GetEdgesAsCurveLoops())
+                    foreach (var edge in loop) ReserveCurve(edge);
+            }
+        }
+        catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+        catch (Exception ex) when (floor.IsValidObject)
+        {
+            Issues.Add($"Не удалось проверить контур пола · ID {floor.Id} · {ex.Message}");
+        }
+    }
+
+    private void ReserveCurve(Curve curve)
+    {
+        if (!curve.IsBound) return;
+        if (curve is Line)
+        {
+            Layout.Boundary(Project(curve.GetEndPoint(0)), Project(curve.GetEndPoint(1)));
+            return;
+        }
+        var points = curve.Tessellate();
+        for (int i = 1; i < points.Count; i++)
+            Layout.Boundary(Project(points[i - 1]), Project(points[i]));
     }
 
     private IEnumerable<Element> OwnedAnnotations() =>
