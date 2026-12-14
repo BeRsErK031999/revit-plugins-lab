@@ -153,8 +153,8 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
     private bool Included(Element e) => !settings.SelectionOnly || plan.Selection.Contains(e.Id);
     private static double Along(PlanPoint p, bool horizontal) => horizontal ? p.X : p.Y;
     private static double Across(PlanPoint p, bool horizontal) => horizontal ? p.Y : p.X;
-    private XYZ At(double station, double axis, bool horizontal) =>
-        plan.Point(horizontal ? new(station, axis) : new(axis, station), cutHeight);
+    private XYZ At(double station, double axis, bool horizontal, double? z = null) =>
+        plan.Point(horizontal ? new(station, axis) : new(axis, station), z ?? cutHeight);
 
     private void ReadWalls(bool needFaces)
     {
@@ -191,8 +191,8 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
         if (skipped > 0 && needFaces) plan.Issues.Add($"Криволинейных или наклонных в плане стен вне расчёта размеров: {skipped}.");
     }
 
-    private bool OnFace(WallFace face, double axis) =>
-        face.Face.Project(At(face.Station.Value, axis, face.Horizontal))?.Distance < Tolerance;
+    private bool OnFace(WallFace face, double axis, double? z = null) =>
+        face.Face.Project(At(face.Station.Value, axis, face.Horizontal, z))?.Distance < Tolerance;
 
     private void PickedChain(ChainInput pick)
     {
@@ -214,9 +214,13 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
     private void WallChains(bool horizontal, double low, double high)
     {
         var groups = runs.Where(r => r.Horizontal == horizontal && Included(r.Wall) && r.Wall.WallType.Kind == WallKind.Basic)
-            .GroupBy(r => Math.Round(r.Axis / Tolerance));
+            .GroupBy(r => Math.Round(r.Axis / Tolerance)).ToList();
+        bool lower = Facade(groups, horizontal, low, -1);
+        bool upper = Facade(groups, horizontal, high, 1);
         foreach (var group in groups)
         {
+            double axis = group.First().Axis;
+            if ((lower && axis - low < Offset) || (upper && high - axis < Offset)) continue;
             var ordered = group.OrderBy(r => r.Min).ToList();
             var connected = new List<Run>();
             double limit = double.NegativeInfinity;
@@ -232,6 +236,32 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
             }
             AlongWalls(connected, low, high);
         }
+    }
+
+    // At window sills the cladding can stop below the cut plane. Dimension one coherent row
+    // of the requested wall type, without combining it with the insulation behind it.
+    private bool Facade(List<IGrouping<double, Run>> groups, bool horizontal, double boundary, int sign)
+    {
+        if (settings.FacadeFilter.Length == 0) return false;
+        var perimeter = groups.Where(g => Math.Abs(g.First().Axis - boundary) < Offset).SelectMany(g => g).ToList();
+        if (perimeter.Count == 0) return false;
+        var span = perimeter.Max(r => r.Max) - perimeter.Min(r => r.Min);
+        var rows = perimeter.GroupBy(r => Math.Round(r.Axis / Tolerance))
+            .SelectMany(g => g.Where(r => PlanLayout.MatchesFilter(r.Wall.Name, settings.FacadeFilter))
+                .GroupBy(r => r.Wall.GetTypeId()))
+            .OrderByDescending(g => g.Max(r => r.Max) - g.Min(r => r.Min));
+        foreach (var row in rows)
+        {
+            var ids = new HashSet<ElementId>(row.Select(r => r.Wall.Id));
+            var axis = row.First().Axis;
+            var stations = faces.Where(f => f.Horizontal == horizontal && ids.Contains(f.Wall) &&
+                (OnFace(f, axis) || OnFace(f, axis, View.GenLevel.ProjectElevation + Tolerance)))
+                .Select(f => f.Station);
+            var ordered = PlanLayout.DistinctStations(stations, s => s.Value);
+            if (ordered.Count < 3 || ordered.Last().Value - ordered.First().Value < span / 2) continue;
+            if (Create(ordered, horizontal, boundary + sign * Offset, $"Фасад · {row.First().Wall.Name}")) return true;
+        }
+        return false;
     }
 
     private void AlongWalls(List<Run> group, double low, double high)
@@ -265,11 +295,11 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
         Doc.GetElement(r.ElementId) is Grid ? "grid-" + r.ElementId : r.ConvertToStableRepresentation(Doc))
         .OrderBy(x => x, StringComparer.Ordinal));
 
-    private void Create(IEnumerable<Station> input, bool horizontal, double axis, string label)
+    private bool Create(IEnumerable<Station> input, bool horizontal, double axis, string label)
     {
         var ordered = PlanLayout.DistinctStations(input, s => s.Value);
         var key = Key(ordered.Select(s => s.Reference));
-        if (existing.Contains(key)) { plan.Existing++; return; }
+        if (existing.Contains(key)) { plan.Existing++; return true; }
         if (!plan.TryCreate(label, () =>
         {
             var line = Line.CreateBound(At(ordered.First().Value, axis, horizontal), At(ordered.Last().Value, axis, horizontal));
@@ -285,8 +315,9 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
             bool Equal(IEnumerable<double?> measures) => measures.Zip(expected, PlanLayout.Matches).All(x => x);
             if (values.Length != expected.Count || (!Equal(values) && !Equal(values.Reverse())))
                 throw new InvalidOperationException("Длины сегментов не совпали с привязками.");
-        })) return;
+        })) return false;
         existing.Add(key);
         plan.Chains++;
+        return true;
     }
 }

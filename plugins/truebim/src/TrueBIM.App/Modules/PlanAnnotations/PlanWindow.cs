@@ -33,6 +33,7 @@ internal sealed class PlanWindow : Window
     private readonly CheckBox pick = new() { Content = "Внутренняя цепочка по трём точкам" };
     private readonly TextBox offset = new() { Text = "10", Width = 50 };
     private readonly TextBox spacing = new() { Text = "6", Width = 50 };
+    private readonly TextBox facade = new() { Width = 150, ToolTip = "Часть имени типа наружной стены. Очистите для расчёта только по срезу." };
     private readonly TextBlock message = new() { TextWrapping = TextWrapping.Wrap, Foreground = TrueBimBrushes.Danger };
     private readonly StackPanel rules = new();
     private readonly List<ViewPlan> samples;
@@ -121,6 +122,10 @@ internal sealed class PlanWindow : Window
 
         var chains = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
         chains.Children.Add(TrueBimUi.CreateCommandBar(walls, grids));
+        if (plan.Walls.Any(w => PlanLayout.MatchesFilter(w.Name, "облицовочн"))) facade.Text = "облицовочн";
+        var facadeRow = TrueBimUi.CreateCommandBar(Label("Наружный ряд по типу стены"), facade, Label("Пусто — по срезу"));
+        facadeRow.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding("IsChecked") { Source = walls });
+        chains.Children.Add(facadeRow);
         chains.Children.Add(TrueBimUi.CreateCommandBar(pick, Label("Начало, конец и положение линии размера")));
         chains.Children.Add(TrueBimUi.CreateCommandBar(dimensionType, Label("Отступ, мм"), offset, Label("Шаг, мм"), spacing));
         chains.Children.Add(Label("Отступ и шаг заданы на бумаге. От фасада наружу идут проёмы, шаги осей, общий размер."));
@@ -254,7 +259,7 @@ internal sealed class PlanWindow : Window
         }
         Settings = new(choices, apartment.Text, selected.IsChecked == true, !copy && grids.IsChecked == true,
             !copy && walls.IsChecked == true, !copy && pick.IsChecked == true, (dimensionType.SelectedItem as Option)?.Type as DimensionType,
-            first, step, source, copy, everyFloor.IsChecked == true);
+            first, step, source, copy, everyFloor.IsChecked == true, facade.Text.Trim());
         DialogResult = true;
     }
 }
