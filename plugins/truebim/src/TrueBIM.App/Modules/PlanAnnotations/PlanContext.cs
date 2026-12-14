@@ -1,0 +1,150 @@
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Architecture;
+using TrueBIM.App.Services;
+
+namespace TrueBIM.App.Modules.PlanAnnotations;
+
+internal sealed class PlanContext
+{
+    public ViewPlan View { get; }
+    public Document Document => View.Document;
+    public double Paper => View.Scale / 304.8;
+    public PlanLayout Layout { get; }
+    public IReadOnlyList<Element> Visible { get; }
+    public IReadOnlyList<Wall> Walls { get; }
+    public IReadOnlyList<Dimension> Dimensions { get; }
+    public HashSet<ElementId> Selection { get; }
+    public HashSet<(ElementId Host, ElementId Type)> Tagged { get; } = [];
+    public HashSet<ElementId> Spotted { get; } = [];
+    public List<(ElementId Host, ElementId Type, PlanPoint Point)> MarkPositions { get; } = [];
+    public List<string> Issues { get; } = [];
+    public int Tags { get; set; }
+    public int Spots { get; set; }
+    public int Chains { get; set; }
+    public int Existing { get; set; }
+    public int Created => Tags + Spots + Chains;
+    public Action<string>? Progress { get; set; }
+    private readonly HashSet<ElementId> original;
+
+    public PlanContext(ViewPlan view, ICollection<ElementId> selection)
+    {
+        View = view;
+        Layout = new(Paper);
+        Selection = new(selection);
+        original = new(OwnedAnnotations().Select(e => e.Id));
+        var categories = PlanRules.ModelCategories.Concat(new[] { BuiltInCategory.OST_Grids }).Distinct().ToList();
+        Visible = new FilteredElementCollector(Document, view.Id)
+            .WherePasses(new ElementMulticategoryFilter(categories))
+            .WhereElementIsNotElementType()
+            .Where(e => !e.ViewSpecific && (e is not Room room ||
+                room.LevelId == view.GenLevel.Id && room.Location is LocationPoint))
+            .OrderBy(e => RevitElementIds.GetValue(e.Id)).ToList();
+        Walls = Visible.OfType<Wall>().ToList();
+        var unresolved = Visible.OfType<Room>().Where(room => room.Area <= 0 &&
+            (selection.Count == 0 || Selection.Contains(room.Id))).Select(room => room.Id).ToList();
+        if (unresolved.Count != 0)
+            Issues.Add($"Помещения без расчётной площади ({unresolved.Count}). Проверьте границы и связи. ID {string.Join(", ", unresolved)}.");
+        Dimensions = new FilteredElementCollector(Document, view.Id).OfClass(typeof(Dimension))
+            .Cast<Dimension>().ToList();
+        foreach (var spot in Dimensions.OfType<SpotDimension>())
+        {
+            if (CategoryOf(spot) != BuiltInCategory.OST_SpotElevations) continue;
+            foreach (Reference reference in spot.References)
+            {
+                Spotted.Add(reference.ElementId);
+                MarkPositions.Add((reference.ElementId, spot.GetTypeId(), Project(spot.Origin)));
+            }
+            Reserve(spot);
+        }
+        foreach (var tag in new FilteredElementCollector(Document, view.Id).OfClass(typeof(IndependentTag)).Cast<IndependentTag>())
+        {
+#if REVIT2022_OR_GREATER
+            foreach (var host in tag.GetTaggedLocalElementIds()) Index(host, tag);
+#else
+            Index(tag.TaggedLocalElementId, tag);
+#endif
+            Reserve(tag);
+        }
+        foreach (var tag in new FilteredElementCollector(Document, view.Id).OfCategory(BuiltInCategory.OST_RoomTags).OfType<RoomTag>())
+        {
+            if (!tag.IsTaggingLink && tag.Room != null)
+            {
+                Tagged.Add((tag.Room.Id, tag.GetTypeId()));
+                MarkPositions.Add((tag.Room.Id, tag.GetTypeId(), Project(tag.TagHeadPosition)));
+            }
+            Reserve(tag);
+        }
+        foreach (var note in new FilteredElementCollector(Document, view.Id).OfClass(typeof(TextNote))) Reserve(note);
+    }
+
+    private IEnumerable<Element> OwnedAnnotations() =>
+        new FilteredElementCollector(Document).OwnedByView(View.Id)
+            .Where(e => e is IndependentTag or RoomTag or Dimension);
+
+    // Revit can retain an annotation in the document even if the view cannot display its references.
+    // Check after commit, while the caller can still roll back the entire preview.
+    public void CheckResult()
+    {
+        if (Created == 0) return;
+        Progress?.Invoke("Проверка оформления на виде");
+        var added = OwnedAnnotations().Where(e => !original.Contains(e.Id)).ToList();
+        var visible = new HashSet<ElementId>(new FilteredElementCollector(Document, View.Id).ToElementIds());
+        var hidden = added.Where(e => !visible.Contains(e.Id)).Select(e => e.Id).ToList();
+        if (hidden.Count != 0)
+        {
+            using var transaction = new Transaction(Document, "Исключить невидимые аннотации из просмотра");
+            if (transaction.Start() != TransactionStatus.Started ||
+                Document.Delete(hidden).Any(id => !hidden.Contains(id)) ||
+                transaction.Commit() != TransactionStatus.Committed)
+                throw new InvalidOperationException("Не удалось безопасно исключить невидимые аннотации.");
+        }
+        int expected = Created;
+        var result = added.Where(e => e.IsValidObject && visible.Contains(e.Id)).ToList();
+        Tags = result.Count(e => e is IndependentTag or RoomTag);
+        Spots = result.OfType<SpotDimension>().Count();
+        Chains = result.OfType<Dimension>().Count() - Spots;
+        if (expected > Created)
+            Issues.Add($"Не отображаются на виде и исключены из результата: {expected - Created}. Проверьте видимость категорий и привязки.");
+    }
+
+    private void Index(ElementId host, IndependentTag tag)
+    {
+        Tagged.Add((host, tag.GetTypeId()));
+        MarkPositions.Add((host, tag.GetTypeId(), Project(tag.TagHeadPosition)));
+    }
+
+    public static BuiltInCategory CategoryOf(Element element) =>
+        element.Category == null ? BuiltInCategory.INVALID : (BuiltInCategory)RevitElementIds.GetValue(element.Category.Id);
+
+    public PlanPoint Project(XYZ p) => new(p.DotProduct(View.RightDirection), p.DotProduct(View.UpDirection));
+
+    public XYZ Point(PlanPoint p, double z) => View.RightDirection * p.X + View.UpDirection * p.Y + XYZ.BasisZ * z;
+
+    private void Reserve(Element element)
+    {
+        if (element.get_BoundingBox(View) is not { } box) return;
+        var points = new[] { box.Min, box.Max, new XYZ(box.Min.X, box.Max.Y, box.Min.Z),
+            new XYZ(box.Max.X, box.Min.Y, box.Min.Z) }.Select(Project).ToArray();
+        Layout.Reserve(new(points.Min(p => p.X), points.Min(p => p.Y), points.Max(p => p.X), points.Max(p => p.Y)));
+    }
+
+    public bool TryCreate(string description, Action action)
+    {
+        Progress?.Invoke(description);
+        using var sub = new SubTransaction(Document);
+        if (sub.Start() != TransactionStatus.Started) throw new InvalidOperationException("Revit не начал операцию.");
+        try
+        {
+            action();
+            if (sub.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("Revit откатил операцию.");
+            return true;
+        }
+        catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+        catch (Exception ex)
+        {
+            if (sub.GetStatus() == TransactionStatus.Started) sub.RollBack();
+            Issues.Add($"{description} · {ex.Message}");
+            return false;
+        }
+    }
+}
