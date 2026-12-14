@@ -101,7 +101,8 @@ public sealed class PlanAnnotationLayoutTests
         Assert.True(layout.Free(bounds.Shift(point.Value.X, point.Value.Y)));
         Assert.False(layout.Free(new(9, 4, 10, 7)));
         Assert.False(layout.LeaderFits(default, new(0, 10)));
-        Assert.True(layout.LeaderFits(default, new(12, 7)));
+        Assert.False(layout.LeaderFits(default, new(12, 7)));
+        Assert.True(layout.LeaderFits(default, new(12, 1)));
     }
 
     [Fact]
