@@ -46,7 +46,7 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
         cutHeight = level.ProjectElevation + range.GetOffset(PlanViewPlane.CutPlane);
         ReadWalls(settings.WallChains || pick != null);
         if (pick != null) PickedChain(pick);
-        foreach (var horizontal in new[] { true, false })
+        foreach (var horizontal in new[] { false, true })
         {
             var bounds = runs.SelectMany(r => r.Horizontal == horizontal
                 ? new[] { r.Axis - r.Wall.Width / 2, r.Axis + r.Wall.Width / 2 }
@@ -275,7 +275,7 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
         double position = run.Axis + sign * (group.Max(r => r.Wall.Width) / 2 + Offset);
         if (run.Axis - low < Offset) position = low - Offset;
         else if (high - run.Axis < Offset) position = high + Offset;
-        Create(stations, run.Horizontal, position, $"Простенки · стена {run.Wall.Id}");
+        Create(stations, run.Horizontal, position, $"Простенки · стена {run.Wall.Id}", run.Axis);
     }
 
     private void GridChains(bool horizontal, double boundary)
@@ -295,11 +295,28 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
         Doc.GetElement(r.ElementId) is Grid ? "grid-" + r.ElementId : r.ConvertToStableRepresentation(Doc))
         .OrderBy(x => x, StringComparer.Ordinal));
 
-    private bool Create(IEnumerable<Station> input, bool horizontal, double axis, string label)
+    private bool Create(IEnumerable<Station> input, bool horizontal, double axis, string label, double? wallAxis = null)
     {
         var ordered = PlanLayout.DistinctStations(input, s => s.Value);
         var key = Key(ordered.Select(s => s.Reference));
-        if (existing.Contains(key)) { plan.Existing++; return true; }
+        if (existing.Contains(key))
+        {
+            if (wallAxis.HasValue)
+            {
+                var old = plan.Dimensions.FirstOrDefault(d => d is not SpotDimension && d.Curve is Line &&
+                    Key(d.References.Cast<Reference>()) == key);
+                if (old?.Curve is Line line)
+                {
+                    var previousAxis = Across(plan.Project(line.Origin), horizontal);
+                    foreach (var s in ordered)
+                        plan.Layout.Stroke(PlanBox.Span(plan.Project(At(s.Value, wallAxis.Value, horizontal)),
+                            plan.Project(At(s.Value, previousAxis, horizontal))).Expand(0.18 * plan.Paper));
+                }
+            }
+            plan.Existing++;
+            return true;
+        }
+        DimensionLane? lane = null;
         if (!plan.TryCreate(label, () =>
         {
             var line = Line.CreateBound(At(ordered.First().Value, axis, horizontal), At(ordered.Last().Value, axis, horizontal));
@@ -315,7 +332,9 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
             bool Equal(IEnumerable<double?> measures) => measures.Zip(expected, PlanLayout.Matches).All(x => x);
             if (values.Length != expected.Count || (!Equal(values) && !Equal(values.Reverse())))
                 throw new InvalidOperationException("Длины сегментов не совпали с привязками.");
+            lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis, wallAxis);
         })) return false;
+        lane!.Reserve(plan.Layout);
         existing.Add(key);
         plan.Chains++;
         return true;

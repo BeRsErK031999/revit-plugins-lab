@@ -75,6 +75,19 @@ internal sealed class PlanContext
             Reserve(tag);
         }
         foreach (var note in new FilteredElementCollector(Document, view.Id).OfClass(typeof(TextNote))) Reserve(note);
+        foreach (var host in Visible.Where(e => e is Wall or FamilyInstance))
+        {
+            if (Bounds(host) is { } box) Layout.Obstacle(box);
+        }
+        foreach (var grid in Visible.OfType<Grid>())
+        {
+            if (grid.Curve is not Line line) continue;
+            var ends = PlanBox.Span(Project(line.GetEndPoint(0)), Project(line.GetEndPoint(1)));
+            if (ends.Right - ends.Left < 1e-6 || ends.Top - ends.Bottom < 1e-6)
+                Layout.Grid(ends.Expand(0.08 * Paper));
+        }
+        foreach (var dimension in Dimensions.Where(d => d is not SpotDimension))
+            PlanDimensionLayout.ReserveExisting(this, dimension);
     }
 
     private IEnumerable<Element> OwnedAnnotations() =>
@@ -122,10 +135,15 @@ internal sealed class PlanContext
 
     private void Reserve(Element element)
     {
-        if (element.get_BoundingBox(View) is not { } box) return;
+        if (Bounds(element) is { } box) Layout.Reserve(box);
+    }
+
+    public PlanBox? Bounds(Element element)
+    {
+        if (element.get_BoundingBox(View) is not { } box) return null;
         var points = new[] { box.Min, box.Max, new XYZ(box.Min.X, box.Max.Y, box.Min.Z),
             new XYZ(box.Max.X, box.Min.Y, box.Min.Z) }.Select(Project).ToArray();
-        Layout.Reserve(new(points.Min(p => p.X), points.Min(p => p.Y), points.Max(p => p.X), points.Max(p => p.Y)));
+        return new PlanBox(points.Min(p => p.X), points.Min(p => p.Y), points.Max(p => p.X), points.Max(p => p.Y));
     }
 
     public bool TryCreate(string description, Action action)
