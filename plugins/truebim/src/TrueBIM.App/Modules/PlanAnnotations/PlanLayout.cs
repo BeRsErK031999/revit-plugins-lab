@@ -27,6 +27,7 @@ public sealed class PlanLayout(double paper)
 
     private readonly List<PlanBox> model = [];
     private readonly List<PlanBox> lines = [];
+    private readonly List<(PlanPoint From, PlanPoint To)> leaders = [];
 
     public void Reserve(PlanBox box) => occupied.Add(box);
     public void Obstacle(PlanBox box) => model.Add(box);
@@ -41,6 +42,11 @@ public sealed class PlanLayout(double paper)
     // between head and host. A leader may cross a wall, but never another label.
     public bool LeaderFits(PlanPoint start, PlanPoint end)
     {
+        foreach (var leader in leaders)
+        {
+            if (Side(start, end, leader.From) * Side(start, end, leader.To) < -1e-10 &&
+                Side(leader.From, leader.To, start) * Side(leader.From, leader.To, end) < -1e-10) return false;
+        }
         foreach (var box in occupied)
         {
             double from = 0, to = 1;
@@ -49,6 +55,9 @@ public sealed class PlanLayout(double paper)
         }
         return true;
     }
+
+    private static double Side(PlanPoint start, PlanPoint end, PlanPoint p) =>
+        (end.X - start.X) * (p.Y - start.Y) - (end.Y - start.Y) * (p.X - start.X);
 
     private static bool Clip(double start, double delta, double min, double max, ref double from, ref double to)
     {
@@ -61,6 +70,8 @@ public sealed class PlanLayout(double paper)
 
     public void Leader(PlanPoint start, PlanPoint end)
     {
+        if (start == end) return;
+        leaders.Add((start, end));
         var count = Math.Max(1, (int)Math.Ceiling(Math.Max(Math.Abs(end.X - start.X), Math.Abs(end.Y - start.Y)) / paper));
         var last = start;
         for (int i = 1; i <= count; i++)
