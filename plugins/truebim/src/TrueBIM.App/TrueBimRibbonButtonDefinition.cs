@@ -463,6 +463,15 @@ public static class TrueBimRibbon
 #endif
         new(
             KrPanelName,
+            "TrueBIM_RepeatSheets",
+            "Листы по образцу",
+            $"{CommandNamespace}.{nameof(RepeatSheetsCommand)}",
+            TrueBimIcon.SheetNumbering,
+            "Собирает листы пилонов и стен по маркам выбранных элементов.",
+            "Выберите лист-образец, марки и состав оформления. Можно разместить готовые виды или создать недостающие разрезы и скопировать спецификации с фильтром по марке.",
+            $"{CommandNamespace}.{nameof(RebarDetailingCommandAvailability)}"),
+        new(
+            KrPanelName,
             "TrueBIM_RebarDetailing",
             "Оформление\nсечений и узлов",
             $"{CommandNamespace}.{nameof(RebarDetailingCommand)}",
@@ -698,6 +707,7 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_RebarSplit", prefix: "КР"),
                 MenuItem("TrueBIM_RebarFill", prefix: "КР"),
                 MenuItem("TrueBIM_RebarDetailing", prefix: "КР"),
+                MenuItem("TrueBIM_RepeatSheets", prefix: "КР"),
 #if REVIT2024_OR_GREATER && NET48
                 MenuItem("TrueBIM_SlabReinforcement", prefix: "КР"),
                 MenuItem("TrueBIM_SlabOpenings", prefix: "КР"),
