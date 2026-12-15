@@ -1,0 +1,289 @@
+using Autodesk.Revit.DB;
+
+namespace TrueBIM.App.Modules.PlanAnnotations;
+
+internal sealed partial class PlanDimensions
+{
+    private readonly HashSet<ElementId> withOpenings = [];
+    private readonly HashSet<ElementId> mainWalls = [];
+    private readonly HashSet<ElementId> concrete = [];
+    private readonly Dictionary<ElementId, List<WallFace>> byWall = [];
+    private readonly Dictionary<ElementId, (WallFace Left, WallFace Right)> sides = [];
+    private readonly Dictionary<ElementId, List<(double Min, double Max)>> lowOpenings = [];
+
+    private void IndexWalls()
+    {
+        foreach (var group in faces.GroupBy(f => f.Wall)) byWall[group.Key] = group.ToList();
+        foreach (var run in runs)
+        {
+            var wall = run.Wall;
+            if (!byWall.TryGetValue(wall.Id, out var surfaces)) continue;
+            var material = wall.WallType.get_Parameter(BuiltInParameter.STRUCTURAL_MATERIAL_PARAM)?.AsElementId();
+            var name = wall.Name + " " + (material == null ? "" : Doc.GetElement(material)?.Name);
+            if (PlanLayout.IsMonolithic(name)) concrete.Add(wall.Id);
+            else if (!PlanLayout.IsFinishLayer(wall.Name))
+                mainWalls.Add(wall.Id);
+
+            // The location curve may lie on the core boundary. Only accept two
+            // real side faces whose distance agrees with the type's width.
+            var edges = surfaces.Where(f => f.Horizontal != run.Horizontal &&
+                Math.Abs(f.Station.Value - run.Axis) <= wall.Width + Tolerance)
+                .OrderBy(f => f.Station.Value).ToList();
+            var pair = (from l in edges
+                        from r in edges
+                        where Math.Abs(r.Station.Value - l.Station.Value - wall.Width) <= Tolerance
+                        orderby l.Face.Area + r.Face.Area descending
+                        select (Left: l, Right: r)).FirstOrDefault();
+            if (pair.Left != null) sides[wall.Id] = pair;
+        }
+
+        // Include only actual openings visible on this view. A hole below the
+        // cut plane still leaves two referenceable jambs on its host wall.
+        foreach (var hole in plan.Visible.OfType<FamilyInstance>())
+        {
+            if (PlanContext.CategoryOf(hole) != BuiltInCategory.OST_GenericModel ||
+                hole.Host is not Wall wall || !mainWalls.Contains(wall.Id) ||
+                !PlanLayout.MatchesFilter(hole.Symbol.FamilyName, "отверст|проём|проем|opening")) continue;
+            var run = runs.First(r => r.Wall.Id == wall.Id);
+            var locations = new List<double>();
+            try
+            {
+                foreach (var item in hole.get_Geometry(new Options { IncludeNonVisibleObjects = true }))
+                {
+                    if (item is not GeometryInstance instance) continue;
+                    foreach (var line in instance.GetSymbolGeometry().OfType<Line>().Where(l => l.IsBound))
+                    {
+                        var a = instance.Transform.OfPoint(line.GetEndPoint(0));
+                        var b = instance.Transform.OfPoint(line.GetEndPoint(1));
+                        if (Math.Max(a.Z, b.Z) > cutHeight + Tolerance ||
+                            Math.Min(a.Z, b.Z) < View.GenLevel.ProjectElevation - Tolerance) continue;
+                        locations.Add(Along(plan.Project(a), run.Horizontal));
+                        locations.Add(Along(plan.Project(b), run.Horizontal));
+                    }
+                }
+            }
+            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+            catch (Exception ex) when (hole.IsValidObject)
+            {
+                plan.Issues.Add($"Грани отверстия · ID {hole.Id} · {ex.Message}");
+                continue;
+            }
+            if (locations.Count < 2 || locations.Max() - locations.Min() <= Tolerance) continue;
+            if (!lowOpenings.TryGetValue(wall.Id, out var list)) lowOpenings[wall.Id] = list = [];
+            list.Add((locations.Min(), locations.Max()));
+        }
+    }
+
+    private void ExtendFacade(List<Station> row, Run sample, bool horizontal)
+    {
+        // Return walls perpendicular to this row are not members of its axis group.
+        var ends = runs.Where(r => r.Horizontal != horizontal && Included(r.Wall) &&
+            r.Wall.GetTypeId() == sample.Wall.GetTypeId() && sides.ContainsKey(r.Wall.Id) &&
+            r.Min <= sample.Axis + sample.Wall.Width && r.Max >= sample.Axis - sample.Wall.Width)
+            .SelectMany(r => new[] { sides[r.Wall.Id].Left, sides[r.Wall.Id].Right })
+            .OrderBy(f => f.Station.Value).ToList();
+        if (ends.Count == 0) return;
+        var first = ends.First().Station;
+        var last = ends.Last().Station;
+        if (first.Value < row[0].Value - Tolerance) row.Insert(0, first);
+        if (last.Value > row.Last().Value + Tolerance) row.Add(last);
+    }
+
+    private void Openings(Run run, bool perimeter, int sign)
+    {
+        var id = run.Wall.Id;
+        var ends = byWall[id].Where(f => f.Horizontal == run.Horizontal).ToList();
+        var cut = PlanLayout.DistinctStations(ends.Where(f => OnFace(f, run.Axis)), f => f.Station.Value);
+        double offset = Offset + run.Wall.Width / 2;
+        var returns = new List<(double Limit, int Side, Station From, Station To)>();
+        if (lowOpenings.TryGetValue(id, out var openings))
+        {
+            foreach (var opening in openings)
+            {
+                var a = ends.FirstOrDefault(e => Math.Abs(e.Station.Value - opening.Min) <= Tolerance);
+                var b = ends.FirstOrDefault(e => Math.Abs(e.Station.Value - opening.Max) <= Tolerance);
+                if (a == null || b == null) continue;
+                bool left = opening.Min - run.Min <= run.Max - opening.Max;
+                var start = left ? a.Station : b.Station;
+                if (perimeter)
+                {
+                    var terminal = ends.FirstOrDefault(e => Math.Abs(e.Station.Value - (left ? run.Min : run.Max)) <= Tolerance);
+                    if (terminal != null)
+                        Create([terminal.Station, start], run.Horizontal, run.Axis - sign * offset,
+                            $"Привязка отверстия под окном · стена {id}", run.Axis);
+                    continue;
+                }
+                // Follow the recess up to a perpendicular partition on the same
+                // pier. The next cut opening is the limit, never jump across it.
+                var limit = left
+                    ? cut.Where(f => f.Station.Value > opening.Max + Tolerance).Select(f => f.Station.Value).DefaultIfEmpty(run.Max).Min()
+                    : cut.Where(f => f.Station.Value < opening.Min - Tolerance).Select(f => f.Station.Value).DefaultIfEmpty(run.Min).Max();
+                var neighbours = runs.Where(r => r.Horizontal != run.Horizontal && mainWalls.Contains(r.Wall.Id) &&
+                        sides.ContainsKey(r.Wall.Id) &&
+                        Math.Min(Math.Abs(r.Min - run.Axis), Math.Abs(r.Max - run.Axis)) <= run.Wall.Width + Tolerance)
+                    .Where(r => left ? sides[r.Wall.Id].Left.Station.Value >= opening.Max - Tolerance && sides[r.Wall.Id].Right.Station.Value < limit :
+                        sides[r.Wall.Id].Right.Station.Value <= opening.Min + Tolerance && sides[r.Wall.Id].Left.Station.Value > limit)
+                    .GroupBy(r => (r.Min + r.Max) / 2 < run.Axis ? -1 : 1);
+                foreach (var group in neighbours)
+                {
+                    var neighbour = group.OrderBy(r => Math.Abs(r.Axis - limit)).First();
+                    var pair = sides[neighbour.Wall.Id];
+                    var side = group.Key;
+                    // A short return closes a shaft on the corridor side. Its
+                    // outside face belongs to the opening row on that side only.
+                    if (neighbour.Max - neighbour.Min <= 4 * neighbour.Wall.Width)
+                    {
+                        var from = left ? b.Station : a.Station;
+                        var to = left ? pair.Right.Station : pair.Left.Station;
+                        // The other end of the parallel wall can lie between the
+                        // hole and the door. Do not span across the shaft end.
+                        var end = side < 0 ? neighbour.Min : neighbour.Max;
+                        var parallel = runs.FirstOrDefault(r => r.Horizontal == run.Horizontal &&
+                            r.Wall.GetTypeId() == neighbour.Wall.GetTypeId() && Math.Abs(r.Axis - end) < Tolerance &&
+                            Math.Abs((left ? r.Max : r.Min) - neighbour.Axis) < Tolerance);
+                        if (parallel != null)
+                        {
+                            var other = runs.FirstOrDefault(r => r.Horizontal != run.Horizontal &&
+                                r.Wall.GetTypeId() == neighbour.Wall.GetTypeId() && sides.ContainsKey(r.Wall.Id) &&
+                                Math.Abs(r.Axis - (left ? parallel.Min : parallel.Max)) < Tolerance &&
+                                Math.Abs((side < 0 ? r.Min : r.Max) - end) < Tolerance);
+                            if (other != null)
+                            {
+                                var far = left ? sides[other.Wall.Id].Left.Station : sides[other.Wall.Id].Right.Station;
+                                if ((far.Value - from.Value) * (to.Value - far.Value) > Tolerance * Tolerance)
+                                    returns.Add((limit, side, far, to));
+                            }
+                        }
+                        returns.Add((limit, side, from, to));
+                        continue;
+                    }
+                    Create([start, pair.Left.Station, pair.Right.Station], run.Horizontal, run.Axis + side * offset,
+                        $"Отверстие и примыкание · стены {id}, {neighbour.Wall.Id}", run.Axis, keepSide: true);
+                }
+            }
+        }
+        if (perimeter || cut.Count < 3) return;
+        var axis = run.Horizontal ? View.RightDirection : View.UpDirection;
+        for (int i = 1; i < cut.Count; i++)
+        {
+            var l = cut[i - 1];
+            var r = cut[i];
+            if (l.Face.FaceNormal.DotProduct(axis) < 0.99999 || r.Face.FaceNormal.DotProduct(axis) > -0.99999) continue;
+            withOpenings.Add(id);
+            var ties = returns.Where(t => Math.Abs(t.Limit - l.Station.Value) <= Tolerance ||
+                Math.Abs(t.Limit - r.Station.Value) <= Tolerance).GroupBy(t => t.Side).OrderByDescending(g => g.Count()).FirstOrDefault();
+            var stations = new List<Station> { l.Station, r.Station };
+            if (ties != null) stations.AddRange(ties.SelectMany(t => new[] { t.From, t.To }));
+            if (!Create(stations, run.Horizontal, run.Axis + (ties?.Key ?? sign) * offset, $"Проём · стена {id}", run.Axis, keepSide: ties != null) &&
+                ties != null)
+                Create([l.Station, r.Station], run.Horizontal, run.Axis + sign * offset, $"Ширина проёма · стена {id}", run.Axis);
+
+            // A narrow pier at the corner of a shaft needs its own dimension
+            // from the jamb to the inside face of the return.
+            if (ties != null) continue;
+            foreach (var jamb in new[] { l.Station, r.Station })
+            {
+                bool left = jamb == l.Station;
+                double end = left ? run.Min : run.Max;
+                if (Math.Abs(jamb.Value - end) > 2 * plan.Paper) continue;
+                var adjacent = runs.Where(a => a.Horizontal != run.Horizontal &&
+                    mainWalls.Contains(a.Wall.Id) && sides.ContainsKey(a.Wall.Id) &&
+                    Math.Abs(a.Axis - end) < Tolerance &&
+                    Math.Min(Math.Abs(a.Min - run.Axis), Math.Abs(a.Max - run.Axis)) <= run.Wall.Width + Tolerance)
+                    .Select(a => left ? sides[a.Wall.Id].Right.Station : sides[a.Wall.Id].Left.Station)
+                    .Where(s => (jamb.Value - s.Value) * (left ? 1 : -1) > Tolerance).Take(2).ToList();
+                if (adjacent.Count == 1)
+                    Create([jamb, adjacent[0]], run.Horizontal, run.Axis - sign * offset, $"Простенок · стена {id}", run.Axis);
+            }
+        }
+    }
+
+    private void CrossWalls()
+    {
+        foreach (bool horizontal in new[] { true, false })
+        {
+            var direction = horizontal ? View.UpDirection : View.RightDirection;
+            var grids = plan.Visible.OfType<Grid>().Where(Included)
+                .Where(g => g.Curve is Line line && Math.Abs(line.Direction.DotProduct(direction)) > 0.999999)
+                .Select(g => new Station(Along(plan.Project(g.Curve.GetEndPoint(0)), horizontal), new Reference(g))).ToList();
+            var walls = runs.Where(r => r.Horizontal != horizontal && sides.ContainsKey(r.Wall.Id)).ToList();
+            var pending = walls.Where(r => mainWalls.Contains(r.Wall.Id)).OrderByDescending(r => r.Max - r.Min).ToList();
+            var done = new HashSet<ElementId>();
+            var missing = new List<ElementId>();
+            var untied = new List<ElementId>();
+            foreach (var run in pending)
+            {
+                if (done.Contains(run.Wall.Id)) continue;
+                bool SolidAt(Run r, double position)
+                {
+                    if (position <= r.Min + Tolerance || position >= r.Max - Tolerance) return false;
+                    var pair = sides[r.Wall.Id];
+                    return OnFace(pair.Left, position) && OnFace(pair.Right, position);
+                }
+                List<Station> best = [];
+                double cross = 0;
+                bool tied = false;
+                foreach (double fraction in new[] { 0.5, 0.25, 0.75, 0.1, 0.9 })
+                {
+                    var position = run.Min + fraction * (run.Max - run.Min);
+                    if (!SolidAt(run, position)) continue;
+                    var section = pending.Where(r => !done.Contains(r.Wall.Id) && SolidAt(r, position)).ToList();
+                    var pair = sides[run.Wall.Id];
+                    var centre = (pair.Left.Station.Value + pair.Right.Station.Value) / 2;
+                    var bases = walls.Where(r => concrete.Contains(r.Wall.Id) && SolidAt(r, position))
+                        .Select(r => sides[r.Wall.Id])
+                        .Select(p => centre < p.Left.Station.Value ? p.Left.Station : p.Right.Station).Concat(grids)
+                        .OrderBy(x => Math.Abs(x.Value - centre));
+                    var anchor = bases.FirstOrDefault(b => b.Value <= pair.Left.Station.Value + Tolerance ||
+                        b.Value >= pair.Right.Station.Value - Tolerance);
+                    var stations = new List<Station> { pair.Left.Station, pair.Right.Station };
+                    if (anchor != null)
+                    {
+                        stations.Add(anchor);
+                        var low = Math.Min(centre, anchor.Value);
+                        var high = Math.Max(centre, anchor.Value);
+                        foreach (var r in section)
+                        {
+                            var other = sides[r.Wall.Id];
+                            if (other.Left.Station.Value < low || other.Right.Station.Value > high) continue;
+                            stations.Add(other.Left.Station);
+                            stations.Add(other.Right.Station);
+                        }
+                    }
+                    if (stations.Count <= best.Count) continue;
+                    best = stations;
+                    tied = anchor != null;
+                    cross = position;
+                }
+                if (best.Count < 2)
+                {
+                    missing.Add(run.Wall.Id);
+                    continue;
+                }
+                if (!tied) untied.Add(run.Wall.Id);
+                // The dimension is drawn in the section through the chosen walls.
+                // Keep its text clear of the wall hatching and the other direction.
+                if (Create(best, horizontal, cross, $"Толщина и привязка · стена {run.Wall.Id}", cross))
+                {
+                    foreach (var station in best) done.Add(station.Reference.ElementId);
+                    continue;
+                }
+                // A failed long tie must not hide the thickness of a door
+                // pier. Keep the missing tie in the report for the designer.
+                if (tied && withOpenings.Contains(run.Wall.Id))
+                {
+                    var pair = sides[run.Wall.Id];
+                    var pier = new[] { 0.94, 0.06, 0.8, 0.2, 0.5 }
+                        .Select(t => run.Min + t * (run.Max - run.Min)).Where(p => SolidAt(run, p))
+                        .DefaultIfEmpty(cross).First();
+                    if (Create([pair.Left.Station, pair.Right.Station], horizontal, pier,
+                        $"Толщина у проёма · стена {run.Wall.Id}", pier)) done.Add(run.Wall.Id);
+                }
+            }
+            if (missing.Count > 0)
+                plan.Issues.Add("Нет общего сечения двух граней на уровне среза · ID " + string.Join(", ", missing));
+            if (untied.Count > 0)
+                plan.Issues.Add("Нет оси или монолита для привязки толщины · ID " + string.Join(", ", untied));
+        }
+    }
+}

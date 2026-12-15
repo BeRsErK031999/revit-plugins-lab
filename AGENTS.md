@@ -13,4 +13,4 @@
 
 # Публикация TrueBIM (Revit)
 
-Отправка рабочей ветки на GitHub выполняется по [CONTRIBUTING.md](CONTRIBUTING.md). Публикацию общего установщика выполняет владелец выпуска. В его рабочей среде перед выполнением запросов «запушь», «выгрузи в прод» и публикацией установщика TrueBIM действуют правила [truebim-shared-release](C:/Users/Borodin_A/.codex/skills/truebim-shared-release/SKILL.md). Область применения — общий пакет TrueBIM.
+Отправка рабочей ветки на GitHub выполняется по [CONTRIBUTING.md](CONTRIBUTING.md). Александр (`olenigeni`) наравне с Артёмом принимает решения о слиянии PR в `main` и публикации общего установщика. Его решения достаточно для обоих действий. В рабочей среде Артёма перед выполнением запросов «запушь», «выгрузи в прод» и публикацией установщика TrueBIM действуют правила [truebim-shared-release](C:/Users/Borodin_A/.codex/skills/truebim-shared-release/SKILL.md). Область применения — общий пакет TrueBIM.

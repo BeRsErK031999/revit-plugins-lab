@@ -394,6 +394,14 @@ public static class TrueBimRibbon
             "От уровня, по верхней границе помещения или под перекрытием. В Revit 2019–2021 потолки моделируются перекрытиями; с Revit 2022 доступны системные потолки."),
         new(
             ArPanelName,
+            "TrueBIM_PlanAnnotations",
+            "Оформление планов",
+            $"{CommandNamespace}.{nameof(PlanAnnotationsCommand)}",
+            TrueBimIcon.AutoTags,
+            "Ставит марки и размерные цепочки на маркировочном или кладочном плане.",
+            "Выберите типы марок, состав цепочек и область работы. Перед сохранением проверьте результат на активном плане."),
+        new(
+            ArPanelName,
             "TrueBIM_SketchSplit",
             "Разделить контуры",
             $"{CommandNamespace}.{nameof(SketchSplitCommand)}",
@@ -701,6 +709,7 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_CeilingFinishing", prefix: "АР"),
                 MenuItem("TrueBIM_FinishSchedule", prefix: "АР"),
                 MenuItem("TrueBIM_SketchSplit", prefix: "АР"),
+                MenuItem("TrueBIM_PlanAnnotations", prefix: "АР"),
                 MenuItem("TrueBIM_Tep", prefix: "АР"),
                 MenuItem("TrueBIM_IsoFieldRebar", beginsGroup: true, prefix: "КР"),
                 MenuItem("TrueBIM_Lintels", prefix: "КР"),
