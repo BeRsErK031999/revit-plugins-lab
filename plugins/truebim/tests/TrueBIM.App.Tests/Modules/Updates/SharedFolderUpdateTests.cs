@@ -40,7 +40,9 @@ public sealed class SharedFolderUpdateTests : IDisposable
         UpdatePackage package = Package();
         File.WriteAllText(Path.Combine(Share, SharedFolderUpdateService.ManifestFileName), Manifest(package));
         SharedFolderUpdateService service = Service();
-        UpdatePackage available = await service.CheckAsync(CancellationToken.None);
+        AvailableUpdate release = await service.CheckWithNotesAsync(CancellationToken.None);
+        Assert.Empty(release.GetVisibleChanges(new Version(98, 0, 0)));
+        UpdatePackage available = release.Package;
         Assert.Equal(package.Sha256, available.Sha256);
         using PreparedUpdate prepared = await service.PrepareAsync(available, null, CancellationToken.None);
         Assert.NotEqual(Source, prepared.InstallerPath);
@@ -49,6 +51,43 @@ public sealed class SharedFolderUpdateTests : IDisposable
         Assert.Equal(new FileInfo(Source).Length, verified.Length);
         // Verification holds a read-only lease until the checked executable is used.
         Assert.Throws<IOException>(() => File.Open(prepared.InstallerPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite));
+    }
+
+    [Fact]
+    public void ShowsPendingVersionsInAscendingOrderAndKeepsRecentHistoryAfterInstallation()
+    {
+        UpdatePackage latest = new("0.2.100", "TrueBIM-Setup-0.2.100.exe", Package().Sha256);
+        string manifest = Manifest(latest).Insert(1, """
+            "releaseNotes": {
+                "0.2.100": ["Latest fix", "Second fix"],
+                "0.2.98": ["Already installed"],
+                "0.2.101": ["Unpublished"],
+                "0.2.99": [" Earlier fix ", " ", false],
+                "0.2.97": ["Older"],
+                "invalid": ["Ignored"]
+            },
+            """);
+
+        AvailableUpdate release = SharedFolderUpdateService.ParseManifestWithNotes(manifest);
+        var changes = release.GetVisibleChanges(new Version(0, 2, 98)).ToArray();
+        Assert.Equal(new[] { "0.2.99", "0.2.100" }, changes.Select(entry => entry.Key.ToString()));
+        Assert.Equal(new[] { "Earlier fix" }, changes[0].Value);
+        Assert.Equal(new[] { "Latest fix", "Second fix" }, changes[1].Value);
+        Assert.Single(release.GetVisibleChanges(new Version(0, 2, 99)));
+        Assert.Equal(changes, release.GetVisibleChanges(release.Package.Version).ToArray());
+        Assert.Equal(4, release.GetVisibleChanges(new Version(0, 2, 96)).Count());
+    }
+
+    [Theory]
+    [InlineData("false")]
+    [InlineData("null")]
+    [InlineData("""{"99.0.0": [null, 1, " "], "99.0": ["invalid"]}""")]
+    public void InvalidOptionalNotesDoNotBlockTheUpdate(string notes)
+    {
+        var json = Manifest(Package()).Insert(1, "\"releaseNotes\":" + notes + ",");
+        var release = SharedFolderUpdateService.ParseManifestWithNotes(json);
+        Assert.Empty(release.GetVisibleChanges(new Version(0, 2, 90)));
+        Assert.Equal(Package().Sha256, SharedFolderUpdateService.ParseManifest(json).Sha256);
     }
 
     [Fact]

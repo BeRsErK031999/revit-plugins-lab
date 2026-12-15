@@ -1,7 +1,8 @@
 param(
     [string] $InstallerPath = '',
     [string] $ReleaseDirectory = 'W:\Shared\RevitPlugins',
-    [string] $PreviousInstallerPath = ''
+    [string] $PreviousInstallerPath = '',
+    [string] $ReleaseNotesPath = ''
 )
 $ErrorActionPreference = 'Stop'
 $publishRepo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
@@ -50,17 +51,45 @@ if ($publishOriginalManifest) {
     if ($publishPreviousVersion -notmatch '^\d+\.\d+\.\d+$' -or [version]$publishPreviousVersion -ge [version]$publishVersion) { throw 'Invalid previous version.' }
     $publishPreviousHash = (Get-FileHash -LiteralPath $PreviousInstallerPath -Algorithm SHA256).Hash
     $publishPrevious = [ordered]@{ version=$publishPreviousVersion; file="TrueBIM-Setup-$publishPreviousVersion.exe"; sha256=$publishPreviousHash }
+}
+$publishNotes = [ordered]@{}
+if ($publishOriginalManifest -and $publishOriginal.releaseNotes) {
+    foreach ($entry in $publishOriginal.releaseNotes.PSObject.Properties) {
+        $publishNotes[$entry.Name] = @($entry.Value)
+    }
+}
+if ($ReleaseNotesPath) {
+    $notesJson = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $ReleaseNotesPath).Path)
+    $notesInput = ConvertFrom-Json -InputObject $notesJson
+    if ($notesInput -isnot [pscustomobject]) { throw 'Release notes must be a JSON object keyed by version.' }
+    foreach ($entry in $notesInput.PSObject.Properties) {
+        $notesVersion = $null
+        if ($entry.Name -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z' -or
+            -not [version]::TryParse($entry.Name, [ref]$notesVersion) -or $notesVersion -gt [version]$publishVersion) {
+            throw "Invalid release notes version: $($entry.Name)"
+        }
+        if ($entry.Value -isnot [array] -or $entry.Value.Count -eq 0) { throw "Expected a list of changes for $($entry.Name)." }
+        $publishNotes[$entry.Name] = @(foreach ($change in $entry.Value) {
+            if ($change -isnot [string] -or [string]::IsNullOrWhiteSpace($change)) { throw "Empty or invalid change for $($entry.Name)." }
+            $change.Trim()
+        })
+    }
+}
+$publishLatest = [ordered]@{ version=$publishVersion; file=$publishName; sha256=$publishHash }
+$publishManifest = [ordered]@{ schemaVersion=1; product='TrueBIM'; latest=$publishLatest; previous=$publishPrevious }
+if ($publishNotes.Count -gt 0) { $publishManifest['releaseNotes'] = $publishNotes }
+$publishManifestText = ($publishManifest | ConvertTo-Json -Depth 5) + [Environment]::NewLine
+if ([Text.Encoding]::UTF8.GetByteCount($publishManifestText) -gt 64KB) { throw 'The release manifest exceeds the update client size limit.' }
+if (-not $publishOriginalManifest) {
     Copy-ImmutableInstaller $PreviousInstallerPath $publishPrevious.file $publishPrevious.sha256
 }
 Copy-ImmutableInstaller $InstallerPath $publishName $publishHash
-$publishLatest = [ordered]@{ version=$publishVersion; file=$publishName; sha256=$publishHash }
 Assert-PublishedPackage $publishLatest
 Assert-PublishedPackage $publishPrevious
-$publishManifest = [ordered]@{ schemaVersion=1; product='TrueBIM'; latest=$publishLatest; previous=$publishPrevious }
 $publishManifestTemporary = Join-Path $ReleaseDirectory ('TrueBIM-release.' + [Guid]::NewGuid().ToString('N') + '.upload')
 $publishManifestBackup = $publishManifestTemporary + '.backup'
 try {
-    [IO.File]::WriteAllText($publishManifestTemporary, ($publishManifest | ConvertTo-Json -Depth 5) + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($publishManifestTemporary, $publishManifestText, [Text.UTF8Encoding]::new($false))
     $publishCurrentManifest = if (Test-Path -LiteralPath $publishManifestPath) { [IO.File]::ReadAllText($publishManifestPath) } else { $null }
     if ($publishCurrentManifest -cne $publishOriginalManifest) { throw 'The release manifest changed during publication; review the concurrent release.' }
     if ($null -eq $publishOriginalManifest) { Move-Item -LiteralPath $publishManifestTemporary -Destination $publishManifestPath }
