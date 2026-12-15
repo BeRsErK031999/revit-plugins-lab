@@ -13,8 +13,10 @@ internal sealed class PlanContext
     public IReadOnlyList<Element> Visible { get; }
     public IReadOnlyList<Wall> Walls { get; }
     public IReadOnlyList<Dimension> Dimensions { get; }
+    public List<(ElementId Host, ElementId Type, PlanPoint Point)> FloorPositions { get; } = [];
     public HashSet<ElementId> Selection { get; }
     public HashSet<(ElementId Host, ElementId Type)> Tagged { get; } = [];
+    public List<(ElementId Host, PlanPoint Point)> SpotPositions { get; } = [];
     public HashSet<ElementId> Spotted { get; } = [];
     public List<(ElementId Host, ElementId Type, PlanPoint Point)> MarkPositions { get; } = [];
     public List<string> Issues { get; } = [];
@@ -32,7 +34,7 @@ internal sealed class PlanContext
         Layout = new(Paper);
         Selection = new(selection);
         original = new(OwnedAnnotations().Select(e => e.Id));
-        var categories = PlanRules.ModelCategories.Concat(new[] { BuiltInCategory.OST_Grids }).Distinct().ToList();
+        var categories = PlanRules.ModelCategories.Concat(new[] { BuiltInCategory.OST_Grids, BuiltInCategory.OST_StairsLandings }).Distinct().ToList();
         Visible = new FilteredElementCollector(Document, view.Id)
             .WherePasses(new ElementMulticategoryFilter(categories))
             .WhereElementIsNotElementType()
@@ -52,10 +54,17 @@ internal sealed class PlanContext
             foreach (Reference reference in spot.References)
             {
                 Spotted.Add(reference.ElementId);
+                SpotPositions.Add((reference.ElementId, Project(spot.Origin)));
                 MarkPositions.Add((reference.ElementId, spot.GetTypeId(), Project(spot.Origin)));
             }
             Reserve(spot);
         }
+        // On plans Revit exposes the elevation arrow and the number as
+        // separate elements. Do not mask an entire long section cut.
+        var symbols = new ElementMulticategoryFilter(new[] { BuiltInCategory.OST_Viewers, BuiltInCategory.OST_Elev });
+        foreach (var marker in new FilteredElementCollector(Document, view.Id).WherePasses(symbols).WhereElementIsNotElementType())
+            if (Bounds(marker) is { } box && Math.Max(box.Right - box.Left, box.Top - box.Bottom) <= 30 * Paper)
+                Layout.Reserve(box);
         foreach (var tag in new FilteredElementCollector(Document, view.Id).OfClass(typeof(IndependentTag)).Cast<IndependentTag>())
         {
 #if REVIT2022_OR_GREATER
@@ -161,7 +170,36 @@ internal sealed class PlanContext
     private void Index(ElementId host, IndependentTag tag)
     {
         Tagged.Add((host, tag.GetTypeId()));
-        MarkPositions.Add((host, tag.GetTypeId(), Project(tag.TagHeadPosition)));
+        var head = Project(tag.TagHeadPosition);
+        MarkPositions.Add((host, tag.GetTypeId(), head));
+        var element = Document.GetElement(host);
+        if (CategoryOf(tag) == BuiltInCategory.OST_GenericModelTags && tag.HasLeader && element != null)
+        {
+            // On a repeat run Revit's bounds may exclude the attached part
+            // of the leader or the projecting end of the horizontal shelf.
+            var half = Math.Max(2.5, tag.TagText.TrimEnd('-').Length * 0.85) * Paper;
+            Layout.Reserve(new(head.X - half, head.Y - 1.2 * Paper, head.X + half, head.Y + 4.2 * Paper));
+#if REVIT2022_OR_GREATER
+            var reference = tag.GetTaggedReferences().FirstOrDefault(r => r.ElementId == host);
+            if (reference != null && Bounds(element) is { } box)
+            {
+                var start = tag.LeaderEndCondition == LeaderEndCondition.Free ? Project(tag.GetLeaderEnd(reference)) :
+                    new PlanPoint((box.Left + box.Right) / 2, (box.Bottom + box.Top) / 2);
+                var bend = tag.HasLeaderElbow(reference) ? Project(tag.GetLeaderElbow(reference)) : head;
+                Layout.Leader(start, bend);
+                Layout.Leader(bend, head);
+            }
+#endif
+        }
+        if (element is not Floor) return;
+#if REVIT2022_OR_GREATER
+        if (tag.HasLeader && tag.LeaderEndCondition == LeaderEndCondition.Free)
+        {
+            var reference = tag.GetTaggedReferences().FirstOrDefault(r => r.ElementId == host);
+            if (reference != null) head = Project(tag.GetLeaderEnd(reference));
+        }
+#endif
+        FloorPositions.Add((host, tag.GetTypeId(), head));
     }
 
     public static BuiltInCategory CategoryOf(Element element) =>

@@ -11,7 +11,7 @@ internal sealed record ChainInput(PlanPoint Start, PlanPoint End, PlanPoint Line
         plan.Project(selection.PickPoint("Положение размерной линии")));
 }
 
-internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
+internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings settings)
 {
     private const double Tolerance = 0.5 / 304.8;
     private readonly HashSet<string> existing = new();
@@ -46,7 +46,8 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
         cutHeight = level.ProjectElevation + range.GetOffset(PlanViewPlane.CutPlane);
         ReadWalls(settings.WallChains || pick != null);
         if (pick != null) PickedChain(pick);
-        foreach (var horizontal in new[] { false, true })
+        if (settings.WallChains) IndexWalls();
+        foreach (var horizontal in new[] { true, false })
         {
             var bounds = runs.SelectMany(r => r.Horizontal == horizontal
                 ? new[] { r.Axis - r.Wall.Width / 2, r.Axis + r.Wall.Width / 2 }
@@ -62,6 +63,7 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
             if (settings.WallChains) WallChains(horizontal, low, high);
             if (settings.Grids) GridChains(horizontal, low);
         }
+        if (settings.WallChains) CrossWalls();
     }
 
     private void Repeat(ViewPlan source)
@@ -213,28 +215,14 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
 
     private void WallChains(bool horizontal, double low, double high)
     {
-        var groups = runs.Where(r => r.Horizontal == horizontal && Included(r.Wall) && r.Wall.WallType.Kind == WallKind.Basic)
+        var groups = runs.Where(r => r.Horizontal == horizontal && Included(r.Wall) && r.Wall.WallType.Kind == WallKind.Basic && !concrete.Contains(r.Wall.Id))
             .GroupBy(r => Math.Round(r.Axis / Tolerance)).ToList();
         bool lower = Facade(groups, horizontal, low, -1);
         bool upper = Facade(groups, horizontal, high, 1);
-        foreach (var group in groups)
+        foreach (var run in groups.SelectMany(g => g).Where(r => mainWalls.Contains(r.Wall.Id)))
         {
-            double axis = group.First().Axis;
-            if ((lower && axis - low < Offset) || (upper && high - axis < Offset)) continue;
-            var ordered = group.OrderBy(r => r.Min).ToList();
-            var connected = new List<Run>();
-            double limit = double.NegativeInfinity;
-            foreach (var run in ordered)
-            {
-                if (run.Min > limit + Tolerance && connected.Count != 0)
-                {
-                    AlongWalls(connected, low, high);
-                    connected.Clear();
-                }
-                connected.Add(run);
-                limit = Math.Max(limit, run.Max);
-            }
-            AlongWalls(connected, low, high);
+            var perimeter = lower && run.Axis - low < Offset || upper && high - run.Axis < Offset;
+            Openings(run, perimeter, run.Axis - low < high - run.Axis ? -1 : 1);
         }
     }
 
@@ -259,23 +247,10 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
                 .Select(f => f.Station);
             var ordered = PlanLayout.DistinctStations(stations, s => s.Value);
             if (ordered.Count < 3 || ordered.Last().Value - ordered.First().Value < span / 2) continue;
+            ExtendFacade(ordered, row.First(), horizontal);
             if (Create(ordered, horizontal, boundary + sign * Offset, $"Фасад · {row.First().Wall.Name}")) return true;
         }
         return false;
-    }
-
-    private void AlongWalls(List<Run> group, double low, double high)
-    {
-        var run = group[0];
-        var hosts = new HashSet<ElementId>(group.Select(r => r.Wall.Id));
-        var stations = faces.Where(f => f.Horizontal == run.Horizontal && hosts.Contains(f.Wall) && OnFace(f, run.Axis))
-            .Select(f => f.Station).ToList();
-        if (PlanLayout.DistinctStations(stations, s => s.Value).Count < 3) return;
-        double sign = run.Axis - low < high - run.Axis ? -1 : 1;
-        double position = run.Axis + sign * (group.Max(r => r.Wall.Width) / 2 + Offset);
-        if (run.Axis - low < Offset) position = low - Offset;
-        else if (high - run.Axis < Offset) position = high + Offset;
-        Create(stations, run.Horizontal, position, $"Простенки · стена {run.Wall.Id}", run.Axis);
     }
 
     private void GridChains(bool horizontal, double boundary)
@@ -286,7 +261,9 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
             .Select(g => new Station(Along(plan.Project(g.Curve.GetEndPoint(0)), horizontal), new Reference(g)));
         var ordered = PlanLayout.DistinctStations(grids, s => s.Value);
         if (ordered.Count < 2) return;
-        var axis = boundary - Offset - (settings.WallChains ? Step : 0);
+        // Leave enough space for façade labels between the building and the grid rows.
+        var windowBand = settings.Choices.Any(c => c.Rule.Role is PlanRole.Window or PlanRole.Curtain);
+        var axis = boundary - (settings.WallChains ? Offset + Step : windowBand ? Math.Max(Offset, 27 * plan.Paper) : Offset);
         Create(ordered, horizontal, axis, "Шаги осей");
         if (ordered.Count > 2) Create(new[] { ordered.First(), ordered.Last() }, horizontal, axis - Step, "Габарит по осям");
     }
@@ -295,9 +272,10 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
         Doc.GetElement(r.ElementId) is Grid ? "grid-" + r.ElementId : r.ConvertToStableRepresentation(Doc))
         .OrderBy(x => x, StringComparer.Ordinal));
 
-    private bool Create(IEnumerable<Station> input, bool horizontal, double axis, string label, double? wallAxis = null)
+    private bool Create(IEnumerable<Station> input, bool horizontal, double axis, string label, double? wallAxis = null, bool keepSide = false)
     {
         var ordered = PlanLayout.DistinctStations(input, s => s.Value);
+        if (ordered.Count < 2) return false;
         var key = Key(ordered.Select(s => s.Reference));
         if (existing.Contains(key))
         {
@@ -309,7 +287,7 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
                 {
                     var previousAxis = Across(plan.Project(line.Origin), horizontal);
                     foreach (var s in ordered)
-                        plan.Layout.Stroke(PlanBox.Span(plan.Project(At(s.Value, wallAxis.Value, horizontal)),
+                        plan.Layout.Dimension(PlanBox.Span(plan.Project(At(s.Value, wallAxis.Value, horizontal)),
                             plan.Project(At(s.Value, previousAxis, horizontal))).Expand(0.18 * plan.Paper));
                 }
             }
@@ -327,12 +305,28 @@ internal sealed class PlanDimensions(PlanContext plan, PlanSettings settings)
                 : Doc.Create.NewDimension(View, line, refs, settings.DimensionType);
             if (dim == null) throw new InvalidOperationException("Revit не создал размер.");
             Doc.Regenerate();
+            // The project may have a dedicated whole-millimetre style for
+            // nominally integral runs with small modelling tolerances.
+            if (settings.DimensionType == null && ordered.Count > 2 &&
+                dim.Segments.Cast<DimensionSegment>().Any(seg => seg.ValueString?.Length > 9) &&
+                dim.Segments.Cast<DimensionSegment>().All(seg => PlanLayout.NearIntegerMillimetres(seg.Value)))
+            {
+                var rounded = new FilteredElementCollector(Doc).OfClass(typeof(DimensionType)).Cast<DimensionType>()
+                    .FirstOrDefault(t => t.StyleType == DimensionStyleType.Linear &&
+                        t.Name.StartsWith(dim.DimensionType.Name, StringComparison.OrdinalIgnoreCase) &&
+                        t.Name.IndexOf("округление до целых", StringComparison.OrdinalIgnoreCase) >= 0);
+                if (rounded != null)
+                {
+                    dim.ChangeTypeId(rounded.Id);
+                    Doc.Regenerate();
+                }
+            }
             var values = ordered.Count == 2 ? new[] { dim.Value } : dim.Segments.Cast<DimensionSegment>().Select(s => s.Value).ToArray();
             var expected = ordered.Zip(ordered.Skip(1), (a, b) => b.Value - a.Value).ToList();
             bool Equal(IEnumerable<double?> measures) => measures.Zip(expected, PlanLayout.Matches).All(x => x);
             if (values.Length != expected.Count || (!Equal(values) && !Equal(values.Reverse())))
                 throw new InvalidOperationException("Длины сегментов не совпали с привязками.");
-            lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis, wallAxis);
+            lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis, wallAxis, keepSide);
         })) return false;
         lane!.Reserve(plan.Layout);
         existing.Add(key);

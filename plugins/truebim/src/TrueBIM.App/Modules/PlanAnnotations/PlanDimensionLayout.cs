@@ -38,7 +38,11 @@ internal static class PlanDimensionLayout
                         var bounds = new PlanDimensionText(plan.Project(label.Position), Width(label, size),
                             size + 1.65 * plan.Paper, horizontal).Bounds;
                         plan.Layout.Reserve(bounds.Expand(0.35 * plan.Paper));
-                        plan.Layout.Stroke(PlanBox.Span(plan.Project(label.Origin - along * (label.Length / 2)),
+                        if (Math.Abs((label.Position - label.Origin).DotProduct(
+                            horizontal ? plan.View.UpDirection : plan.View.RightDirection)) > 0.01 * plan.Paper)
+                            plan.Layout.Dimension(PlanBox.Span(plan.Project(label.Origin), plan.Project(label.Position))
+                                .Expand(0.18 * plan.Paper));
+                        plan.Layout.Dimension(PlanBox.Span(plan.Project(label.Origin - along * (label.Length / 2)),
                             plan.Project(label.Origin + along * (label.Length / 2))).Expand(0.18 * plan.Paper));
                     }
                     return;
@@ -54,7 +58,7 @@ internal static class PlanDimensionLayout
     }
 
     public static DimensionLane Arrange(PlanContext plan, Dimension dim, IReadOnlyList<double> stations,
-        bool horizontal, double axis, double? wallAxis)
+        bool horizontal, double axis, double? wallAxis, bool keepSide)
     {
         double paper = plan.Paper;
         var size = TextSize(plan, dim);
@@ -65,6 +69,7 @@ internal static class PlanDimensionLayout
         double cost = double.PositiveInfinity;
         foreach (var position in Positions(axis, wallAxis, paper))
         {
+            if (keepSide && wallAxis.HasValue && (position - wallAxis.Value) * (axis - wallAxis.Value) < 0) continue;
             var lane = new DimensionLane(horizontal, position, paper);
             if (!lane.Fit(plan.Layout, stations, wallAxis ?? axis, widths, size + 1.65 * paper, wallAxis.HasValue)) continue;
             var score = Math.Abs(position - axis) / paper;
@@ -117,6 +122,12 @@ internal static class PlanDimensionLayout
         yield return axis;
         if (!wallAxis.HasValue) yield break;
         var offset = axis - wallAxis.Value;
+        if (Math.Abs(offset) < 1e-8)
+        {
+            foreach (var delta in new[] { -2, 2, -4, 4, -6, 6, -8, 8 })
+                yield return axis + delta * paper;
+            yield break;
+        }
         foreach (var side in new[] { 1, -1 })
             foreach (var delta in new[] { 0, -2, 2, -4, 4, -5, 6, 8, 10, 12, 14, 16, 18 })
             {

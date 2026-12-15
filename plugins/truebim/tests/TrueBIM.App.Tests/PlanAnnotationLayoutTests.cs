@@ -54,7 +54,7 @@ public sealed class PlanAnnotationLayoutTests
     }
 
     [Fact]
-    public void CrossingChainMustClearTextOfTheOtherDirection()
+    public void CrossingChainMustClearLinesAndTextOfTheOtherDirection()
     {
         var layout = new PlanLayout(1);
         var horizontal = new DimensionLane(true, 0, 1);
@@ -65,8 +65,11 @@ public sealed class PlanAnnotationLayoutTests
         var segments = new[] { -5.0, -4.0, 4.0, 10.5 };
         var widths = new[] { 5.4, 5.4, 5.4 };
         Assert.False(vertical.Fit(layout, segments, 23, widths, 4.15, true));
-        var alternate = new DimensionLane(false, 21.5, 1);
-        Assert.True(alternate.Fit(layout, segments, 23, widths, 4.15, true));
+        // At 21.5 the labels are clear but the two dimension lines would cross.
+        var crossing = new DimensionLane(false, 21.5, 1);
+        Assert.False(crossing.Fit(layout, segments, 23, widths, 4.15, true));
+        var alternate = new DimensionLane(false, 82, 1);
+        Assert.True(alternate.Fit(layout, segments, 90, widths, 4.15, true));
         Assert.DoesNotContain(alternate.Labels, v => horizontal.Labels.Any(h => h.Bounds.Intersects(v.Bounds)));
     }
 
@@ -178,5 +181,125 @@ public sealed class PlanAnnotationLayoutTests
         layout.Grid(new(-1, -50, 1, 50));
         Assert.Equal(new PlanPoint(15, 0), layout.Find(default, 4, 4, false, true,
             p => p.X == 0 || p.X == 15 && p.Y == 0));
+    }
+
+    [Fact]
+    public void NeitherLegOfALeaderMayCrossADimension()
+    {
+        var layout = new PlanLayout(1);
+        layout.Dimension(new(-10, -0.18, 12, 0.18));
+        Assert.False(layout.LeaderFits(new(2, 4), new(6, -2)));
+        Assert.True(layout.LeaderFits(new(2, 4), new(16, 2)));
+        Assert.True(layout.LeaderFits(new(16, 2), new(16, -2)));
+    }
+
+    [Fact]
+    public void PreferredFacadeCanYieldToOnlyFreeInsideLocation()
+    {
+        var layout = new PlanLayout(1);
+        var bounds = PlanBox.Around(default, 5, 5);
+        Assert.Equal(new PlanPoint(0, -6), layout.Find(default, bounds, false, false, _ => true, p => p.Y < 0));
+        layout.Obstacle(new(-50, -50, 50, 0));
+        Assert.Equal(new PlanPoint(0, 6), layout.Find(default, bounds, false, false, _ => true, p => p.Y < 0));
+    }
+
+    [Theory]
+    [InlineData("(Изоляция)_Утеплитель", true)]
+    [InlineData("(Наружная отделка)_Кирпич облицовочный", true)]
+    [InlineData("(Перегородка)_Кирпич 90_Звукоизоляция 70_Кирпич 90", false)]
+    [InlineData("(Перегородка)_Плита гипсовая 75", false)]
+    public void SeparateFinishLayerIsNotACompositePartition(string name, bool skip) =>
+        Assert.Equal(skip, PlanLayout.IsFinishLayer(name));
+
+    [Theory]
+    [InlineData("Стена монолитная 200", true)]
+    [InlineData("Железобетон", true)]
+    [InlineData("Cast-in-place", true)]
+    [InlineData("Газобетон", false)]
+    public void ConcreteIsAnAnchorInsteadOfMeasuringItsWidth(string name, bool anchor) =>
+        Assert.Equal(anchor, PlanLayout.IsMonolithic(name));
+
+    [Fact]
+    public void WholeMillimetreStyleDoesNotRoundRealFractionalThicknesses()
+    {
+        Assert.True(PlanLayout.NearIntegerMillimetres(1114.999984 / 304.8));
+        Assert.False(PlanLayout.NearIntegerMillimetres(12.5 / 304.8));
+        Assert.False(PlanLayout.NearIntegerMillimetres(null));
+    }
+
+    [Fact]
+    public void TwoRowsCanReferToOppositeSidesOfASharedWall()
+    {
+        var layout = new PlanLayout(1);
+        var lower = new DimensionLane(true, -8, 1);
+        Assert.True(lower.Fit(layout, new[] { 0.0, 21, 21.75 }, 0, new[] { 7.0, 4.0 }, 4, true));
+        lower.Reserve(layout);
+        var upper = new DimensionLane(true, 9, 1);
+        Assert.True(upper.Fit(layout, new[] { 2.0, 21.1, 22.45, 33.45 }, 0, new[] { 7.0, 5.0, 7.0 }, 4, true));
+        upper.Reserve(layout);
+        Assert.False(layout.LeaderFits(new(10, -5), new(10, 12)));
+    }
+
+    [Fact]
+    public void LongerShelfKeepsTheLeaderClearOfTheWitnessLine()
+    {
+        var layout = new PlanLayout(1);
+        layout.Dimension(new(4.4, 4.9, 4.6, 5.1));
+        var head = new PlanPoint(13, 10);
+        var bounds = new PlanBox(10, 9, 16, 14);
+        Assert.False(layout.LeaderFits(default, new(9, 10)));
+        var elbow = layout.ShelfBend(default, head, bounds);
+        Assert.True(elbow.HasValue);
+        Assert.True(layout.LeaderFits(default, elbow.Value));
+        Assert.True(layout.LeaderFits(elbow.Value, head));
+        Assert.Equal(head.Y, elbow.Value.Y);
+        Assert.True(elbow.Value.X < bounds.Left);
+    }
+
+    [Fact]
+    public void ShelfInTightShaftUsesAnIntermediatePositionWithoutCrossingTheDimension()
+    {
+        var layout = new PlanLayout(1);
+        layout.Obstacle(new(-70, -70, 70, 5.8));
+        layout.Obstacle(new(-70, 10.2, 70, 70));
+        var point = layout.FindShelf(default, new(-2, -1, 2, 2), default);
+        Assert.Null(point);
+        layout = new PlanLayout(1);
+        layout.Obstacle(new(-70, -70, 70, 5.8));
+        layout.Obstacle(new(-70, 10.7, 70, 70));
+        point = layout.FindShelf(default, new(-2, -1, 2, 2), default);
+        Assert.True(point.HasValue);
+        Assert.Equal(8, point.Value.Y);
+        layout.Dimension(new(-70, 3.8, 70, 4.2));
+        Assert.Null(layout.FindShelf(default, new(-2, -1, 2, 2), default));
+    }
+
+    [Fact]
+    public void WindowAndLeaderAvoidBothPartsOfTheElevationMarker()
+    {
+        var layout = new PlanLayout(1);
+        var arrow = new PlanBox(-4.2, -25.9, 4.7, -13.35);
+        var bubble = new PlanBox(0.25, -29.4, 5.6, -24);
+        layout.Reserve(arrow);
+        layout.Reserve(bubble);
+        layout.Obstacle(new(-20, -5, 20, 2));
+        var window = PlanBox.Around(default, 15, 15);
+        var point = layout.Find(default, window, false, false,
+            p => layout.LeaderFits(default, p), p => p.Y < 0);
+        Assert.True(point.HasValue);
+        Assert.True(point.Value.Y < 0);
+        var label = window.Shift(point.Value.X, point.Value.Y);
+        Assert.False(label.Intersects(arrow));
+        Assert.False(label.Intersects(bubble));
+    }
+
+    [Fact]
+    public void LandingElevationMustKeepTheEntireFrameAwayFromTreads()
+    {
+        var label = PlanBox.Around(default, 12, 5);
+        static bool OnLanding(PlanPoint p) => Math.Abs(p.X) <= 6.25 && Math.Abs(p.Y) <= 13;
+        Assert.True(label.FitsAt(new(0, 6), OnLanding));
+        Assert.False(label.FitsAt(new(6, 6), OnLanding));
+        Assert.False(label.FitsAt(new(0, -12), OnLanding));
     }
 }

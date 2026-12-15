@@ -29,7 +29,7 @@ internal sealed class PlanWindow : Window
     private readonly CheckBox everyFloor = new() { Content = "Отметка на каждом полу, в том числе на одинаковой высоте" };
     private readonly CheckBox repeatDimensions = new() { Content = "Повторить линейные размеры образца на том же уровне" };
     private readonly CheckBox grids = new() { Content = "Шаги осей и общий габарит", IsChecked = true };
-    private readonly CheckBox walls = new() { Content = "Простенки и проёмы вдоль стен" };
+    private readonly CheckBox walls = new() { Content = "Стены, привязки и проёмы" };
     private readonly CheckBox pick = new() { Content = "Внутренняя цепочка по трём точкам" };
     private readonly TextBox offset = new() { Text = "10", Width = 50 };
     private readonly TextBox spacing = new() { Text = "6", Width = 50 };
@@ -83,7 +83,7 @@ internal sealed class PlanWindow : Window
             .Where(p => p.StorageType is StorageType.String or StorageType.Integer)
             .Select(p => p.Definition.Name).Distinct().OrderBy(n => n).ToArray();
         apartment.ItemsSource = parameters;
-        apartment.SelectedItem = new[] { "GP_23_НомерКв", "• Группа помещений • Номер", "Номер квартиры", "GP_Номер квартиры" }
+        apartment.SelectedItem = new[] { "• Группа помещений • Номер", "GP_23_НомерКв", "Номер квартиры", "GP_Номер квартиры" }
             .FirstOrDefault(parameters.Contains);
 
         var header = TrueBimUi.CreateHeader("Оформление планов", $"{view.Name}   ·   1:{view.Scale}", TrueBimIcon.AutoTags);
@@ -218,7 +218,9 @@ internal sealed class PlanWindow : Window
             {
                 PlanRole.Apartment => preferred && apartment.SelectedIndex >= 0,
                 PlanRole.FireRating => preferred,
-                PlanRole.Shaft or PlanRole.Floor when rule.Host == BuiltInCategory.OST_Rooms => preferred,
+                PlanRole.Floor when rule.Host == BuiltInCategory.OST_Rooms => preferred &&
+                    !rows.Any(r => r.Rule.Role == PlanRole.Floor && r.Rule.Host == BuiltInCategory.OST_Floors && r.Enabled.IsChecked == true),
+                PlanRole.Shaft when rule.Host == BuiltInCategory.OST_Rooms => preferred,
                 _ => true
             });
     }
@@ -239,6 +241,11 @@ internal sealed class PlanWindow : Window
         var source = sample.SelectedIndex > 0 ? samples[sample.SelectedIndex - 1] : null;
         var choices = rows.Where(r => source == null && r.Container.Visibility == System.Windows.Visibility.Visible && r.Enabled.IsChecked == true)
             .Select(r => new TagChoice(r.Rule, ((Option)r.Type.SelectedItem).Type, r.Filter.Text.Trim())).ToList();
+        if (choices.Count(c => c.Rule.Role == PlanRole.Floor) > 1)
+        {
+            message.Text = "Оставьте один источник марки покрытия — пол или помещение.";
+            return;
+        }
         if (choices.Any(c => c.Rule.Role == PlanRole.Apartment) && apartment.SelectedItem == null)
         {
             message.Text = "Выберите параметр с номером квартиры.";
