@@ -50,7 +50,7 @@ internal static class PlanRules
     [
         new(PlanRole.Room, "Помещения", OST_Rooms, OST_RoomTags, "номер"),
         new(PlanRole.Apartment, "Квартиры", OST_Rooms, OST_RoomTags, "квартира · (рамка) тип / площади|кварт"),
-        new(PlanRole.Floor, "Покрытия пола", OST_Floors, OST_FloorTags, "пол", "пол"),
+        new(PlanRole.Floor, "Пол в каждом помещении", OST_Floors, OST_FloorTags, "пол", "пол"),
         new(PlanRole.Floor, "Пол по помещению", OST_Rooms, OST_RoomTags, "пол"),
         new(PlanRole.Door, "Двери и проёмы", OST_Doors, OST_DoorTags, "марка", DoorFilter + "|!проём|!проем|!opening"),
         new(PlanRole.FireRating, "Огнестойкость дверей", OST_Doors, OST_DoorTags, "огнестой|EI", "двер|door|ДПС|пожар"),
@@ -68,7 +68,7 @@ internal static class PlanRules
         new(PlanRole.Opening, "Отверстия в стенах", OST_GenericModel, OST_GenericModelTags, "отверстие · (с полкой) марка|отверст|проём|проем", "отверст|проём|проем|отв_"),
         new(PlanRole.SlabOpening, "Отверстия в плитах", OST_GenericModel, OST_GenericModelTags, "модель · (с полкой) марка", "отверст|проём|проем|отв_"),
         new(PlanRole.Equipment, "Отверстия · оборудование", OST_MechanicalEquipment, OST_MechanicalEquipmentTags, "", "отверст|проём|проем"),
-        new(PlanRole.Elevation, "Отметки верха пола", OST_Floors, OST_SpotElevations, "(пск) рамка|рамка", "пол")
+        new(PlanRole.Elevation, "Отметки уровня", OST_Floors, OST_SpotElevations, "(пск) рамка|рамка", "пол")
     ];
 
     public static IEnumerable<BuiltInCategory> ModelCategories => All.Select(r => r.Host);
@@ -82,7 +82,7 @@ internal static class PlanRules
     public static bool HasFireRating(Element door)
     {
         var type = door.Document.GetElement(door.GetTypeId());
-        foreach (var source in new[] { door, type })
+        foreach (var source in new[] { type, door })
         {
             if (source == null) continue;
             var rating = source.get_Parameter(BuiltInParameter.FIRE_RATING)?.AsString();
@@ -102,6 +102,14 @@ internal static class PlanRules
     public static List<Element> Targets(PlanContext plan, TagChoice choice, PlanSettings settings)
     {
         var all = plan.Visible.Where(e => choice.Rule.Matches(e, choice.Filter)).ToList();
+        if (choice.Rule.Role == PlanRole.Opening)
+        {
+            // The view range can also show wall penetrations from the
+            // floor below. Slab openings are handled by a separate rule.
+            all.RemoveAll(e => e is FamilyInstance { Host: Wall } instance &&
+                plan.Document.GetElement(instance.LevelId) is Level level &&
+                Math.Abs(level.ProjectElevation - plan.View.GenLevel.ProjectElevation) > 0.5 / 304.8);
+        }
         if (choice.Rule.Role == PlanRole.Apartment)
         {
             var rooms = new List<Element>();
