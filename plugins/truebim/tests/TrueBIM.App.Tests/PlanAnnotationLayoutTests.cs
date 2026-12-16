@@ -6,6 +6,192 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Theory]
+    [InlineData(50)]
+    [InlineData(100)]
+    public void ThroughDimensionPrefersSpaceForAnOpeningLeader(int scale)
+    {
+        double paper = scale / 304.8;
+        var layout = new PlanLayout(paper);
+        layout.Opening(new(0, 0, 3 * paper, paper));
+        var number = new PlanBox(0, 2 * paper, 5 * paper, 6 * paper);
+        Assert.True(layout.BlocksOpening(number));
+        Assert.False(layout.BlocksOpening(number.Shift(0, paper)));
+        Assert.True(layout.Free(number));
+    }
+
+    [Theory]
+    [InlineData("(Перегородка)_Кирпич силикатный-90 мм", 2370, true)]
+    [InlineData("(Перегородка)_Кирпич-90_Звукоизоляция-70_Кирпич-90", 2680, true)]
+    [InlineData("(Перегородка)_Кирпич силикатный", 1200, false)]
+    [InlineData("(Перегородка)_Кирпич силикатный", null, false)]
+    [InlineData("(Наружная стена)_Кирпич силикатный", 2500, false)]
+    [InlineData("(Перегородка)_Плита гипсовая", 2550, false)]
+    public void HighOpeningRuleUsesBothConstructionAndCut(string name, int? sill, bool skip) =>
+        Assert.Equal(skip, PlanLayout.AboveBrickPartitionCut(name, sill / 304.8, 1200 / 304.8));
+
+    [Theory]
+    [InlineData(350, 0, 100, true)]
+    [InlineData(0, -350, 100, true)]
+    [InlineData(350, 0, 50, false)]
+    [InlineData(350, 80, 100, false)]
+    [InlineData(100, 0, 100, false)]
+    [InlineData(0, 0, 100, false)]
+    public void SlabPairsRequireAlignedSeparateEqualHoles(double x, double y, double scale, bool pair)
+    {
+        var a = new PlanBox(0, 0, 200 / 304.8, 150 / 304.8);
+        var b = a.Shift(x / 304.8, y / 304.8);
+        Assert.Equal(pair, PlanLayout.PairedHoles(a, b, scale / 304.8));
+        Assert.False(PlanLayout.PairedHoles(a, b.Expand(1 / 304.8), scale / 304.8));
+    }
+
+    [Theory]
+    [InlineData("(Перегородка)_Плита гипсовая-12,5 мм", 12.5, true)]
+    [InlineData("ГКЛ", 15, true)]
+    [InlineData("Лист стали", 12, false)]
+    [InlineData("(Перегородка)_Плита гипсовая-12,5_каркас-50_ГКЛ", 75, false)]
+    public void SingleSheetDoesNotHideCompositePartition(string name, double width, bool lining) =>
+        Assert.Equal(lining, PlanLayout.IsSheetFacing(name, width));
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MiddlePartitionThicknessClearsBothFacesInAThroughChain(bool horizontal)
+    {
+        var layout = new PlanLayout(1);
+        layout.Obstacle(horizontal ? new(37, -20, 39.5, 20) : new(-20, 37, 20, 39.5));
+        var lane = new DimensionLane(horizontal, 0, 1);
+        Assert.True(lane.Fit(layout, [0, 37, 39.5, 139.4], 0, [7, 5.4, 7], 4.15, true, true));
+        Assert.Equal(3, lane.Labels.Count);
+        Assert.Equal(lane.Point(18.5, 0), lane.Labels[0].Anchor);
+        Assert.True(layout.Free(lane.Labels[1].Bounds.Expand(0.3)));
+        Assert.NotEqual(0, horizontal ? lane.Labels[1].Anchor.Y : lane.Labels[1].Anchor.X);
+    }
+
+    [Fact]
+    public void StaggeredPairKeepsBothSymbolsOnTheFloorWhenTheCentreIsObstructed()
+    {
+        var layout = new PlanLayout(1);
+        var number = PlanBox.Around(default, 8, 8);
+        var floor = new PlanBox(-4.33, -2.5, 4.33, 5);
+        bool Inside(PlanPoint p) => Math.Abs(p.X) < 7 && Math.Abs(p.Y) < 7;
+        layout.Obstacle(new(-2, -1, 2, 1));
+        var pair = layout.StaggeredPair(default, number, floor, Inside);
+        Assert.NotNull(pair);
+        var (a, b) = pair.Value;
+        Assert.True(Inside(a) && Inside(b));
+        Assert.True(layout.Free(number.Shift(a.X, a.Y)));
+        Assert.True(layout.Free(floor.Shift(b.X, b.Y)));
+        Assert.False(number.Shift(a.X, a.Y).Intersects(floor.Shift(b.X, b.Y)));
+        Assert.Null(layout.StaggeredPair(default, number, floor, _ => false));
+    }
+
+    [Fact]
+    public void TrialShelfRoutingDoesNotReserveGhostLabelsOrLeaders()
+    {
+        var layout = new PlanLayout(1);
+        var hole = new PlanBox(-1, -1, 1, 1);
+        var label = new PlanBox(-3, -1, 3, 4);
+        layout.Obstacle(hole);
+        var first = layout.OpeningShelf(hole, label);
+        Assert.NotNull(first);
+        var order = layout.OpeningOrder([(hole, label), (hole.Shift(2, 1), label)]);
+        Assert.Equal(new[] { 0, 1 }, order.OrderBy(i => i));
+        Assert.Equal(first, layout.OpeningShelf(hole, label));
+        Assert.False(layout.Free(hole));
+    }
+
+    [Fact]
+    public void HalfMillimetreSearchKeepsANumberInsideANarrowGap()
+    {
+        var layout = new PlanLayout(1);
+        layout.Obstacle(new(-10, -10, 10, -3.8));
+        layout.Obstacle(new(-10, 4.8, 10, 10));
+        var label = PlanBox.Around(default, 8, 8);
+        Assert.Null(layout.FindNear(default, label, false, _ => true, 2));
+        Assert.Equal(new PlanPoint(0, 0.5), layout.FindNear(default, label, false, _ => true, 2, fine: true));
+    }
+
+    [Fact]
+    public void PrintedElevationExtendsAboveOriginAndMustClearDrain()
+    {
+        var frame = PlanLayout.ElevationFrame(1);
+        Assert.Equal(new PlanBox(-6, 0, 6, 5), frame);
+        var layout = new PlanLayout(1);
+        layout.Obstacle(new(2, 3, 4, 5));
+        Assert.False(layout.Free(frame));
+        Assert.True(layout.Free(frame.Shift(0, -3)));
+    }
+
+    [Fact]
+    public void OpeningEndStaysInsideAndCanEscapeBlockedCentre()
+    {
+        var hole = new PlanBox(2, 3, 6, 7);
+        var head = new PlanPoint(10, 12);
+        var ends = PlanLayout.OpeningEnds(hole, head).ToArray();
+        Assert.Equal(new PlanPoint(4, 5), ends[0]);
+        Assert.Equal(9, ends.Distinct().Count());
+        Assert.All(ends, p => Assert.True(p.X > hole.Left && p.X < hole.Right && p.Y > hole.Bottom && p.Y < hole.Top));
+        var layout = new PlanLayout(1);
+        layout.Dimension(new(3.9, 0, 4.1, 8));
+        Assert.False(layout.LeaderFits(ends[0], head));
+        Assert.True(layout.LeaderFits(ends[1], head));
+    }
+
+    [Fact]
+    public void ThroughDimensionMayOnlyCrossPerpendicularLineAwayFromTicksAndText()
+    {
+        var layout = new PlanLayout(1);
+        layout.Dimension(new(0, -0.18, 30, 0.18), mainLine: true);
+        var across = new PlanBox(10, -8, 10.36, 8);
+        Assert.False(layout.CanDraw(across));
+        Assert.True(layout.CanDraw(across, through: true));
+        Assert.False(layout.CanDraw(across.Shift(-9, 0), through: true));
+        Assert.False(layout.CanDraw(new(3, -0.18, 10, 0.18), through: true));
+        layout.Reserve(new(8, 0, 12, 4));
+        Assert.False(layout.CanDraw(across, through: true));
+        layout.Dimension(new(0, 3, 30, 3.36));
+        Assert.False(layout.CanDraw(across.Shift(5, 0), through: true));
+    }
+
+    [Theory]
+    [InlineData("(Несущая колонна)_Бетон B25 F100 W4_820x250 мм", true)]
+    [InlineData("(Несущая стена)_Бетон В30_250 мм", true)]
+    [InlineData("(Перегородка)_Пенобетон B10", false)]
+    [InlineData("(Несущая стена)_Кирпич силикатный-250 мм", false)]
+    public void StructuralConcreteRequiresMaterialAndCategory(string name, bool expected) =>
+        Assert.Equal(expected, PlanLayout.IsMonolithic(name));
+
+    [Fact]
+    public void AdjacentPositionBeatsDistantPointOnSameSide()
+    {
+        var layout = new PlanLayout(1);
+        layout.Obstacle(new(-10, -2, 10, 2));
+        var bounds = PlanBox.Around(default, 5, 2);
+        var p = layout.FindNear(default, bounds, false, _ => true, 12, a => a.Y < 0);
+        Assert.Equal(new PlanPoint(0, -4), p);
+    }
+
+    [Fact]
+    public void FineSearchKeepsFloorLabelInItsOwnNarrowRoom()
+    {
+        var layout = new PlanLayout(1);
+        var bounds = PlanBox.Around(default, 2, 2);
+        bool Inside(PlanPoint p) => p.X > 1.8 && p.X < 2.2 && Math.Abs(p.Y) < 0.1;
+        Assert.Equal(new PlanPoint(2, 0), layout.FindNear(default, bounds, false, Inside, 12));
+        Assert.Null(layout.FindNear(default, bounds, true, Inside, 1));
+    }
+
+    [Fact]
+    public void AGridAloneDoesNotForceACentredDimensionOutsideTheSegment()
+    {
+        var layout = new PlanLayout(1);
+        layout.Grid(new(5.9, -3, 6.1, 4));
+        var lane = new DimensionLane(true, 0, 1);
+        Assert.True(lane.Fit(layout, new[] { 0d, 12 }, 0, new[] { 5d }, 3, false));
+        Assert.Equal(new PlanPoint(6, 0), Assert.Single(lane.Labels).Anchor);
+    }
+
+    [Theory]
     [InlineData("(Проем) Дверь", "двер|door|!проем", false)]
     [InlineData("(Дверь) СтальПожар", "двер|door|!проем", true)]
     [InlineData("Окно ПВХ", "!подокон|!экран", true)]
@@ -223,8 +409,40 @@ public sealed class PlanAnnotationLayoutTests
     public void WholeMillimetreStyleDoesNotRoundRealFractionalThicknesses()
     {
         Assert.True(PlanLayout.NearIntegerMillimetres(1114.999984 / 304.8));
+        Assert.True(PlanLayout.NearIntegerMillimetres(319.969949 / 304.8));
+        Assert.True(PlanLayout.NearIntegerMillimetres(355.030051 / 304.8));
+        Assert.False(PlanLayout.NearIntegerMillimetres(119.9 / 304.8));
         Assert.False(PlanLayout.NearIntegerMillimetres(12.5 / 304.8));
         Assert.False(PlanLayout.NearIntegerMillimetres(null));
+    }
+
+    [Theory]
+    [InlineData(true, 2100, true)]
+    [InlineData(true, 500, true)]
+    [InlineData(false, 500, true)]
+    [InlineData(false, 1400, false)]
+    public void HighOpeningTiesBelongOnlyOnFacades(bool exterior, int height, bool expected) =>
+        Assert.Equal(expected, PlanLayout.DimensionOpening(exterior, height / 304.8, 1200 / 304.8));
+
+    [Fact]
+    public void ReturnPairsUseOutsideFacesAndIgnoreIsolatedRevealsAndDifferentDepths()
+    {
+        var sides = new (double Left, double Right, double Tip)[]
+        {
+            (35, 35.4, 1), (12, 12.4, 1), (36.2, 36.6, 1), (13.2, 13.6, 1),
+            (22, 22.4, 2), (23.2, 23.6, 2), (48, 48.4, 1), (-0.4, 0, 1)
+        };
+        Assert.Equal(new[] { 1, 3, 0, 2 }, PlanLayout.PierReturns(sides, 0, 50, 3));
+    }
+
+    [Fact]
+    public void ALocalPairOrTwoWindowJambsDoNotReplaceAFacade()
+    {
+        Assert.Empty(PlanLayout.PierReturns([(4, 4.4, 1), (5, 5.4, 1)], 0, 50, 3));
+        Assert.Empty(PlanLayout.PierReturns([(4, 4.4, 1), (11, 11.4, 1), (20, 20.4, 1),
+            (27, 27.4, 1)], 0, 50, 3));
+        Assert.Empty(PlanLayout.PierReturns([(4, 4.4, 1), (5, 5.4, 1), (9, 9.4, 1),
+            (10, 10.4, 1)], 0, 50, 3));
     }
 
     [Fact]
