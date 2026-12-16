@@ -1,4 +1,3 @@
-using System.IO;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using TrueBIM.App.Modules.BimTools.ClashReport.Models;
@@ -13,25 +12,34 @@ internal sealed record ClashEndpoint(Element Element, RevitLinkInstance? Link)
 
 public sealed class ClashElementResolver
 {
-    private ILookup<string, RevitLinkInstance>? links;
-    private HashSet<string> hostNames = new(StringComparer.OrdinalIgnoreCase);
+    private RevitLinkInstance[] links = [];
+    private ClashModelIndex models = new("", "");
     private Document? indexedDocument;
 
     public void Refresh(Document document)
     {
-        indexedDocument = document;
-        hostNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        hostNames.Add(ModelName(document.Title));
-        hostNames.Add(ModelName(document.PathName));
+        ClashModelIndex index = new(document.Application.Username, Environment.UserName);
+        index.Add(ClashModelIndex.Host, document.Title);
+        index.Add(ClashModelIndex.Host, document.PathName);
         if (document.IsWorkshared && document.GetWorksharingCentralModelPath() is { } central)
-            hostNames.Add(ModelName(ModelPathUtils.ConvertModelPathToUserVisiblePath(central)));
+            index.Add(ClashModelIndex.Host, ModelPathUtils.ConvertModelPathToUserVisiblePath(central));
 
-        links = new FilteredElementCollector(document).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>()
-            .Where(link => link.GetLinkDocument() != null)
-            .SelectMany(link => new[] { link.GetLinkDocument().Title, document.GetElement(link.GetTypeId()).Name }
-                .Select(ModelName).Distinct(StringComparer.OrdinalIgnoreCase)
-                .Select(name => new { Name = name, Link = link }))
-            .ToLookup(pair => pair.Name, pair => pair.Link, StringComparer.OrdinalIgnoreCase);
+        List<RevitLinkInstance> loaded = [];
+        foreach (var link in new FilteredElementCollector(document).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>())
+        {
+            string linkName = document.GetElement(link.GetTypeId()).Name;
+            if (link.GetLinkDocument() is not { } linked)
+            {
+                index.Add(ClashModelIndex.Unloaded, linkName);
+                continue;
+            }
+            loaded.Add(link);
+            index.Add(loaded.Count, linked.Title);
+            index.Add(loaded.Count, linkName);
+        }
+        links = loaded.ToArray();
+        models = index;
+        indexedDocument = document;
     }
 
     public void Resolve(Document document, ClashItem item) => ResolvePair(document, item);
@@ -39,16 +47,18 @@ public sealed class ClashElementResolver
     internal IReadOnlyList<ClashEndpoint> ResolvePair(Document document, ClashItem item)
     {
         if (!ReferenceEquals(indexedDocument, document)) Refresh(document);
-        ClashEndpoint? first = Find(document, item.ElementId1, item.LinkedElementId1, item.Element1SourceName);
-        ClashEndpoint? second = Find(document, item.ElementId2, item.LinkedElementId2, item.Element2SourceName);
+        ClashEndpoint? first = Find(document, item.ElementId1, item.LinkedElementId1, item.Element1SourceName, out string firstIssue);
+        ClashEndpoint? second = Find(document, item.ElementId2, item.LinkedElementId2, item.Element2SourceName, out string secondIssue);
         item.IsElement1Resolved = first != null;
         item.IsElement2Resolved = second != null;
         item.SelectionId1 = first == null ? null : RevitElementIds.GetValue(first.HostId);
         item.SelectionId2 = second == null ? null : RevitElementIds.GetValue(second.HostId);
         item.UpdateElementInfo(Describe(first, item.ReportElement1), Describe(second, item.ReportElement2));
-        item.Message = item.ResolvedDisplay + (first == null || second == null
-            ? ". Проверьте имена моделей, загрузку и количество экземпляров связи."
-            : ". Оба элемента найдены.");
+        if (first != null && second != null) item.Message = "Оба элемента найдены.";
+        else if (firstIssue == secondIssue) item.Message = $"Оба участника. {firstIssue}";
+        else if (first != null) item.Message = $"Элемент 2. {secondIssue}";
+        else if (second != null) item.Message = $"Элемент 1. {firstIssue}";
+        else item.Message = $"Элемент 1. {firstIssue}\nЭлемент 2. {secondIssue}";
         return new[] { first, second }.OfType<ClashEndpoint>().ToList();
     }
 
@@ -62,25 +72,45 @@ public sealed class ClashElementResolver
 #endif
     }
 
-    private ClashEndpoint? Find(Document host, long? id, long? linkedId, string source)
+    private ClashEndpoint? Find(Document host, long? id, long? linkedId, string source, out string issue)
     {
+        issue = string.Empty;
         if (linkedId.HasValue)
         {
-            if (Get(host, id) is RevitLinkInstance link && Get(link.GetLinkDocument(), linkedId) is { } child)
-                return new ClashEndpoint(child, link);
+            if (Get(host, id) is not RevitLinkInstance link)
+            {
+                issue = $"В текущей модели отсутствует экземпляр связи с ID {id}.";
+                return null;
+            }
+            return FindInDocument(link.GetLinkDocument(), link, linkedId, link.Name, out issue);
+        }
+
+        int? index = models.Resolve(source, out bool ambiguous);
+        if (!index.HasValue)
+        {
+            issue = ambiguous
+                ? $"Для «{source}» подходят несколько моделей или экземпляров связи. Однозначный выбор невозможен."
+                : $"В отчёте указана модель «{source}». Имя открытой модели «{host.Title}» отличается. Подходящая RVT-связь не найдена. Проверьте имя модели и состав связей.";
             return null;
         }
+        if (index.Value == ClashModelIndex.Host)
+            return FindInDocument(host, null, id, source, out issue);
+        var instance = index.Value == ClashModelIndex.Unloaded ? null : links[index.Value - 1];
+        return FindInDocument(instance?.GetLinkDocument(), instance, id, source, out issue);
+    }
 
-        string name = ModelName(source);
-        if (name.Length > 0 && !hostNames.Contains(name))
+    private static ClashEndpoint? FindInDocument(Document? document, RevitLinkInstance? link, long? id,
+        string source, out string issue)
+    {
+        if (document == null) issue = $"Связь для «{source}» не загружена. Загрузите её и повторите выбор.";
+        else if (id is not > 0) issue = $"Для «{document.Title}» в выбранном источнике нет числового ID.";
+        else if (Get(document, id) is { } element)
         {
-            var candidates = links![name].Take(2).ToList();
-            if (candidates.Count == 1 && Get(candidates[0].GetLinkDocument(), id) is { } linked)
-                return new ClashEndpoint(linked, candidates[0]);
-            if (candidates.Count > 0 || !string.IsNullOrEmpty(Path.GetExtension(source))) return null;
+            issue = string.Empty;
+            return new ClashEndpoint(element, link);
         }
-
-        return Get(host, id) is { } element ? new ClashEndpoint(element, null) : null;
+        else issue = $"В модели «{document.Title}» не найден элемент с ID {id}. Проверьте версию модели и источник ID.";
+        return null;
     }
 
     private static Element? Get(Document? document, long? id)
@@ -88,15 +118,6 @@ public sealed class ClashElementResolver
         if (id is not > 0 || document == null) return null;
         try { return document.GetElement(RevitElementIds.Create(id.Value)); }
         catch (OverflowException) { return null; }
-    }
-
-    private static string ModelName(string path)
-    {
-        string name = path.Replace('\\', '/').Split('/').Last().Trim();
-        foreach (string extension in new[] { ".nwc", ".rvt", ".ifc", ".dwg" })
-            if (name.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
-                name = name.Substring(0, name.Length - extension.Length);
-        return name;
     }
 
     private static ClashElementInfo Describe(ClashEndpoint? endpoint, ClashElementInfo reported)
