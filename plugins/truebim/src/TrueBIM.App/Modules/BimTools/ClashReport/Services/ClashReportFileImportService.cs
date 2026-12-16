@@ -24,7 +24,7 @@ public sealed class ClashReportFileImportService
         "comment"
     ];
 
-    public ClashImportResult Import(string filePath)
+    public ClashImportResult Import(string filePath, NavisworksReport.ElementIdProperty? idProperty = null)
     {
         Guard.NotNullOrWhiteSpace(filePath, nameof(filePath));
 
@@ -36,7 +36,7 @@ public sealed class ClashReportFileImportService
 
         if (extension.Equals(".xml", StringComparison.OrdinalIgnoreCase))
         {
-            return ImportXml(filePath);
+            return ImportXml(filePath, idProperty);
         }
 
         throw new NotSupportedException("Поддерживаются только файлы CSV и XML.");
@@ -84,12 +84,12 @@ public sealed class ClashReportFileImportService
         return new ClashImportResult(items, messages);
     }
 
-    private static ClashImportResult ImportXml(string filePath)
+    private static ClashImportResult ImportXml(string filePath, NavisworksReport.ElementIdProperty? idProperty)
     {
         XDocument document = XDocument.Load(filePath, LoadOptions.PreserveWhitespace);
         if (NavisworksReport.IsReport(document))
         {
-            return NavisworksReport.Open(document, filePath);
+            return NavisworksReport.Open(document, filePath, idProperty);
         }
 
         List<XElement> clashElements = document

@@ -110,7 +110,7 @@ internal sealed class ClashDetailsPanel : Grid
         Visibility = item == null ? Visibility.Collapsed : Visibility.Visible;
         if (item == null) return;
         feedback.GetBindingExpression(TextBlock.TextProperty)?.UpdateTarget();
-        summary.Text = string.Join("   ·   ", new[] { item.Name, item.Level, item.ClashId, item.HasPoint ? "Точка (футы) " + item.PointText : "" }.Where(s => s.Length > 0));
+        summary.Text = string.Join("   ·   ", new[] { item.Name, item.LocationText, item.ClashId, item.HasPoint ? "Точка (футы) " + item.PointText : "" }.Where(s => s.Length > 0));
         summary.ToolTip = summary.Text;
         preview.Source = null;
         preview.ToolTip = null;

@@ -20,22 +20,30 @@ public sealed class ClashViewNavigator
         this.logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public ClashNavigationResult Focus(UIDocument uiDocument, Document document, ClashItem item, ClashReportProfile profile, bool sharedCoordinates = false)
+    public ClashNavigationResult Focus(UIDocument uiDocument, Document document, ClashItem item, ClashReportProfile profile)
     {
         Guard.NotNull(uiDocument, nameof(uiDocument));
         Guard.NotNull(document, nameof(document));
         Guard.NotNull(item, nameof(item));
         Guard.NotNull(profile, nameof(profile));
 
-        IReadOnlyList<ClashEndpoint> pair = new ClashElementResolver().ResolvePair(document, item);
         XYZ? point = item.HasPoint ? new XYZ(item.X!.Value, item.Y!.Value, item.Z!.Value) : null;
-        if (point != null && sharedCoordinates)
-            point = document.ActiveProjectLocation.GetTotalTransform().OfPoint(point);
-        BoundingBoxXYZ? sectionBox = BuildSectionBox(pair, point, item.Bounds);
-        if (sectionBox is null)
+        BoundingBoxXYZ? sectionBox = null;
+        if (item.IsNavisworks)
         {
-            return new ClashNavigationResult(false, "Нет найденных элементов или координат для построения section box.", string.Empty, 0);
+            if (point is null)
+                return new ClashNavigationResult(false,
+                    "Не удалось прочитать точку коллизии. При выгрузке XML из Navisworks включите «Точка конфликта».",
+                    string.Empty, 0);
+
+            XYZ center = document.ActiveProjectLocation.GetTotalTransform().OfPoint(point);
+            sectionBox = Padded(center, center);
         }
+
+        IReadOnlyList<ClashEndpoint> pair = new ClashElementResolver().ResolvePair(document, item);
+        sectionBox ??= BuildLegacySectionBox(pair, point, item.Bounds);
+        if (sectionBox is null)
+            return new ClashNavigationResult(false, "Нет найденных элементов или координат для построения рамки.", string.Empty, 0);
 
         bool isolate = profile.IsolateOnNavigate && pair.Count > 0;
         List<ClashLinkPreview.Batch> previews = new();
@@ -76,6 +84,14 @@ public sealed class ClashViewNavigator
             view = FindOrCreateView(document);
             if (view.IsTemporaryHideIsolateActive())
                 view.DisableTemporaryViewMode(TemporaryViewMode.TemporaryHideIsolate);
+            // Set defaults on first use, then respect manual changes during this session.
+            if (previousViewId != view.UniqueId)
+            {
+                if (view.get_Parameter(BuiltInParameter.MODEL_GRAPHICS_STYLE)?.IsReadOnly != true)
+                    view.DisplayStyle = DisplayStyle.ShadingWithEdges;
+                if (view.get_Parameter(BuiltInParameter.VIEW_DETAIL_LEVEL)?.IsReadOnly != true)
+                    view.DetailLevel = ViewDetailLevel.Fine;
+            }
             view.IsSectionBoxActive = true;
             view.SetSectionBox(sectionBox);
 
@@ -135,10 +151,13 @@ public sealed class ClashViewNavigator
 
     private static View3D FindOrCreateView(Document document)
     {
+        string viewName = document.IsWorkshared
+            ? $"{ViewName}_{SanitizeUserName(document.Application.Username)}"
+            : ViewName;
         View3D? existing = new FilteredElementCollector(document)
             .OfClass(typeof(View3D))
             .Cast<View3D>()
-            .FirstOrDefault(view => !view.IsTemplate && string.Equals(view.Name, ViewName, StringComparison.CurrentCultureIgnoreCase));
+            .FirstOrDefault(view => !view.IsTemplate && string.Equals(view.Name, viewName, StringComparison.CurrentCultureIgnoreCase));
         if (existing is not null)
         {
             return existing;
@@ -149,11 +168,18 @@ public sealed class ClashViewNavigator
             .Cast<ViewFamilyType>()
             .First(type => type.ViewFamily == ViewFamily.ThreeDimensional);
         View3D view3D = View3D.CreateIsometric(document, viewFamilyType.Id);
-        view3D.Name = ViewName;
+        view3D.Name = viewName;
         return view3D;
     }
 
-    private static BoundingBoxXYZ? BuildSectionBox(IReadOnlyList<ClashEndpoint> pair, XYZ? point, ClashItem.NavigationBounds? bounds)
+    private static string SanitizeUserName(string name)
+    {
+        string cleaned = new(name.Select(character => char.IsLetterOrDigit(character) || character is ' ' or '-' or '_'
+            ? character : '_').ToArray());
+        return string.IsNullOrWhiteSpace(cleaned) ? "Пользователь" : cleaned.Trim();
+    }
+
+    private static BoundingBoxXYZ? BuildLegacySectionBox(IReadOnlyList<ClashEndpoint> pair, XYZ? point, ClashItem.NavigationBounds? bounds)
     {
         if (bounds != null)
             return Padded(new XYZ(bounds.MinX, bounds.MinY, bounds.MinZ), new XYZ(bounds.MaxX, bounds.MaxY, bounds.MaxZ));
