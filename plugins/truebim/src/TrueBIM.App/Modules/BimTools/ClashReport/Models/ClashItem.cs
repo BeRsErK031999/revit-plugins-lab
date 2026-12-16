@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 
 namespace TrueBIM.App.Modules.BimTools.ClashReport.Models;
 
@@ -50,9 +51,37 @@ public sealed class ClashItem : INotifyPropertyChanged
     public string ClashId { get; }
 
     public string Name { get; }
+    internal static string NaturalSortKey(string value) =>
+        Regex.Replace(value, @"\d+", match => match.Value.PadLeft(20, '0'));
+
+    public string NameSortKey => NaturalSortKey(Name);
 
     public string CheckName { get; init; } = string.Empty;
-    public string Level { get; init; } = string.Empty;
+    public bool IsNavisworks { get; init; }
+    public double? Distance { get; init; }
+    public string DistanceDisplay => Distance?.ToString("0.###", CultureInfo.CurrentCulture) ?? string.Empty;
+    public string GridAxes { get; init; } = string.Empty;
+    private readonly string level = string.Empty;
+    public string Level
+    {
+        get => level;
+        init
+        {
+            level = value;
+            int separator = value.LastIndexOf('_');
+            if (separator < 0) return;
+            string suffix = value.Substring(separator + 1).Trim().Replace(',', '.').Replace('−', '-');
+            if (decimal.TryParse(suffix, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+                CultureInfo.InvariantCulture, out decimal elevation))
+                LevelElevation = elevation;
+        }
+    }
+    public decimal? LevelElevation { get; private init; }
+    public string LevelElevationDisplay => LevelElevation?.ToString("+0.000###;-0.000###;0.000",
+        CultureInfo.GetCultureInfo("ru-RU")) ?? string.Empty;
+    public string GridAxesSortKey => NaturalSortKey(GridAxes);
+    public string LevelSortKey => NaturalSortKey(Level);
+    public string LocationText => GridAxes.Length == 0 ? Level : Level.Length == 0 ? GridAxes : $"{GridAxes} : {Level}";
     public string ImageReference { get; init; } = string.Empty;
     public ClashElementInfo ReportElement1 { get; init; }
     public ClashElementInfo ReportElement2 { get; init; }
@@ -180,8 +209,10 @@ public sealed class ClashItem : INotifyPropertyChanged
     public bool HasPoint => X.HasValue && Y.HasValue && Z.HasValue;
 
     public string ElementId1Text => (LinkedElementId1 ?? ElementId1)?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+    public long? ElementId1SortValue => LinkedElementId1 ?? ElementId1;
 
     public string ElementId2Text => (LinkedElementId2 ?? ElementId2)?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+    public long? ElementId2SortValue => LinkedElementId2 ?? ElementId2;
 
     public string PointText => HasPoint
         ? string.Format(CultureInfo.InvariantCulture, "{0:0.###}; {1:0.###}; {2:0.###}", X, Y, Z)

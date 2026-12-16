@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.IO;
 using System.Xml.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using TrueBIM.App.Modules.BimTools.ClashReport.Models;
 
 namespace TrueBIM.App.Modules.BimTools.ClashReport.Services;
@@ -11,6 +13,10 @@ public sealed class NavisworksReport
     private readonly string path;
     private readonly List<Entry> entries = [];
 
+    public sealed record ElementIdProperty(string Name, bool IsQuickProperty);
+
+    public IReadOnlyList<ElementIdProperty> ElementIdProperties { get; private set; } = [];
+
     private sealed record Entry(string Key, ClashItem Item, ClashStatus Status, string Comment);
     private sealed record Endpoint(long? Id, ClashElementInfo Info);
 
@@ -18,15 +24,32 @@ public sealed class NavisworksReport
 
     internal static bool IsReport(XDocument xml) => xml.Descendants().Any(e => Is(e, "clashtest"));
 
-    internal static ClashImportResult Open(XDocument xml, string path)
+    public static IReadOnlyDictionary<string, string> ReadCheckFingerprints(string path)
+    {
+        XDocument xml = XDocument.Load(path);
+        Dictionary<string, string> checks = new(StringComparer.Ordinal);
+        int index = 0;
+        foreach (XElement test in xml.Descendants().Where(element => Is(element, "clashtest")))
+        {
+            string name = Field(test, "name");
+            string key = $"{index++}:{name}";
+            using SHA256 sha = SHA256.Create();
+            checks[key] = Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(test.ToString(SaveOptions.DisableFormatting))));
+        }
+        return checks;
+    }
+
+    internal static ClashImportResult Open(XDocument xml, string path, ElementIdProperty? idProperty)
     {
         NavisworksReport report = new(path);
+        HashSet<ElementIdProperty> properties = [];
+        if (idProperty != null) properties.Add(idProperty);
         foreach (XElement result in Results(xml))
         {
             XElement? test = result.Ancestors().FirstOrDefault(e => Is(e, "clashtest"));
             XElement[] objects = result.Descendants().Where(e => Is(e, "clashobject")).Take(2).ToArray();
-            Endpoint first = ReadEndpoint(objects.ElementAtOrDefault(0));
-            Endpoint second = ReadEndpoint(objects.ElementAtOrDefault(1));
+            Endpoint first = ReadEndpoint(objects.ElementAtOrDefault(0), idProperty, properties);
+            Endpoint second = ReadEndpoint(objects.ElementAtOrDefault(1), idProperty, properties);
             XElement? point = Child(result, "clashpoint");
             point = point?.Elements().FirstOrDefault(e => Is(e, "pos3f")) ?? point;
             string units = result.AncestorsAndSelf().Select(e => (string?)e.Attribute("units"))
@@ -34,12 +57,19 @@ public sealed class NavisworksReport
             double? feet = FeetPerUnit(units);
             string name = Field(result, "name");
             string id = Field(result, "guid", "id");
+            string location = Field(result, "gridlocation");
+            int separator = location.IndexOfAny([':', '·']);
+            string axes = separator < 0 ? location : location.Substring(0, separator).Trim();
+            string level = separator < 0 ? "" : location.Substring(separator + 1).Trim();
             ClashItem item = new(id.Length > 0 ? id : name, name, first.Id, second.Id,
                 Coordinate(point, "x") * feet, Coordinate(point, "y") * feet, Coordinate(point, "z") * feet,
                 ReadStatus(result), ReadComment(result), source: Path.GetFileName(path))
             {
+                IsNavisworks = true,
                 CheckName = Field(test, "name"),
-                Level = Field(result, "gridlocation", "level"),
+                Distance = ParseDistance(result, units),
+                GridAxes = axes,
+                Level = level.Length > 0 ? level : Field(result, "level"),
                 ImageReference = Field(result, "href", "image"),
                 ReportElement1 = first.Info,
                 ReportElement2 = second.Info,
@@ -48,6 +78,8 @@ public sealed class NavisworksReport
             report.entries.Add(new Entry(Key(result), item, item.Status, item.Comment));
         }
 
+        report.ElementIdProperties = properties.OrderBy(property => property.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(property => property.IsQuickProperty).ToArray();
         return new ClashImportResult(report.entries.Select(entry => entry.Item).ToList(),
             [$"Проверки Navisworks загружены. Коллизий: {report.entries.Count}."], report);
     }
@@ -144,7 +176,8 @@ public sealed class NavisworksReport
             .Select(e => Field(e, "name")).Select(s => $"{s.Length}:{s}"));
     }
 
-    private static Endpoint ReadEndpoint(XElement? element)
+    private static Endpoint ReadEndpoint(
+        XElement? element, ElementIdProperty? idProperty, HashSet<ElementIdProperty> properties)
     {
         if (element == null) return new Endpoint(null, new ClashElementInfo("", "", ""));
         List<string> path = element.Descendants().Where(e => Is(e, "node"))
@@ -157,11 +190,25 @@ public sealed class NavisworksReport
         long? id = null;
         foreach (XElement property in element.Descendants().Where(e => Is(e, "objectattribute") || Is(e, "smarttag")))
         {
-            string key = Field(property, "name", "displayname").ToLowerInvariant();
+            string propertyName = Field(property, "name", "displayname");
+            string key = propertyName.ToLowerInvariant();
             string value = Field(property, "value", "displayvalue");
-            if ((key == "id" || key.Contains("element id") || key.Contains("elementid")
-                || key.Contains("id объекта") || key.Contains("идентификатор объекта") || key.Contains("id элемента") || key.Contains("код элемента") || key.Contains("идентификатор элемента"))
-                && long.TryParse(value, out long number) && number > 0) id = number;
+            bool isQuickProperty = Is(property, "smarttag");
+            if (propertyName.Length > 0 && long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long number) && number > 0)
+            {
+                bool standardId = !isQuickProperty && IsStandardId(key);
+                if (!standardId) properties.Add(new ElementIdProperty(propertyName, isQuickProperty));
+                if (idProperty != null)
+                {
+                    if (idProperty.IsQuickProperty == isQuickProperty
+                        && string.Equals(idProperty.Name, propertyName, StringComparison.OrdinalIgnoreCase))
+                        id = number;
+                }
+                else if (standardId)
+                {
+                    id = number;
+                }
+            }
             if (key == "элемент имя" || key == "объект имя" || key == "item name" || key == "имя объекта" || key == "имя элемента" || key == "name") name = value;
             if (key == "элемент тип" || key == "объект тип" || key == "item type" || key == "тип объекта" || key == "тип элемента" || key == "type") type = value;
             if (source.Length == 0 && (key.EndsWith("source file", StringComparison.Ordinal) || key.EndsWith("исходный файл", StringComparison.Ordinal))) source = value;
@@ -169,6 +216,11 @@ public sealed class NavisworksReport
         if (name.Length == 0 && path.LastOrDefault() != source) name = path.LastOrDefault() ?? "";
         return new Endpoint(id, new ClashElementInfo(name, type, source));
     }
+
+    private static bool IsStandardId(string key) =>
+        key == "id" || key.Contains("element id") || key.Contains("elementid")
+        || key.Contains("id объекта") || key.Contains("идентификатор объекта")
+        || key.Contains("id элемента") || key.Contains("код элемента") || key.Contains("идентификатор элемента");
 
     private static double? FeetPerUnit(string units) => units.Trim().ToLowerInvariant() switch
     {
@@ -180,6 +232,16 @@ public sealed class NavisworksReport
         "yd" or "yards" => 3,
         _ => null
     };
+
+    private static double? ParseDistance(XElement result, string units)
+    {
+        string value = Field(result, "distance").Replace(',', '.');
+        if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double distance)
+            || double.IsNaN(distance) || double.IsInfinity(distance))
+            return null;
+        double? feetPerUnit = FeetPerUnit(units);
+        return feetPerUnit.HasValue ? -distance * feetPerUnit.Value * 304.8 : null;
+    }
 
     private static double? Coordinate(XElement? point, string axis) =>
         double.TryParse(Field(point, axis).Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double v)

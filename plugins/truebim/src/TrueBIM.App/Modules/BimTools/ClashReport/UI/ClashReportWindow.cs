@@ -1,11 +1,14 @@
-using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
 using System.Xml;
 using Microsoft.Win32;
 using TrueBIM.App.Modules.BimTools.ClashReport.Models;
@@ -31,19 +34,31 @@ public sealed class ClashReportWindow : TrueBimWindow
     private readonly ClashViewNavigator viewNavigator;
     private readonly ClashReportStorage storage;
     private readonly ITrueBimLogger logger;
-    private readonly RevitActionDispatcher revitActions;
+    private readonly ClashRevitRequests revitActions;
     private IReadOnlyList<ClashItem> clashRows = [];
+    private readonly Dictionary<string, HashSet<string>> columnFilters = new(StringComparer.Ordinal);
+    private readonly DataGridTextColumn axesColumn = CreateTextColumn("Оси", nameof(ClashItem.GridAxes), 80);
+    private readonly DataGridTextColumn levelColumn = CreateTextColumn("Имя уровня", nameof(ClashItem.Level), 210);
+    private readonly DataGridTextColumn elevationColumn = CreateTextColumn("Отметка уровня, м", nameof(ClashItem.LevelElevationDisplay), 150);
     private NavisworksReport? sharedReport;
-    private readonly ComboBox checkFilter = new() { MinWidth = 165, MaxWidth = 310 };
-    private readonly ComboBox coordinateMode = new()
+    private sealed record IdSourceOption(string Label, NavisworksReport.ElementIdProperty? Property);
+    private readonly StackPanel idSourcePanel = new()
     {
-        ItemsSource = new[] { "Общие координаты", "Внутренние координаты" }, SelectedIndex = 0,
-        ToolTip = "Система координат, выбранная при экспорте NWC"
+        Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 8)
     };
+    private readonly ComboBox idSourceSelector = new()
+    {
+        MinWidth = 210, MaxWidth = 500, Margin = new Thickness(8, 0, 0, 0),
+        DisplayMemberPath = nameof(IdSourceOption.Label),
+        ToolTip = "По умолчанию используется «Идентификатор элемента». Быстрое свойство выбирается вручную для обоих участников. Если в выбранном источнике нет числового ID, поле останется пустым."
+    };
+    private NavisworksReport.ElementIdProperty? currentIdProperty;
+    private IReadOnlyDictionary<string, string>? checkFingerprints;
+    private readonly DispatcherTimer reportTimer = new() { Interval = TimeSpan.FromMinutes(5) };
+    private bool checkingReport;
+    private readonly ComboBox checkFilter = new() { MinWidth = 165, MaxWidth = 310 };
     private readonly ClashDetailsPanel details = new();
     private readonly Button bulkButton = CreateButton("Комментарий группе", TrueBimIcon.Apply, 135);
-    private readonly ObservableCollection<ClashReportRow> reportRows = new();
-    private readonly TextBox profileNameInput = new();
     private readonly TextBox filterInput = new();
     private readonly CheckBox highlightInput = new()
     {
@@ -58,8 +73,14 @@ public sealed class ClashReportWindow : TrueBimWindow
     };
     private readonly TextBlock fileText = new();
     private readonly DataGrid clashGrid = new();
-    private readonly DataGrid reportGrid = new();
     private readonly TextBlock statusText = new();
+    private readonly ProgressBar importProgress = new()
+    {
+        Visibility = Visibility.Collapsed, Height = 6, Margin = new Thickness(0, 5, 0, 6),
+        Foreground = Brushes.SteelBlue, Minimum = 0, Maximum = 1
+    };
+    private bool importing;
+    private readonly DockPanel reportLayout = new() { Margin = new Thickness(18) };
     private readonly Button selectButton = CreateButton("Выбрать", TrueBimIcon.Apply, 105);
     private readonly Button navigateButton = CreateButton("Показать в 3D", TrueBimIcon.ClashReport, 140);
     private readonly Button saveStateButton = CreateButton("Сохранить", TrueBimIcon.Apply, 110);
@@ -81,20 +102,22 @@ public sealed class ClashReportWindow : TrueBimWindow
         this.viewNavigator = viewNavigator ?? throw new ArgumentNullException(nameof(viewNavigator));
         this.storage = storage ?? throw new ArgumentNullException(nameof(storage));
         this.logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        revitActions = new RevitActionDispatcher("отчёт коллизий", this.logger);
+        revitActions = new ClashRevitRequests(this, uiDocument.Application.MainWindowHandle, this.logger);
         modelKey = ClashReportStorage.BuildModelKey(document);
 
         ApplyProfile(storage.LoadProfile());
 
         Title = "Отчёт коллизий";
         Icon = IconFactory.CreateImage(TrueBimIcon.ClashReport, 32);
-        Width = 1180;
+        Width = Math.Min(1510, SystemParameters.WorkArea.Width * 0.96);
         Height = 720;
         MinWidth = 980;
         MinHeight = 600;
         ResizeMode = ResizeMode.CanResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Content = CreateContent();
+        reportTimer.Tick += async (_, _) => await CheckForReportChangesAsync();
+        reportTimer.Start();
 
         UpdateStatus("Добавьте CSV или XML файл коллизий.");
         if (File.Exists(currentImportPath))
@@ -106,6 +129,7 @@ public sealed class ClashReportWindow : TrueBimWindow
     {
         base.OnClosing(e);
         if (!e.Cancel && !SaveBeforeLeaving()) e.Cancel = true;
+        if (!e.Cancel) reportTimer.Stop();
     }
 
     private bool SaveBeforeLeaving()
@@ -117,7 +141,6 @@ public sealed class ClashReportWindow : TrueBimWindow
 
     private void ApplyProfile(ClashReportProfile profile)
     {
-        profileNameInput.Text = profile.Name;
         currentImportPath = profile.LastImportPath;
         highlightInput.IsChecked = profile.HighlightOnNavigate;
         isolateInput.IsChecked = profile.IsolateOnNavigate;
@@ -126,32 +149,27 @@ public sealed class ClashReportWindow : TrueBimWindow
 
     private UIElement CreateContent()
     {
-        DockPanel root = new()
-        {
-            Margin = new Thickness(18)
-        };
+        DockPanel root = reportLayout;
 
         UIElement top = CreateTopPanel();
         DockPanel.SetDock(top, Dock.Top);
         root.Children.Add(top);
 
+        StackPanel bottomActions = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        saveStateButton.Click += (_, _) => SaveState(showDialog: true);
+        bottomActions.Children.Add(saveStateButton);
+        Button closeButton = CreateButton("Закрыть", TrueBimIcon.Close, 110);
+        closeButton.Click += (_, _) => Close();
+        bottomActions.Children.Add(closeButton);
+        DockPanel.SetDock(bottomActions, Dock.Bottom);
+        root.Children.Add(bottomActions);
+        DockPanel.SetDock(importProgress, Dock.Bottom);
+        root.Children.Add(importProgress);
         statusText.Margin = new Thickness(0, 10, 0, 0);
         statusText.TextWrapping = TextWrapping.Wrap;
         DockPanel.SetDock(statusText, Dock.Bottom);
         root.Children.Add(statusText);
-
-        TabControl tabs = new();
-        tabs.Items.Add(new TabItem
-        {
-            Header = "Коллизии",
-            Content = CreateClashPanel()
-        });
-        tabs.Items.Add(new TabItem
-        {
-            Header = "Журнал",
-            Content = CreateReportGrid()
-        });
-        root.Children.Add(tabs);
+        root.Children.Add(CreateClashPanel());
 
         return root;
     }
@@ -177,12 +195,6 @@ public sealed class ClashReportWindow : TrueBimWindow
         };
         WpfGrid.SetColumn(modelName, 1);
         root.Children.Add(modelName);
-        profileNameInput.Width = 190;
-        profileNameInput.Height = 30;
-        profileNameInput.Margin = new Thickness(8, 0, 0, 8);
-        profileNameInput.ToolTip = "Имя локального профиля";
-        WpfGrid.SetColumn(profileNameInput, 2);
-        root.Children.Add(profileNameInput);
         WrapPanel actions = new();
 
         Button importButton = CreateButton("Добавить файл", TrueBimIcon.Open, 135);
@@ -195,14 +207,7 @@ public sealed class ClashReportWindow : TrueBimWindow
         navigateButton.Click += (_, _) => NavigateToSelectedClash();
         actions.Children.Add(navigateButton);
 
-        saveStateButton.Click += (_, _) => SaveState(showDialog: true);
-        actions.Children.Add(saveStateButton);
-
         actions.Children.Add(CreateGuideButton());
-
-        Button closeButton = CreateButton("Закрыть", TrueBimIcon.Close, 110);
-        closeButton.Click += (_, _) => Close();
-        actions.Children.Add(closeButton);
 
         WpfGrid.SetRow(actions, 2);
         WpfGrid.SetColumnSpan(actions, 3);
@@ -302,17 +307,25 @@ public sealed class ClashReportWindow : TrueBimWindow
         filterInput.Width = 175;
         filterInput.Height = 30;
         filterInput.Margin = new Thickness(8, 0, 12, 0);
-        filterInput.ToolTip = "Фильтр по имени, ElementId, статусу, сообщению или комментарию.";
+        filterInput.ToolTip = "Фильтр по имени, осям, имени и отметке уровня, ElementId, статусу, сообщению или комментарию.";
         filterInput.TextChanged += (_, _) => RefreshFilter();
         filterPanel.Children.Add(filterInput);
-        coordinateMode.Visibility = Visibility.Collapsed;
-        filterPanel.Children.Add(coordinateMode);
         bulkButton.Click += (_, _) => EditGroupComment();
         bulkButton.IsEnabled = false;
         filterPanel.Children.Add(bulkButton);
 
         DockPanel.SetDock(filterPanel, Dock.Top);
         panel.Children.Add(filterPanel);
+
+        idSourcePanel.Children.Add(CreateOptionLabel("Источник ID элементов"));
+        idSourcePanel.Children.Add(idSourceSelector);
+        idSourceSelector.SelectionChanged += (_, _) =>
+        {
+            if (!importing && idSourceSelector.SelectedItem is IdSourceOption option && option.Property != currentIdProperty)
+                QueueImport(currentImportPath, option.Property);
+        };
+        DockPanel.SetDock(idSourcePanel, Dock.Top);
+        panel.Children.Add(idSourcePanel);
 
         DockPanel.SetDock(details, Dock.Bottom);
         panel.Children.Add(details);
@@ -331,9 +344,21 @@ public sealed class ClashReportWindow : TrueBimWindow
         clashGrid.SelectionUnit = DataGridSelectionUnit.FullRow;
         clashGrid.ItemsSource = clashRows;
         clashGrid.Columns.Add(CreateTextColumn("Коллизия", nameof(ClashItem.Name), new DataGridLength(1, DataGridLengthUnitType.Star)));
+        clashGrid.Columns[0].SortMemberPath = nameof(ClashItem.NameSortKey);
         clashGrid.Columns.Add(CreateStatusColumn());
+        clashGrid.Columns.Add(CreateTextColumn("Расстояние, мм", nameof(ClashItem.DistanceDisplay), 115));
+        clashGrid.Columns[2].SortMemberPath = nameof(ClashItem.Distance);
+        axesColumn.SortMemberPath = nameof(ClashItem.GridAxesSortKey);
+        levelColumn.SortMemberPath = nameof(ClashItem.LevelSortKey);
+        elevationColumn.SortMemberPath = nameof(ClashItem.LevelElevation);
+        axesColumn.Visibility = levelColumn.Visibility = elevationColumn.Visibility = Visibility.Collapsed;
+        clashGrid.Columns.Add(axesColumn);
+        clashGrid.Columns.Add(levelColumn);
+        clashGrid.Columns.Add(elevationColumn);
         var firstId = CreateIdColumn("ID 1", nameof(ClashItem.ElementId1Text));
         var secondId = CreateIdColumn("ID 2", nameof(ClashItem.ElementId2Text));
+        firstId.SortMemberPath = nameof(ClashItem.ElementId1SortValue);
+        secondId.SortMemberPath = nameof(ClashItem.ElementId2SortValue);
         var fileWidth = new DataGridLength(1, DataGridLengthUnitType.Star);
         clashGrid.Columns.Add(firstId);
         clashGrid.Columns.Add(CreateTextColumn("Документ 1", "Element1Info.Document", fileWidth));
@@ -350,6 +375,18 @@ public sealed class ClashReportWindow : TrueBimWindow
             e.ClipboardRowContent.Add(id);
         };
         clashGrid.Columns.Add(CreateTextColumn("Найдено", nameof(ClashItem.ResolvedDisplay), 82));
+        foreach (DataGridColumn column in clashGrid.Columns)
+        {
+            if (column.SortMemberPath is "Element1Info.Document" or "Element2Info.Document")
+                column.MinWidth = 115;
+            string key = column == firstId ? nameof(ClashItem.ElementId1Text)
+                : column == secondId ? nameof(ClashItem.ElementId2Text)
+                : column == axesColumn ? nameof(ClashItem.GridAxes)
+                : column == levelColumn ? nameof(ClashItem.Level)
+                : column.SortMemberPath == nameof(ClashItem.NameSortKey) ? nameof(ClashItem.Name)
+                : column.SortMemberPath;
+            AddColumnFilter(column, key);
+        }
         clashGrid.Columns[0].MinWidth = 160;
         clashGrid.SelectionChanged += (_, _) =>
         {
@@ -367,21 +404,6 @@ public sealed class ClashReportWindow : TrueBimWindow
         view.Filter = MatchesFilter;
 
         return clashGrid;
-    }
-
-    private DataGrid CreateReportGrid()
-    {
-        reportGrid.AutoGenerateColumns = false;
-        reportGrid.CanUserAddRows = false;
-        reportGrid.CanUserDeleteRows = false;
-        reportGrid.IsReadOnly = true;
-        reportGrid.ItemsSource = reportRows;
-        reportGrid.Columns.Add(CreateTextColumn("Операция", nameof(ClashReportRow.Operation), 120));
-        reportGrid.Columns.Add(CreateTextColumn("ID", nameof(ClashReportRow.ClashId), 110));
-        reportGrid.Columns.Add(CreateTextColumn("Имя", nameof(ClashReportRow.ClashName), new DataGridLength(1, DataGridLengthUnitType.Star)));
-        reportGrid.Columns.Add(CreateTextColumn("Статус", nameof(ClashReportRow.Status), 120));
-        reportGrid.Columns.Add(CreateTextColumn("Сообщение", nameof(ClashReportRow.Message), new DataGridLength(2, DataGridLengthUnitType.Star)));
-        return reportGrid;
     }
 
     private void ImportFile()
@@ -410,84 +432,217 @@ public sealed class ClashReportWindow : TrueBimWindow
         QueueImport(dialog.FileName);
     }
 
-    private void QueueImport(string importPath)
+    private async void QueueImport(string importPath, NavisworksReport.ElementIdProperty? idProperty = null)
     {
-        IsEnabled = false;
-        UpdateStatus("Импорт и сопоставление элементов поставлены в очередь Revit.");
-        if (!revitActions.Raise(() =>
+        if (importing || !IsVisible) return;
+        importing = true;
+        SetImportControlsEnabled(false);
+        importProgress.Visibility = Visibility.Visible;
+        importProgress.IsIndeterminate = true;
+        statusText.Text = $"Чтение отчёта «{Path.GetFileName(importPath)}»…";
+        try
         {
-            try { ImportFileInRevitContext(importPath); }
-            finally { IsEnabled = true; }
-        }))
+            await ImportFileAsync(importPath, idProperty);
+        }
+        catch (Exception exception)
         {
-            IsEnabled = true;
-            UpdateStatus("Revit не принял запрос импорта. Повторите после завершения текущей операции.");
+            string message = $"Не удалось загрузить «{Path.GetFileName(importPath)}». {exception.Message}";
+            logger.Error(message, exception);
+            if (!IsVisible) return;
+            UpdateStatus(message);
+            MessageBox.Show(this, message, "Отчёт коллизий", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            importProgress.IsIndeterminate = false;
+            importProgress.Visibility = Visibility.Collapsed;
+            RestoreIdSourceSelection();
+            SetImportControlsEnabled(true);
+            importing = false;
         }
     }
 
-    private void ImportFileInRevitContext(string importPath)
+    private void SetImportControlsEnabled(bool enabled)
     {
-        if (!IsVisible || !ActiveModel()) return;
+        foreach (UIElement panel in reportLayout.Children)
+            if (panel != importProgress && panel != statusText) panel.IsEnabled = enabled;
+    }
+
+    private void RestoreIdSourceSelection()
+    {
+        if (idSourceSelector.ItemsSource is IEnumerable<IdSourceOption> options)
+            idSourceSelector.SelectedItem = options.FirstOrDefault(option => option.Property == currentIdProperty);
+    }
+
+    private async Task ImportFileAsync(string importPath, NavisworksReport.ElementIdProperty? idProperty)
+    {
+        // Task.Run already returns control to the dialog. Low-priority dispatcher
+        // work can be starved indefinitely while the host pumps input messages.
+        var elapsed = Stopwatch.StartNew();
+        ClashImportResult result = await Task.Run(() => importService.Import(importPath, idProperty));
+        if (!IsVisible) return;
+        if (result.Items.Count == 0)
+        {
+            UpdateStatus($"В файле «{Path.GetFileName(importPath)}» нет коллизий. {string.Join(" ", result.Messages)}");
+            return;
+        }
+
+        CommitGridEdits();
+        bool reload = sharedReport?.HasChanges == true && string.Equals(importPath, currentImportPath, StringComparison.OrdinalIgnoreCase);
+        if (!SaveBeforeLeaving())
+        {
+            UpdateStatus("Загрузка отменена.");
+            return;
+        }
+        if (reload) result = await Task.Run(() => importService.Import(importPath, idProperty));
+        if (!IsVisible) return;
+        var fingerprints = result.SharedReport == null ? null :
+            await Task.Run(() => NavisworksReport.ReadCheckFingerprints(importPath));
+        if (!IsVisible) return;
+        int total = result.Items.Count;
+        if (total == 0)
+        {
+            UpdateStatus("После обновления в отчёте нет коллизий.");
+            return;
+        }
+        int processed = 0;
+        logger.Info($"Clash Report read {total} rows and check fingerprints in {elapsed.ElapsedMilliseconds} ms.");
+        elapsed.Restart();
+        statusText.Text = $"Ожидание Revit · Коллизий в отчёте: {total:N0}";
+        while (processed < total)
+        {
+            // Each batch completes asynchronously after Revit takes the request.
+            processed = await ResolveBatchAsync(result, processed);
+            if (processed < 0 || !IsVisible) return;
+            importProgress.IsIndeterminate = false;
+            importProgress.Value = (double)processed / total;
+            statusText.Text = $"Поиск элементов в Revit · {processed:N0} из {total:N0} коллизий · {processed * 100L / total}%";
+        }
+        statusText.Text = "Заполнение таблицы…";
+        logger.Info($"Clash Report resolved {total} rows in {elapsed.ElapsedMilliseconds} ms.");
+        await Dispatcher.Yield(DispatcherPriority.Loaded);
+        if (!IsVisible) return;
+        ShowImportedReport(result, importPath, idProperty, fingerprints);
+    }
+
+    private Task<int> ResolveBatchAsync(ClashImportResult result, int start)
+    {
+        var completion = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Only the external event may access Revit. Return to the UI between batches.
+        if (!revitActions.Raise(() =>
+        {
+            try
+            {
+                if (!IsVisible || !ActiveModel())
+                {
+                    completion.SetResult(-1);
+                    return;
+                }
+                if (start == 0) elementResolver.Refresh(document);
+                var elapsed = Stopwatch.StartNew();
+                int next = start;
+                do
+                {
+                    ClashItem item = result.Items[next++];
+                    if (result.SharedReport == null) storage.ApplyState(modelKey, item);
+                    elementResolver.Resolve(document, item);
+                } while (next < result.Items.Count && next - start < 1000 && elapsed.ElapsedMilliseconds < 150);
+                completion.SetResult(next);
+            }
+            catch (Exception ex) { completion.SetException(ex); }
+        }))
+        {
+            UpdateStatus("Revit не принял запрос импорта. Повторите после завершения текущей операции.");
+            completion.SetResult(-1);
+        }
+        return completion.Task;
+    }
+
+    private void ShowImportedReport(ClashImportResult result, string importPath,
+        NavisworksReport.ElementIdProperty? idProperty, IReadOnlyDictionary<string, string>? fingerprints)
+    {
+        SortDescription[] sorting = CollectionViewSource.GetDefaultView(clashGrid.ItemsSource)?.SortDescriptions.Cast<SortDescription>().ToArray() ?? [];
+        string? selectedCheck = string.Equals(importPath, currentImportPath, StringComparison.OrdinalIgnoreCase)
+            ? checkFilter.SelectedItem as string : null;
+        currentImportPath = importPath;
+        sharedReport = result.SharedReport;
+        currentIdProperty = idProperty;
+        if (sharedReport != null)
+        {
+            idSourceSelector.ItemsSource = new[] { new IdSourceOption("Идентификатор элемента", null) }
+                .Concat(sharedReport.ElementIdProperties.Select(property => new IdSourceOption(
+                    $"{property.Name} ({(property.IsQuickProperty ? "быстрое свойство" : "атрибут")})", property)))
+                .ToList();
+        }
+        else idSourceSelector.ItemsSource = null;
+        idSourcePanel.Visibility = sharedReport == null ? Visibility.Collapsed : Visibility.Visible;
+        axesColumn.Visibility = levelColumn.Visibility = elevationColumn.Visibility = idSourcePanel.Visibility;
+        if (sharedReport == null)
+        {
+            columnFilters.Remove(nameof(ClashItem.GridAxes));
+            columnFilters.Remove(nameof(ClashItem.Level));
+            columnFilters.Remove(nameof(ClashItem.LevelElevation));
+        }
+        clashRows = result.Items;
+        clashGrid.ItemsSource = clashRows;
+        ICollectionView clashView = CollectionViewSource.GetDefaultView(clashRows);
+        clashView.Filter = MatchesFilter;
+        foreach (SortDescription sort in sorting) clashView.SortDescriptions.Add(sort);
+        checkFilter.ItemsSource = new[] { "Все проверки" }.Concat(clashRows.Select(i => i.CheckName)
+            .Where(n => n.Length > 0).Distinct().OrderBy(n => n)).ToList();
+        checkFilter.SelectedIndex = 0;
+        if (selectedCheck != null && checkFilter.Items.Contains(selectedCheck))
+            checkFilter.SelectedItem = selectedCheck;
+        checkFilter.IsEnabled = checkFilter.Items.Count > 1;
+        UpdateFileText();
+
+        storage.SaveProfile(ReadProfile());
+        checkFingerprints = fingerprints;
+        RefreshFilter();
+        UpdateStatus($"Загружен файл: {Path.GetFileName(importPath)}.");
+        logger.Info($"Clash Report imported {result.Items.Count} rows from '{importPath}'.");
+    }
+
+    private async System.Threading.Tasks.Task CheckForReportChangesAsync()
+    {
+        if (importing || checkingReport || sharedReport == null || checkFingerprints == null || !File.Exists(currentImportPath))
+            return;
+        checkingReport = true;
+        string path = currentImportPath;
+        IReadOnlyDictionary<string, string> previous = checkFingerprints;
         try
         {
-            ClashImportResult result = importService.Import(importPath);
-            if (result.Items.Count == 0)
-            {
-                string message = $"В файле «{Path.GetFileName(importPath)}» нет коллизий. {string.Join(" ", result.Messages)}";
-                AddReport("Импорт", string.Empty, string.Empty, "Info", message);
-                UpdateStatus(message);
+            IReadOnlyDictionary<string, string> current = await System.Threading.Tasks.Task.Run(
+                () => NavisworksReport.ReadCheckFingerprints(path));
+            if (importing || !IsVisible || !string.Equals(path, currentImportPath, StringComparison.OrdinalIgnoreCase)
+                || !ReferenceEquals(previous, checkFingerprints))
                 return;
-            }
-
-            // Save before re-reading the same report so that the new session sees these edits.
-            CommitGridEdits();
-            bool reload = sharedReport?.HasChanges == true && string.Equals(importPath, currentImportPath, StringComparison.OrdinalIgnoreCase);
-            if (!SaveBeforeLeaving()) return;
-            if (reload) result = importService.Import(importPath);
-            elementResolver.Refresh(document);
-            foreach (ClashItem item in result.Items)
-            {
-                if (result.SharedReport == null) storage.ApplyState(modelKey, item);
-                elementResolver.Resolve(document, item);
-            }
-
-            reportRows.Clear();
-            currentImportPath = importPath;
-            sharedReport = result.SharedReport;
-            clashRows = result.Items;
-            clashGrid.ItemsSource = clashRows;
-            CollectionViewSource.GetDefaultView(clashRows).Filter = MatchesFilter;
-            checkFilter.ItemsSource = new[] { "Все проверки" }.Concat(clashRows.Select(i => i.CheckName)
-                .Where(n => n.Length > 0).Distinct().OrderBy(n => n)).ToList();
-            checkFilter.SelectedIndex = 0;
-            checkFilter.IsEnabled = checkFilter.Items.Count > 1;
-            coordinateMode.Visibility = sharedReport == null ? Visibility.Collapsed : Visibility.Visible;
-            UpdateFileText();
-
-            foreach (string importMessage in result.Messages)
-            {
-                AddReport("Импорт", string.Empty, string.Empty, "Info", importMessage);
-            }
-
-            storage.SaveProfile(ReadProfile());
-            RefreshFilter();
-            UpdateStatus($"Загружен файл: {Path.GetFileName(importPath)}.");
-            logger.Info($"Clash Report imported {result.Items.Count} rows from '{importPath}'.");
+            string[] changed = previous.Keys.Union(current.Keys)
+                .Where(key => !previous.TryGetValue(key, out string? before)
+                    || !current.TryGetValue(key, out string? after) || before != after)
+                .Select(key => key.Substring(key.IndexOf(':') + 1))
+                .Distinct().ToArray();
+            if (changed.Length == 0) return;
+            checkFingerprints = current;
+            string checks = string.Join(", ", changed.Select(name => $"«{name}»"));
+            if (MessageBox.Show(this, $"Отчёт изменён. Проверки: {checks}. Обновить список?",
+                "Отчёт коллизий", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                QueueImport(path, currentIdProperty);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException or XmlException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException)
         {
-            string message = $"Не удалось импортировать файл '{Path.GetFileName(importPath)}': {exception.Message}";
-            AddReport("Импорт", string.Empty, string.Empty, "Error", message);
-            UpdateStatus(message);
-            logger.Warning(message);
-            TaskDialog("Отчёт коллизий", message);
+            logger.Warning($"Clash report change check failed: {ex.Message}");
         }
+        finally { checkingReport = false; }
     }
 
     private void SelectSelectedClashElements(bool showDialogWhenMissing)
     {
         UpdateStatus("Выбор элементов поставлен в очередь Revit.");
-        revitActions.Raise(() => SelectSelectedClashElementsInRevitContext(showDialogWhenMissing));
+        if (!revitActions.Raise(() =>
+        {
+            if (IsVisible) SelectSelectedClashElementsInRevitContext(showDialogWhenMissing);
+        })) UpdateStatus("Revit не принял запрос выбора элементов.");
     }
 
     private bool SelectSelectedClashElementsInRevitContext(bool showDialogWhenMissing)
@@ -506,14 +661,15 @@ public sealed class ClashReportWindow : TrueBimWindow
         if (!ActiveModel()) return false;
         elementResolver.Refresh(document);
         var pair = elementResolver.ResolvePair(document, item);
+        string selectionIssue = item.Message;
+        if (sharedReport != null && (!item.ElementId1.HasValue || !item.ElementId2.HasValue))
+            selectionIssue += "\n\nПроверьте поле «Источник ID элементов». Если ID хранится в быстром свойстве, выберите его вручную.";
         if (pair.Count == 0)
         {
-            string message = "Нет найденных ElementId для выбора. Проверьте исходные документы и загрузку связей. Если в отчёте есть координаты, нажмите «Показать в 3D».";
-            AddReport("Выбор", item.ClashId, item.Name, "Error", message);
-            UpdateStatus();
+            UpdateStatus("Не удалось выбрать участников коллизии.");
             if (showDialogWhenMissing)
             {
-                TaskDialog("Отчёт коллизий", message);
+                TaskDialog("Отчёт коллизий", selectionIssue);
             }
 
             return false;
@@ -522,8 +678,9 @@ public sealed class ClashReportWindow : TrueBimWindow
         try
         {
             ClashElementResolver.Select(uiDocument, pair);
+            if (pair.Count == 1 && showDialogWhenMissing)
+                TaskDialog("Отчёт коллизий", $"Выбран 1 из 2 элементов.\n\n{selectionIssue}");
             string message = $"Выбрано элементов: {pair.Count}.";
-            AddReport("Выбор", item.ClashId, item.Name, "OK", message);
             UpdateStatus(message);
             logger.Info($"Clash '{item.ClashId}' selected {pair.Count} Revit elements.");
             return true;
@@ -531,7 +688,6 @@ public sealed class ClashReportWindow : TrueBimWindow
         catch (Exception exception) when (exception is InvalidOperationException or Autodesk.Revit.Exceptions.InvalidOperationException or ArgumentException)
         {
             string message = $"Не удалось выбрать элементы: {exception.Message}";
-            AddReport("Выбор", item.ClashId, item.Name, "Error", message);
             UpdateStatus();
             logger.Warning($"Failed to select clash '{item.ClashId}': {exception.Message}");
             if (showDialogWhenMissing)
@@ -546,7 +702,10 @@ public sealed class ClashReportWindow : TrueBimWindow
     private void NavigateToSelectedClash()
     {
         UpdateStatus("Переход к коллизии поставлен в очередь Revit.");
-        revitActions.Raise(NavigateToSelectedClashInRevitContext);
+        if (!revitActions.Raise(() =>
+        {
+            if (IsVisible) NavigateToSelectedClashInRevitContext();
+        })) UpdateStatus("Revit не принял запрос перехода в 3D.");
     }
 
     private void NavigateToSelectedClashInRevitContext()
@@ -559,17 +718,7 @@ public sealed class ClashReportWindow : TrueBimWindow
         }
 
         if (!ActiveModel()) return;
-        ClashNavigationResult result = viewNavigator.Focus(uiDocument, document, item, ReadProfile(),
-            sharedReport != null && coordinateMode.SelectedIndex == 0);
-        AddReport(
-            "3D",
-            item.ClashId,
-            item.Name,
-            result.Succeeded ? "OK" : "Error",
-            string.IsNullOrWhiteSpace(result.ViewName)
-                ? result.Message
-                : $"{result.Message} Вид: {result.ViewName}, элементов: {result.SelectedElementCount}.");
-
+        ClashNavigationResult result = viewNavigator.Focus(uiDocument, document, item, ReadProfile());
         UpdateStatus(result.Message);
         if (!result.Succeeded)
         {
@@ -592,8 +741,11 @@ public sealed class ClashReportWindow : TrueBimWindow
             if (sharedReport == null) storage.SaveStates(modelKey, clashRows, ReadProfile());
             else
             {
+                bool changed = sharedReport.HasChanges;
                 sharedReport.Save();
                 storage.SaveProfile(ReadProfile());
+                if (changed && File.Exists(currentImportPath))
+                    checkFingerprints = NavisworksReport.ReadCheckFingerprints(currentImportPath);
             }
 
             if (showDialog)
@@ -636,7 +788,7 @@ public sealed class ClashReportWindow : TrueBimWindow
     {
         return ClashReportStorage.NormalizeProfile(new ClashReportProfile
         {
-            Name = profileNameInput.Text,
+            Name = storage.LoadProfile().Name,
             LastImportPath = currentImportPath,
             HighlightOnNavigate = highlightInput.IsChecked == true,
             IsolateOnNavigate = isolateInput.IsChecked == true
@@ -658,6 +810,9 @@ public sealed class ClashReportWindow : TrueBimWindow
         }
 
         if (checkFilter.SelectedIndex > 0 && !Equals(item.CheckName, checkFilter.SelectedItem)) return false;
+        foreach (var filterEntry in columnFilters)
+            if (filterEntry.Value.Count > 0 && !filterEntry.Value.Contains(ColumnValue(item, filterEntry.Key)))
+                return false;
         string filter = filterInput.Text.Trim();
         if (string.IsNullOrWhiteSpace(filter))
         {
@@ -668,7 +823,8 @@ public sealed class ClashReportWindow : TrueBimWindow
             || Contains(item.Source, filter)
             || Contains(item.Name, filter)
             || Contains(item.CheckName, filter)
-            || Contains(item.Level, filter)
+            || Contains(item.LocationText, filter)
+            || Contains(item.LevelElevationDisplay, filter)
             || Contains(ClashStatuses.RussianName(item.Status), filter)
             || Contains(item.ElementId1Text, filter)
             || Contains(item.ElementId2Text, filter)
@@ -680,6 +836,71 @@ public sealed class ClashReportWindow : TrueBimWindow
             || Contains(item.Comment, filter)
             || Contains(item.Message, filter);
     }
+
+    private void AddColumnFilter(DataGridColumn column, string key)
+    {
+        string title = column.Header?.ToString() ?? key;
+        StackPanel header = new() { Orientation = Orientation.Horizontal };
+        Button filterButton = new() { Content = "▾", Padding = new Thickness(2, 0, 2, 0), Margin = new Thickness(0, 0, 4, 0), ToolTip = "Фильтр по значениям столбца" };
+        filterButton.Click += (_, _) =>
+        {
+            ContextMenu menu = new();
+            HashSet<string> selected = columnFilters.TryGetValue(key, out HashSet<string>? values)
+                ? values : new HashSet<string>(StringComparer.Ordinal);
+            MenuItem reset = new() { Header = "Все значения", IsEnabled = selected.Count > 0 };
+            reset.Click += (_, _) => { columnFilters.Remove(key); RefreshFilter(); };
+            menu.Items.Add(reset);
+            IEnumerable<string> available = clashRows.Select(item => ColumnValue(item, key)).Distinct();
+            if (key == nameof(ClashItem.LevelElevation))
+                available = clashRows.GroupBy(row => row.LevelElevation)
+                    .OrderBy(group => group.Key).Select(group => group.First().LevelElevationDisplay);
+            else if (key is nameof(ClashItem.Distance) or nameof(ClashItem.ElementId1Text) or nameof(ClashItem.ElementId2Text))
+                available = available.OrderBy(value => double.TryParse(value, out double number) ? number : double.NegativeInfinity);
+            else if (key is nameof(ClashItem.GridAxes) or nameof(ClashItem.Level))
+                available = available.OrderBy(ClashItem.NaturalSortKey, StringComparer.CurrentCultureIgnoreCase);
+            else
+                available = available.OrderBy(value => value, StringComparer.CurrentCultureIgnoreCase);
+            foreach (string value in available)
+            {
+                string captured = value;
+                MenuItem option = new() { Header = new TextBlock { Text = value.Length == 0 ? "(пусто)" : value }, IsCheckable = true, IsChecked = selected.Contains(value), StaysOpenOnClick = true };
+                option.Click += (_, _) =>
+                {
+                    if (!columnFilters.TryGetValue(key, out HashSet<string>? filter))
+                        columnFilters[key] = filter = new HashSet<string>(StringComparer.Ordinal);
+                    if (option.IsChecked) filter.Add(captured);
+                    else filter.Remove(captured);
+                    if (filter.Count == 0) columnFilters.Remove(key);
+                    reset.IsEnabled = filter.Count > 0;
+                    RefreshFilter();
+                };
+                menu.Items.Add(option);
+            }
+            filterButton.ContextMenu = menu;
+            menu.PlacementTarget = filterButton;
+            menu.Placement = PlacementMode.Bottom;
+            menu.IsOpen = true;
+        };
+        header.Children.Add(filterButton);
+        header.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
+        column.Header = header;
+    }
+
+    private static string ColumnValue(ClashItem item, string key) => key switch
+    {
+        nameof(ClashItem.Name) => item.Name,
+        nameof(ClashItem.Status) => ClashStatuses.RussianName(item.Status),
+        nameof(ClashItem.Distance) => item.DistanceDisplay,
+        nameof(ClashItem.GridAxes) => item.GridAxes,
+        nameof(ClashItem.Level) => item.Level,
+        nameof(ClashItem.LevelElevation) => item.LevelElevationDisplay,
+        nameof(ClashItem.ElementId1Text) => item.ElementId1Text,
+        nameof(ClashItem.ElementId2Text) => item.ElementId2Text,
+        "Element1Info.Document" => item.Element1Info.Document,
+        "Element2Info.Document" => item.Element2Info.Document,
+        nameof(ClashItem.ResolvedDisplay) => item.ResolvedDisplay,
+        _ => string.Empty
+    };
 
     private void UpdateStatus(string? prefix = null)
     {
@@ -699,11 +920,6 @@ public sealed class ClashReportWindow : TrueBimWindow
         fileText.Text = string.IsNullOrWhiteSpace(currentImportPath)
             ? "Файл не выбран. Поддерживаются CSV и XML."
             : currentImportPath;
-    }
-
-    private void AddReport(string operation, string clashId, string clashName, string status, string message)
-    {
-        reportRows.Add(new ClashReportRow(operation, clashId, clashName, status, message));
     }
 
     private void CommitGridEdits()
@@ -773,6 +989,7 @@ public sealed class ClashReportWindow : TrueBimWindow
         {
             Header = header,
             Binding = new WpfBinding(bindingPath),
+            SortMemberPath = bindingPath,
             Width = width,
             IsReadOnly = true
         };
@@ -803,6 +1020,7 @@ public sealed class ClashReportWindow : TrueBimWindow
         return new DataGridComboBoxColumn
         {
             Header = "Статус",
+            SortMemberPath = nameof(ClashItem.Status),
             ItemsSource = StatusOptions.Select(status => new { Value = status, Label = ClashStatuses.RussianName(status) }).ToList(),
             DisplayMemberPath = "Label",
             SelectedValuePath = "Value",
