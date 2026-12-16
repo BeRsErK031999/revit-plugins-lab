@@ -52,6 +52,10 @@ internal sealed class PlanDetails(PlanContext plan, ViewPlan source)
         Change("Отделить план от образца", () => copy.ConvertToIndependent());
         if (id == sample.Id || copy.GetPrimaryViewId() != ElementId.InvalidElementId)
             throw new InvalidOperationException("Revit не создал независимый план.");
+        // Converting a dependent view turns on the crop outline. It is
+        // visible in Revit even though it does not appear on the sheet.
+        if (copy.CropBoxVisible != sample.CropBoxVisible)
+            Change("Повторить видимость границы подрезки", () => copy.CropBoxVisible = sample.CropBoxVisible);
         var after = Items(copy);
         IEnumerable<string> Inventory(IEnumerable<Element> items) => items.Select(e =>
             $"{e.GetType().Name}/{e.GetTypeId()}/{(e is Dimension d ? d.NumberOfSegments : 0)}").OrderBy(x => x);
