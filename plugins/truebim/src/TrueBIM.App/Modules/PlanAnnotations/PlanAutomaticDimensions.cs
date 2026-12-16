@@ -246,7 +246,9 @@ internal sealed partial class PlanDimensions
         return null;
     }
 
-    private void CrossWalls()
+    private readonly HashSet<ElementId> measuredWalls = [];
+
+    private void CrossWalls(bool firstPass)
     {
         foreach (bool horizontal in new[] { true, false })
         {
@@ -254,12 +256,15 @@ internal sealed partial class PlanDimensions
             var pending = walls.Where(r => mainWalls.Contains(r.Wall.Id))
                 .OrderByDescending(r => withOpenings.Contains(r.Wall.Id))
                 .ThenByDescending(r => r.Max - r.Min).ToList();
-            var done = new HashSet<ElementId>();
+            var done = measuredWalls;
             var missing = new List<ElementId>();
             var untied = new List<ElementId>();
             foreach (var run in pending)
             {
                 if (done.Contains(run.Wall.Id)) continue;
+                bool atOpening = withOpenings.Contains(run.Wall.Id) ||
+                    OppositeReturn(run, (run.Min + run.Max) / 2) != null;
+                if (firstPass != atOpening) continue;
                 bool SolidAt(Run r, double position)
                 {
                     if (position <= r.Min + Tolerance || position >= r.Max - Tolerance) return false;
@@ -315,7 +320,7 @@ internal sealed partial class PlanDimensions
                     missing.Add(run.Wall.Id);
                     continue;
                 }
-                var sections = new[] { 0.5, 0.25, 0.75, 0.125, 0.875, 0.375, 0.625, 0.06, 0.94 }
+                var sections = new[] { 0.5, 0.25, 0.75, 0.125, 0.875, 0.375, 0.625, 0.06, 0.94, 0.2, 0.8, 0.3, 0.7 }
                     .Select(t => run.Min + (run.Max - run.Min) * t).Where(x => SolidAt(run, x)).ToList();
                 var opposite = OppositeReturn(run, cross);
                 if (opposite != null && (best.Count > 3 || !best.Any(s => Math.Abs(s.Value - opposite.Value) <= Tolerance)))
@@ -338,7 +343,10 @@ internal sealed partial class PlanDimensions
                 if (Create(best, horizontal, cross, $"Толщина и привязка · стена {run.Wall.Id}", cross,
                     sections: sections.Where(SectionFits).ToList()))
                 {
-                    foreach (var station in best) done.Add(station.Reference.ElementId);
+                    // The single face used as a datum does not give the
+                    // thickness of that wall. Only retire complete pairs.
+                    foreach (var pair in best.GroupBy(s => s.Reference.ElementId).Where(g => g.Count() >= 2))
+                        done.Add(pair.Key);
                     continue;
                 }
                 bool SectionFits(double x) => walls.Where(w => best.Any(s => s.Reference.ElementId == w.Wall.Id))

@@ -91,7 +91,7 @@ internal sealed class PlanContext
         foreach (var note in new FilteredElementCollector(Document, view.Id).OfClass(typeof(TextNote))) Reserve(note);
         foreach (var host in Visible.Where(e => e is Wall or FamilyInstance))
         {
-            if (host is FamilyInstance && CategoryOf(host) is BuiltInCategory.OST_Doors or BuiltInCategory.OST_GenericModel
+            if (host is FamilyInstance && CategoryOf(host) is BuiltInCategory.OST_Doors or BuiltInCategory.OST_GenericModel or BuiltInCategory.OST_Windows
                 && ReserveSymbol(host)) continue;
             if (Bounds(host) is { } box) Layout.Obstacle(box);
         }

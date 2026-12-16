@@ -67,8 +67,9 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         }
         if (settings.WallChains)
         {
+            CrossWalls(firstPass: true);
             beforeSections?.Invoke();
-            CrossWalls();
+            CrossWalls(firstPass: false);
         }
     }
 

@@ -135,6 +135,64 @@ public sealed class PlanLayout(double paper)
         yield return centre.Shift(-x, -y);
     }
 
+    public (PlanPoint Head, PlanPoint End)? OpeningShelf(PlanBox hole, PlanBox relative, bool fine = false)
+    {
+        var centre = new PlanPoint((hole.Left + hole.Right) / 2, (hole.Bottom + hole.Top) / 2);
+        var ends = new Dictionary<PlanPoint, PlanPoint>();
+        bool Fits(PlanPoint point)
+        {
+            var box = relative.Shift(point.X, point.Y);
+            foreach (var end in OpeningEnds(hole, point))
+            {
+                if (!ShelfBend(end, point, box).HasValue) continue;
+                ends[point] = end;
+                return true;
+            }
+            return false;
+        }
+        var head = FindNear(centre, relative, false, Fits, 28, null, false);
+        if (head == null && fine) head = FindNear(centre, relative, false, Fits, 30, null, false, true);
+        return head.HasValue ? (head.Value, ends[head.Value]) : null;
+    }
+
+    // A neighbouring shelf can use up the only route out of a busy shaft.
+    // Try the blocked openings first on the next pass. Simulate only the
+    // layout, without changing any elements or leaving occupied space behind.
+    public int[] OpeningOrder(IReadOnlyList<(PlanBox Hole, PlanBox Label)> items)
+    {
+        var order = Enumerable.Range(0, items.Count).ToArray();
+        var best = order;
+        int missed = items.Count;
+        int boxesBefore = occupied.Count, linesBefore = lines.Count, leadersBefore = leaders.Count;
+        for (int pass = 0; pass < 4; pass++)
+        {
+            var blocked = new HashSet<int>();
+            try
+            {
+                foreach (int i in order)
+                {
+                    var (hole, label) = items[i];
+                    if (OpeningShelf(hole, label) is not { } route) { blocked.Add(i); continue; }
+                    var box = label.Shift(route.Head.X, route.Head.Y);
+                    var bend = ShelfBend(route.End, route.Head, box)!.Value;
+                    Reserve(box);
+                    Leader(route.End, bend);
+                    Leader(bend, route.Head);
+                }
+            }
+            finally
+            {
+                occupied.RemoveRange(boxesBefore, occupied.Count - boxesBefore);
+                lines.RemoveRange(linesBefore, lines.Count - linesBefore);
+                leaders.RemoveRange(leadersBefore, leaders.Count - leadersBefore);
+            }
+            if (blocked.Count < missed) { best = order; missed = blocked.Count; }
+            if (missed == 0) break;
+            order = order.OrderByDescending(blocked.Contains).ToArray();
+        }
+        return best;
+    }
+
     public PlanPoint? FindShelf(PlanPoint centre, PlanBox relative, PlanPoint start)
     {
         // Search the next millimetre before moving a shelf to another room.

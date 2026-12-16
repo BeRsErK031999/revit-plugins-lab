@@ -6,6 +6,32 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Fact]
+    public void TrialShelfRoutingDoesNotReserveGhostLabelsOrLeaders()
+    {
+        var layout = new PlanLayout(1);
+        var hole = new PlanBox(-1, -1, 1, 1);
+        var label = new PlanBox(-3, -1, 3, 4);
+        layout.Obstacle(hole);
+        var first = layout.OpeningShelf(hole, label);
+        Assert.NotNull(first);
+        var order = layout.OpeningOrder([(hole, label), (hole.Shift(2, 1), label)]);
+        Assert.Equal(new[] { 0, 1 }, order.OrderBy(i => i));
+        Assert.Equal(first, layout.OpeningShelf(hole, label));
+        Assert.False(layout.Free(hole));
+    }
+
+    [Fact]
+    public void HalfMillimetreSearchKeepsANumberInsideANarrowGap()
+    {
+        var layout = new PlanLayout(1);
+        layout.Obstacle(new(-10, -10, 10, -3.8));
+        layout.Obstacle(new(-10, 4.8, 10, 10));
+        var label = PlanBox.Around(default, 8, 8);
+        Assert.Null(layout.FindNear(default, label, false, _ => true, 2));
+        Assert.Equal(new PlanPoint(0, 0.5), layout.FindNear(default, label, false, _ => true, 2, fine: true));
+    }
+
+    [Fact]
     public void PrintedElevationExtendsAboveOriginAndMustClearDrain()
     {
         var frame = PlanLayout.ElevationFrame(1);

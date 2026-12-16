@@ -106,6 +106,24 @@ internal sealed class PlanMarks(PlanContext plan)
         Arrange(pending);
     }
 
+    private PlanBox OpeningBox(IndependentTag independent, PlanBox relative)
+    {
+        // In some "with shelf" families the invisible vertical reference lines
+        // extend well beyond the printed label. Always cover the printed width.
+        var half = Math.Max(2.5, independent.TagText.TrimEnd('-').Length * 0.85) * plan.Paper;
+        relative = new(Math.Min(relative.Left, -half), relative.Bottom, Math.Max(relative.Right, half), relative.Top);
+        // The standard shelf has 12 mm of invisible vertical geometry.
+        // Its number prints above the shelf. Keep full bounds for any
+        // other family, footprint or multiline label.
+        var type = (FamilySymbol)Doc.GetElement(independent.GetTypeId());
+        if (type.Name == "(С полкой) Марка" &&
+            type.FamilyName is "(Марка) Отверстие" or "(Марка) Обобщенная модель" &&
+            Math.Abs(relative.Bottom / plan.Paper + 6) < 0.01 && Math.Abs(relative.Top / plan.Paper - 6) < 0.01 &&
+            independent.TagText.TrimEnd('-').All(char.IsDigit))
+            relative = new(relative.Left, -1.2 * plan.Paper, relative.Right, 4.2 * plan.Paper);
+        return relative;
+    }
+
     private void Arrange(List<Pending> items)
     {
         if (items.Count == 0) return;
@@ -116,11 +134,28 @@ internal sealed class PlanMarks(PlanContext plan)
         var rejected = new List<ElementId>();
         var pairs = measured.Where(x => x.Item.Cover != null && x.Bounds != null)
             .ToDictionary(x => x.Item.Cover!.Room.Id);
+        var ratings = measured.Where(x => x.Item.Role == PlanRole.FireRating && x.Bounds != null)
+            .ToDictionary(x => x.Item.Host.Id);
         var reserved = new Dictionary<ElementId, PlanPoint>();
         // Large apartment frames have few possible locations. Fit them
         // before filling the room with the two smaller symbols.
-        foreach (var (item, bounds) in measured.OrderByDescending(x => x.Item.Role == PlanRole.Apartment)
-            .ThenByDescending(x => x.Item.Role == PlanRole.SlabOpening))
+        var ordered = measured.OrderByDescending(x => x.Item.Role == PlanRole.Apartment)
+            .ThenByDescending(x => x.Item.Role == PlanRole.SlabOpening).ToList();
+#if REVIT2022_OR_GREATER
+        if (ordered.Count > 1 && ordered.All(x => x.Bounds.HasValue && x.Item.Tag is IndependentTag &&
+            x.Item.Role is PlanRole.Opening or PlanRole.SlabOpening && plan.Bounds(x.Item.Host).HasValue))
+        {
+            var shelves = ordered.Select(x =>
+            {
+                var tag = (IndependentTag)x.Item.Tag;
+                var head = plan.Project(tag.TagHeadPosition);
+                var label = OpeningBox(tag, x.Bounds!.Value.Shift(-head.X, -head.Y));
+                return (plan.Bounds(x.Item.Host)!.Value, label);
+            }).ToArray();
+            ordered = plan.Layout.OpeningOrder(shelves).Select(i => ordered[i]).ToList();
+        }
+#endif
+        foreach (var (item, bounds) in ordered)
         {
             var centre = plan.Project(item.Anchor);
             var room = item.Host as Room;
@@ -159,21 +194,7 @@ internal sealed class PlanMarks(PlanContext plan)
                 }
             }
             if (item.Tag is IndependentTag independent && item.Role is PlanRole.Opening or PlanRole.SlabOpening)
-            {
-                // In some "with shelf" families the invisible vertical reference lines
-                // extend well beyond the printed label. Always cover the printed width.
-                var half = Math.Max(2.5, independent.TagText.TrimEnd('-').Length * 0.85) * plan.Paper;
-                relative = new(Math.Min(relative.Left, -half), relative.Bottom, Math.Max(relative.Right, half), relative.Top);
-                // The standard shelf has 12 mm of invisible vertical geometry.
-                // Its number prints above the shelf. Keep full bounds for any
-                // other family, footprint or multiline label.
-                var type = (FamilySymbol)Doc.GetElement(item.Tag.GetTypeId());
-                if (type.Name == "(С полкой) Марка" &&
-                    type.FamilyName is "(Марка) Отверстие" or "(Марка) Обобщенная модель" &&
-                    Math.Abs(relative.Bottom / plan.Paper + 6) < 0.01 && Math.Abs(relative.Top / plan.Paper - 6) < 0.01 &&
-                    independent.TagText.TrimEnd('-').All(char.IsDigit))
-                    relative = new(relative.Left, -1.2 * plan.Paper, relative.Right, 4.2 * plan.Paper);
-            }
+                relative = OpeningBox(independent, relative);
             var routed = item.Tag is IndependentTag && item.Role is PlanRole.Opening or PlanRole.SlabOpening;
             var start = centre;
             if (routed && plan.Bounds(item.Host) is { } hostBox)
@@ -229,14 +250,33 @@ internal sealed class PlanMarks(PlanContext plan)
                     else point = plan.Layout.FindNear(centre, relative, false, p => covers.Contains(roomCover, p), 24, fine: true);
                 }
             }
-            if (item.Cover != null && reserved.TryGetValue(item.Tag.Id, out var place)) point = place;
+            if (item.Role == PlanRole.Door && ratings.TryGetValue(item.Host.Id, out var rating))
+            {
+                var vertical = Vertical(item.Host);
+                var tagHead = plan.Project(((IndependentTag)rating.Item.Tag).TagHeadPosition);
+                var text = rating.Bounds!.Value.Shift(-tagHead.X, -tagHead.Y);
+                var gap = 0.75 * plan.Paper;
+                var dx = vertical ? (relative.Right - text.Left + gap) / 2 : 0;
+                var dy = vertical ? 0 : (relative.Top - text.Bottom + gap) / 2;
+                var first = relative.Shift(-dx, -dy);
+                var second = text.Shift(dx, dy);
+                var both = new PlanBox(Math.Min(first.Left, second.Left), Math.Min(first.Bottom, second.Bottom),
+                    Math.Max(first.Right, second.Right), Math.Max(first.Top, second.Top));
+                var pair = plan.Layout.FindNear(centre, both, vertical, Inside, 14, preferred, false, fine: true);
+                if (pair.HasValue)
+                {
+                    point = pair.Value.Shift(-dx, -dy);
+                    pairedPosition = (rating.Item.Tag.Id, pair.Value.Shift(dx, dy), second.Shift(pair.Value.X, pair.Value.Y));
+                }
+            }
+            if (reserved.TryGetValue(item.Tag.Id, out var place)) point = place;
             if (item.Cover != null && point == null)
             {
                 var below = centre.Shift(0, -9 * plan.Paper);
                 if (plan.Layout.Free(relative.Shift(below.X, below.Y).Expand(0.55 * plan.Paper)) && Inside(below))
                     point = below;
             }
-            if (door || facade)
+            if (point == null && (door || facade))
                 point = plan.Layout.FindNear(centre, relative, Vertical(item.Host), p => Inside(p) &&
                     (preferred == null || preferred(p)), door ? 14 : 16, null, false) ??
                     plan.Layout.FindNear(centre, relative, Vertical(item.Host), Inside, door ? 14 : 16, preferred, false);
@@ -248,22 +288,10 @@ internal sealed class PlanMarks(PlanContext plan)
             bool freeEnd = false;
             if (routed && plan.Bounds(item.Host) is { } hole)
             {
-                var ends = new Dictionary<PlanPoint, PlanPoint>();
-                bool Fits(PlanPoint p)
+                if (plan.Layout.OpeningShelf(hole, relative, fine: true) is { } route)
                 {
-                    var box = relative.Shift(p.X, p.Y);
-                    foreach (var q in PlanLayout.OpeningEnds(hole, p))
-                    {
-                        if (!plan.Layout.ShelfBend(q, p, box).HasValue) continue;
-                        ends[p] = q;
-                        return true;
-                    }
-                    return false;
-                }
-                point = plan.Layout.FindNear(centre, relative, false, Fits, 28, null, false);
-                if (point is { } chosen)
-                {
-                    start = ends[chosen];
+                    point = route.Head;
+                    start = route.End;
                     freeEnd = true;
                 }
             }
