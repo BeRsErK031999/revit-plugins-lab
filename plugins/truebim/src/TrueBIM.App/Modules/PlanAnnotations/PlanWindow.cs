@@ -28,6 +28,14 @@ internal sealed class PlanWindow : Window
     private readonly CheckBox selected = new();
     private readonly CheckBox everyFloor = new() { Content = "Отметка на каждом полу, в том числе на одинаковой высоте" };
     private readonly CheckBox repeatDimensions = new() { Content = "Повторить линейные размеры образца на том же уровне" };
+    private readonly CheckBox details = new() { Content = "Перенести также текст, линии, области и узлы на чистый план" };
+    private readonly CheckBox revisions = new() { Content = "Включить неутверждённые облака изменений и их марки" };
+    private readonly CheckBox separate = new()
+    {
+        Content = "Создать новый независимый план со всем оформлением образца",
+        ToolTip = "Сохраняет графику линий и положение узлов. Текущий план останется без изменений."
+    };
+    public bool Separate => separate.Visibility == System.Windows.Visibility.Visible && separate.IsChecked == true;
     private readonly CheckBox grids = new() { Content = "Шаги осей и общий габарит", IsChecked = true };
     private readonly CheckBox walls = new() { Content = "Стены, привязки и проёмы" };
     private readonly CheckBox pick = new() { Content = "Внутренняя цепочка по трём точкам" };
@@ -60,13 +68,22 @@ internal sealed class PlanWindow : Window
         sample.Items.Add("Расставить по правилам");
         foreach (var p in samples) sample.Items.Add(p.Name);
         sample.SelectedIndex = 0;
+        var clean = PlanDetails.CanTransfer(view);
+        revisions.ToolTip = "Revit может предупредить о повторяющихся марках. Утверждённые облака не переносятся.";
         void ChangeSource()
         {
             rules.Visibility = sample.SelectedIndex == 0 ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
             bool sameLevel = sample.SelectedIndex > 0 && samples[sample.SelectedIndex - 1].GenLevel?.Id == view.GenLevel.Id &&
                 selected.IsChecked != true;
+            separate.IsChecked = false;
+            separate.Visibility = sameLevel && samples[sample.SelectedIndex - 1].CanViewBeDuplicated(ViewDuplicateOption.AsDependent)
+                ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
             repeatDimensions.Visibility = sameLevel ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
             repeatDimensions.IsChecked = sameLevel;
+            details.Visibility = sameLevel && clean ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+            details.IsChecked = false;
+            revisions.IsChecked = false;
+            revisions.Visibility = System.Windows.Visibility.Collapsed;
         }
         sample.SelectionChanged += (_, _) => ChangeSource();
         selected.Checked += (_, _) => ChangeSource();
@@ -98,8 +115,8 @@ internal sealed class PlanWindow : Window
         var bar = TrueBimUi.CreateCommandBar(mode, selected, clear);
         var body = new StackPanel();
         var tags = new StackPanel();
-        tags.Children.Add(TrueBimUi.CreateCommandBar(Label("Расстановка марок"), sample));
-        tags.Children.Add(Label("Образец того же масштаба и поворота переносит марки и отметки по совпавшим элементам в плане."));
+        tags.Children.Add(TrueBimUi.CreateCommandBar(Label("Оформление"), sample));
+        tags.Children.Add(Label("Для повторения ручной расстановки выберите готовый вид того же уровня. Для нового плана оставьте правила."));
         tags.Children.Add(rules);
         rules.Children.Add(Label("Фильтр по семейству или типу. Варианты через |, исключения с !. Пустое поле охватывает все типы."));
         foreach (var rule in PlanRules.All) AddRow(rule, types);
@@ -128,19 +145,43 @@ internal sealed class PlanWindow : Window
         chains.Children.Add(facadeRow);
         chains.Children.Add(TrueBimUi.CreateCommandBar(pick, Label("Начало, конец и положение линии размера")));
         chains.Children.Add(TrueBimUi.CreateCommandBar(dimensionType, Label("Отступ, мм"), offset, Label("Шаг, мм"), spacing));
-        chains.Children.Add(Label("Отступ и шаг заданы на бумаге. От фасада наружу идут проёмы, шаги осей, общий размер."));
+        chains.Children.Add(Label("Отступ от фасада и шаг между рядами заданы в мм на бумаге. Если числа пересекаются, ряд сдвигается наружу."));
         var chainPanel = new StackPanel();
         chainPanel.Children.Add(repeatDimensions);
+        chainPanel.Children.Add(details);
+        chainPanel.Children.Add(revisions);
+        details.Checked += (_, _) => revisions.Visibility = System.Windows.Visibility.Visible;
+        details.Unchecked += (_, _) =>
+        {
+            revisions.IsChecked = false;
+            revisions.Visibility = System.Windows.Visibility.Collapsed;
+        };
+        details.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding("IsChecked") { Source = repeatDimensions });
+        repeatDimensions.Unchecked += (_, _) => details.IsChecked = false;
         chainPanel.Children.Add(chains);
         repeatDimensions.Checked += (_, _) => chains.IsEnabled = false;
         repeatDimensions.Unchecked += (_, _) => chains.IsEnabled = true;
         ChangeSource();
         var chainCard = TrueBimUi.CreateSectionCard("Размерные цепочки", chainPanel);
+        var apply = TrueBimUi.CreatePrimaryButton("Показать на плане", TrueBimIcon.Preview, (_, _) => Accept());
+        var previewContent = apply.Content;
+        tags.Children.Add(separate);
+        separate.Checked += (_, _) =>
+        {
+            repeatDimensions.IsChecked = true;
+            details.IsChecked = false;
+            chainCard.Visibility = System.Windows.Visibility.Collapsed;
+            apply.Content = "Создать отдельный план";
+        };
+        separate.Unchecked += (_, _) =>
+        {
+            chainCard.Visibility = System.Windows.Visibility.Visible;
+            apply.Content = previewContent;
+        };
         chainCard.Margin = new Thickness(0, 10, 0, 0);
         body.Children.Add(chainCard);
         var cancel = TrueBimUi.CreateSecondaryButton("Отмена", TrueBimIcon.Close);
         cancel.IsCancel = true;
-        var apply = TrueBimUi.CreatePrimaryButton("Показать на плане", TrueBimIcon.Preview, (_, _) => Accept());
         apply.IsDefault = true;
         var footer = TrueBimUi.CreateFooter(message, cancel, apply);
         Content = TrueBimUi.CreateWindowShell(header, bar,
@@ -183,6 +224,12 @@ internal sealed class PlanWindow : Window
                 : PlanContext.CategoryOf(t) == rule.Tag)
             .Select(t => new Option(t)).OrderBy(t => t.ToString()).ToList();
         var enabled = new CheckBox { Content = rule.Title, IsEnabled = matches.Count > 0, VerticalAlignment = VerticalAlignment.Center };
+        if (rule.Role == PlanRole.Floor)
+            enabled.ToolTip = rule.Host == BuiltInCategory.OST_Floors
+                ? "Марка читается с перекрытия. Если один пол проходит через несколько помещений, в каждом будет своя марка."
+                : "Тип пола записан в параметрах помещения. Используйте семейство марки помещения, которое читает этот параметр.";
+        if (rule.Role == PlanRole.Elevation)
+            enabled.ToolTip = "Отметки полов в МОП и лестничных площадок. Учитываются и скрытые на плане помещения этого этажа.";
         var combo = new ComboBox { Margin = new Thickness(0, 0, 8, 0), IsEnabled = enabled.IsEnabled };
         if (matches.Count == 0) combo.Items.Add("Нет загруженных типов");
         else combo.ItemsSource = matches;
@@ -264,9 +311,11 @@ internal sealed class PlanWindow : Window
             message.Text = "Укажите отступ и шаг от 1 до 100 мм целыми числами.";
             return;
         }
+        var transfer = copy && details.Visibility == System.Windows.Visibility.Visible && details.IsChecked == true;
         Settings = new(choices, apartment.Text, selected.IsChecked == true, !copy && grids.IsChecked == true,
             !copy && walls.IsChecked == true, !copy && pick.IsChecked == true, (dimensionType.SelectedItem as Option)?.Type as DimensionType,
-            first, step, source, copy, everyFloor.IsChecked == true, facade.Text.Trim());
+            first, step, source, copy, everyFloor.IsChecked == true, facade.Text.Trim(),
+            transfer, transfer && revisions.IsChecked == true);
         DialogResult = true;
     }
 }

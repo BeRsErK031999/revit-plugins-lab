@@ -39,7 +39,8 @@ internal sealed record TagChoice(PlanRule Rule, ElementType Type, string Filter)
 
 internal sealed record PlanSettings(List<TagChoice> Choices, string ApartmentParameter,
     bool SelectionOnly, bool Grids, bool WallChains, bool PickChain, DimensionType? DimensionType,
-    double Offset, double Spacing, ViewPlan? Sample, bool RepeatDimensions, bool EveryFloor, string FacadeFilter);
+    double Offset, double Spacing, ViewPlan? Sample, bool RepeatDimensions, bool EveryFloor, string FacadeFilter,
+    bool Details = false, bool Revisions = false);
 
 internal static class PlanRules
 {

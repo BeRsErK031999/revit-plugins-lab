@@ -5,6 +5,86 @@ namespace TrueBIM.App.Tests;
 
 public sealed class PlanAnnotationLayoutTests
 {
+    [Fact]
+    public void PrintedElevationExtendsAboveOriginAndMustClearDrain()
+    {
+        var frame = PlanLayout.ElevationFrame(1);
+        Assert.Equal(new PlanBox(-6, 0, 6, 5), frame);
+        var layout = new PlanLayout(1);
+        layout.Obstacle(new(2, 3, 4, 5));
+        Assert.False(layout.Free(frame));
+        Assert.True(layout.Free(frame.Shift(0, -3)));
+    }
+
+    [Fact]
+    public void OpeningEndStaysInsideAndCanEscapeBlockedCentre()
+    {
+        var hole = new PlanBox(2, 3, 6, 7);
+        var head = new PlanPoint(10, 12);
+        var ends = PlanLayout.OpeningEnds(hole, head).ToArray();
+        Assert.Equal(new PlanPoint(4, 5), ends[0]);
+        Assert.Equal(9, ends.Distinct().Count());
+        Assert.All(ends, p => Assert.True(p.X > hole.Left && p.X < hole.Right && p.Y > hole.Bottom && p.Y < hole.Top));
+        var layout = new PlanLayout(1);
+        layout.Dimension(new(3.9, 0, 4.1, 8));
+        Assert.False(layout.LeaderFits(ends[0], head));
+        Assert.True(layout.LeaderFits(ends[1], head));
+    }
+
+    [Fact]
+    public void ThroughDimensionMayOnlyCrossPerpendicularLineAwayFromTicksAndText()
+    {
+        var layout = new PlanLayout(1);
+        layout.Dimension(new(0, -0.18, 30, 0.18), mainLine: true);
+        var across = new PlanBox(10, -8, 10.36, 8);
+        Assert.False(layout.CanDraw(across));
+        Assert.True(layout.CanDraw(across, through: true));
+        Assert.False(layout.CanDraw(across.Shift(-9, 0), through: true));
+        Assert.False(layout.CanDraw(new(3, -0.18, 10, 0.18), through: true));
+        layout.Reserve(new(8, 0, 12, 4));
+        Assert.False(layout.CanDraw(across, through: true));
+        layout.Dimension(new(0, 3, 30, 3.36));
+        Assert.False(layout.CanDraw(across.Shift(5, 0), through: true));
+    }
+
+    [Theory]
+    [InlineData("(Несущая колонна)_Бетон B25 F100 W4_820x250 мм", true)]
+    [InlineData("(Несущая стена)_Бетон В30_250 мм", true)]
+    [InlineData("(Перегородка)_Пенобетон B10", false)]
+    [InlineData("(Несущая стена)_Кирпич силикатный-250 мм", false)]
+    public void StructuralConcreteRequiresMaterialAndCategory(string name, bool expected) =>
+        Assert.Equal(expected, PlanLayout.IsMonolithic(name));
+
+    [Fact]
+    public void AdjacentPositionBeatsDistantPointOnSameSide()
+    {
+        var layout = new PlanLayout(1);
+        layout.Obstacle(new(-10, -2, 10, 2));
+        var bounds = PlanBox.Around(default, 5, 2);
+        var p = layout.FindNear(default, bounds, false, _ => true, 12, a => a.Y < 0);
+        Assert.Equal(new PlanPoint(0, -4), p);
+    }
+
+    [Fact]
+    public void FineSearchKeepsFloorLabelInItsOwnNarrowRoom()
+    {
+        var layout = new PlanLayout(1);
+        var bounds = PlanBox.Around(default, 2, 2);
+        bool Inside(PlanPoint p) => p.X > 1.8 && p.X < 2.2 && Math.Abs(p.Y) < 0.1;
+        Assert.Equal(new PlanPoint(2, 0), layout.FindNear(default, bounds, false, Inside, 12));
+        Assert.Null(layout.FindNear(default, bounds, true, Inside, 1));
+    }
+
+    [Fact]
+    public void AGridAloneDoesNotForceACentredDimensionOutsideTheSegment()
+    {
+        var layout = new PlanLayout(1);
+        layout.Grid(new(5.9, -3, 6.1, 4));
+        var lane = new DimensionLane(true, 0, 1);
+        Assert.True(lane.Fit(layout, new[] { 0d, 12 }, 0, new[] { 5d }, 3, false));
+        Assert.Equal(new PlanPoint(6, 0), Assert.Single(lane.Labels).Anchor);
+    }
+
     [Theory]
     [InlineData("(Проем) Дверь", "двер|door|!проем", false)]
     [InlineData("(Дверь) СтальПожар", "двер|door|!проем", true)]

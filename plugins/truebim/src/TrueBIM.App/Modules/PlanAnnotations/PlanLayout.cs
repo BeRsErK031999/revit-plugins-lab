@@ -32,20 +32,34 @@ public sealed class PlanLayout(double paper)
     private readonly List<PlanBox> model = [];
     private readonly List<PlanBox> lines = [];
     private readonly List<PlanBox> dimensions = [];
+    private readonly HashSet<PlanBox> mainLines = [];
     private readonly List<(PlanPoint From, PlanPoint To)> boundaries = [];
     private readonly List<(PlanPoint From, PlanPoint To)> leaders = [];
 
     public void Reserve(PlanBox box) => occupied.Add(box);
+    public static PlanBox ElevationFrame(double paper) => new(-6 * paper, 0, 6 * paper, 5 * paper);
     public void Obstacle(PlanBox box) => model.Add(box);
     public void Stroke(PlanBox box) => lines.Add(box);
-    public void Dimension(PlanBox line)
+    public void Dimension(PlanBox line, bool mainLine = false)
     {
         dimensions.Add(line);
+        if (mainLine) mainLines.Add(line);
         Stroke(line);
     }
 
-    public bool CanDraw(PlanBox line) => Clear(line) && !dimensions.Any(line.Intersects)
+    public bool CanDraw(PlanBox line, bool through = false) => Clear(line) &&
+        !dimensions.Any(d => line.Intersects(d) && !(through && mainLines.Contains(d) && CrossesMiddle(line, d)))
         && !leaders.Any(l => Crosses(l.From, l.To, line));
+
+    // Two perpendicular through dimensions can cross in open space, as
+    // long as neither the labels, leaders, tick ends nor witnesses touch.
+    private bool CrossesMiddle(PlanBox a, PlanBox b)
+    {
+        if (a.Right - a.Left < a.Top - a.Bottom) (a, b) = (b, a);
+        var gap = 2 * paper;
+        return b.Left > a.Left + gap && b.Right < a.Right - gap &&
+               a.Bottom > b.Bottom + gap && a.Top < b.Top - gap;
+    }
 
     private readonly List<PlanBox> grids = [];
     public void Grid(PlanBox line) => grids.Add(line);
@@ -105,14 +119,30 @@ public sealed class PlanLayout(double paper)
         return null;
     }
 
+    public static IEnumerable<PlanPoint> OpeningEnds(PlanBox hole, PlanPoint head)
+    {
+        var centre = new PlanPoint((hole.Left + hole.Right) / 2, (hole.Bottom + hole.Top) / 2);
+        yield return centre;
+        var x = (head.X < centre.X ? -0.38 : 0.38) * (hole.Right - hole.Left);
+        var y = (head.Y < centre.Y ? -0.38 : 0.38) * (hole.Top - hole.Bottom);
+        yield return centre.Shift(x, y);
+        yield return centre.Shift(x, 0);
+        yield return centre.Shift(0, y);
+        yield return centre.Shift(-x, y);
+        yield return centre.Shift(x, -y);
+        yield return centre.Shift(-x, 0);
+        yield return centre.Shift(0, -y);
+        yield return centre.Shift(-x, -y);
+    }
+
     public PlanPoint? FindShelf(PlanPoint centre, PlanBox relative, PlanPoint start)
     {
-        // Try the usual aligned positions first, then fill the gaps at 1 mm.
+        // Search the next millimetre before moving a shelf to another room.
         bool Fits(PlanPoint p) => ShelfBend(start, p, relative.Shift(p.X, p.Y)).HasValue;
-        var simple = Find(centre, relative, false, false, Fits);
-        if (simple.HasValue) return simple;
+        var close = FindNear(centre, relative, false, Fits, 14, null, false);
+        if (close.HasValue) return close;
         var signs = new[] { -1, 1 };
-        for (int radius = 4; radius <= 30; radius++)
+        for (int radius = 15; radius <= 30; radius++)
         {
             for (int i = -radius; i <= radius; i++)
             {
@@ -169,7 +199,44 @@ public sealed class PlanLayout(double paper)
     }
 
     public static bool IsMonolithic(string name) =>
-        MatchesFilter(name, "монолит|железобетон|ж/б|cast-in-place|cast in place|monolithic");
+        MatchesFilter(name, "монолит|железобетон|ж/б|cast-in-place|cast in place|monolithic") ||
+        MatchesFilter(name, "несущая стена|несущая колонна|несущий пилон|structural column") &&
+        MatchesFilter(name, "бетон b|бетон в|concrete");
+
+    // Keep an aligned label near the element. Grid avoidance is a local
+    // preference: it must not push an otherwise clear mark across a room.
+    public PlanPoint? FindNear(PlanPoint origin, PlanBox relative, bool vertical, Func<PlanPoint, bool> inside,
+        int limit, Func<PlanPoint, bool>? preferred = null, bool tryCentre = true, bool fine = false)
+    {
+        PlanPoint? best = null;
+        var step = fine ? 0.5 : 1;
+        double cost = double.PositiveInfinity;
+        void Consider(double along, double across)
+        {
+            double distance = Math.Sqrt(along * along + across * across) + Math.Abs(along) * 0.18;
+            if (distance >= cost) return;
+            var p = origin.Shift((vertical ? across : along) * paper, (vertical ? along : across) * paper);
+            var box = relative.Shift(p.X, p.Y).Expand((fine ? 0.2 : 0.35) * paper);
+            if (preferred != null && !preferred(p)) distance += 5;
+            if (OverGrid(box)) distance += 1.5;
+            if (distance >= cost || !Free(box) || !inside(p)) return;
+            best = p;
+            cost = distance;
+        }
+        if (tryCentre) Consider(0, 0);
+        for (double r = step; r <= limit && r < cost; r += step)
+        {
+            for (double i = -r; i <= r; i += step)
+            {
+                Consider(i, r);
+                Consider(i, -r);
+                if (Math.Abs(i) == r) continue;
+                Consider(r, i);
+                Consider(-r, i);
+            }
+        }
+        return best;
+    }
 
     public static bool MatchesFilter(string name, string filter)
     {
@@ -272,12 +339,12 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
 
     public void Reserve(PlanLayout layout)
     {
-        foreach (var line in Lines) layout.Dimension(line);
+        for (int i = 0; i < Lines.Count; i++) layout.Dimension(Lines[i], i == 0);
         foreach (var label in Labels) layout.Reserve(label.Bounds.Expand(0.35 * paper));
     }
 
     public bool Fit(PlanLayout layout, IReadOnlyList<double> stations, double wallAxis,
-        IReadOnlyList<double> widths, double height, bool witnesses)
+        IReadOnlyList<double> widths, double height, bool witnesses, bool through = false)
     {
         AddLine(Point(stations[0], axis), Point(stations[stations.Count - 1], axis));
         if (witnesses && Math.Abs(axis - wallAxis) > 1e-8)
@@ -287,7 +354,7 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
             var start = wallAxis + Math.Sign(axis - wallAxis) * Math.Min(0.5 * paper, Math.Abs(axis - wallAxis));
             foreach (var s in stations) AddLine(Point(s, start), Point(s, axis));
         }
-        if (Lines.Any(line => !layout.CanDraw(line))) return false;
+        if (!layout.CanDraw(Lines[0], through) || Lines.Skip(1).Any(line => !layout.CanDraw(line))) return false;
 
         for (int i = 0; i < widths.Count; i++)
         {
@@ -321,6 +388,7 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
                 }
                 return false;
             }
+            if ((to - from - width) / 2 > 0.2 * paper && Place(centre, 0)) continue;
             if (Inline(true) || Inline(false)) continue;
             // A second row is useful only when the text can be moved clear of the ticks.
             double side = horizontal ? 1 : -1;

@@ -58,7 +58,7 @@ internal static class PlanDimensionLayout
     }
 
     public static DimensionLane Arrange(PlanContext plan, Dimension dim, IReadOnlyList<double> stations,
-        bool horizontal, double axis, double? wallAxis, bool keepSide)
+        bool horizontal, double axis, double? wallAxis, bool keepSide, IReadOnlyList<double>? sections)
     {
         double paper = plan.Paper;
         var size = TextSize(plan, dim);
@@ -67,15 +67,19 @@ internal static class PlanDimensionLayout
         var widths = labels.Select(l => Width(l, size)).ToList();
         DimensionLane? best = null;
         double cost = double.PositiveInfinity;
-        foreach (var position in Positions(axis, wallAxis, paper))
+        var candidates = Positions(axis, wallAxis, paper);
+        if (sections != null) candidates = candidates.Concat(sections).Distinct();
+        foreach (var position in candidates)
         {
             if (keepSide && wallAxis.HasValue && (position - wallAxis.Value) * (axis - wallAxis.Value) < 0) continue;
             var lane = new DimensionLane(horizontal, position, paper);
-            if (!lane.Fit(plan.Layout, stations, wallAxis ?? axis, widths, size + 1.65 * paper, wallAxis.HasValue)) continue;
+            var origin = sections?.Contains(position) == true ? position : wallAxis ?? axis;
+            if (!lane.Fit(plan.Layout, stations, origin, widths, size + 1.65 * paper, wallAxis.HasValue,
+                through: wallAxis == axis)) continue;
             var score = Math.Abs(position - axis) / paper;
             for (int i = 0; i < labels.Count; i++)
             {
-                if (plan.Layout.OverGrid(lane.Labels[i].Bounds)) score += 4;
+                if (plan.Layout.OverGrid(lane.Labels[i].Bounds)) score += 0.5;
                 var text = lane.Labels[i].Anchor;
                 if (Math.Abs((horizontal ? text.Y : text.X) - position) > 0.01 * paper) score += 12;
                 else if (Math.Abs(Along(text) - Along(plan.Project(labels[i].Origin))) > 0.01 * paper) score += 1;
@@ -83,7 +87,7 @@ internal static class PlanDimensionLayout
             if (score >= cost) continue;
             cost = score;
             best = lane;
-            if (cost < 2) break;
+            if (cost < 1) break;
         }
         if (best == null) throw new InvalidOperationException("Нет свободного ряда для всех чисел размера.");
         var normal = horizontal ? plan.View.UpDirection : plan.View.RightDirection;
@@ -120,7 +124,13 @@ internal static class PlanDimensionLayout
     private static IEnumerable<double> Positions(double axis, double? wallAxis, double paper)
     {
         yield return axis;
-        if (!wallAxis.HasValue) yield break;
+        if (!wallAxis.HasValue)
+        {
+            // A narrow paper step can put the next row over the preceding text.
+            // Expand outwards until it fits instead of losing the entire row.
+            for (int extra = 1; extra <= 8; extra++) yield return axis - extra * paper;
+            yield break;
+        }
         var offset = axis - wallAxis.Value;
         if (Math.Abs(offset) < 1e-8)
         {

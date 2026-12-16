@@ -21,13 +21,15 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
     private ViewPlan View => plan.View;
     private double Offset => settings.Offset * plan.Paper;
     private double Step => settings.Spacing * plan.Paper;
+    // Façade membership is geometry, not the paper offset of the first row.
+    private double FacadeDepth => 1000 / 304.8;
     private double cutHeight;
 
     private sealed record Station(double Value, Reference Reference);
     private sealed record WallFace(ElementId Wall, bool Horizontal, Station Station, PlanarFace Face);
     private sealed record Run(Wall Wall, bool Horizontal, double Axis, double Min, double Max);
 
-    public void Place(ChainInput? pick)
+    public void Place(ChainInput? pick, Action? beforeSections = null)
     {
         if (!settings.Grids && !settings.WallChains && pick == null && !settings.RepeatDimensions) return;
         foreach (var dimension in plan.Dimensions)
@@ -63,11 +65,21 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             if (settings.WallChains) WallChains(horizontal, low, high);
             if (settings.Grids) GridChains(horizontal, low);
         }
-        if (settings.WallChains) CrossWalls();
+        if (settings.WallChains)
+        {
+            beforeSections?.Invoke();
+            CrossWalls();
+        }
     }
 
     private void Repeat(ViewPlan source)
     {
+        PlanDetails? details = null;
+        if (settings.Details)
+        {
+            details = new PlanDetails(plan, source);
+            details.Transfer(settings.Revisions);
+        }
         var originals = new FilteredElementCollector(Doc, source.Id).OfClass(typeof(Dimension))
             .Cast<Dimension>().Where(d => d is not SpotDimension && d.Curve is Line && d.References.Size >= 2).ToList();
         if (originals.Count == 0)
@@ -76,14 +88,29 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             return;
         }
         var pending = new List<Dimension>();
+        PlanDetails? previous = null;
         foreach (var original in originals)
         {
             var refs = original.References.Cast<Reference>().ToList();
             if (existing.Contains(Key(refs))) { plan.Existing++; continue; }
             var hosts = refs.Select(r => Doc.GetElement(r.ElementId)).ToList();
+            if (details == null && existing.Count > 0 && hosts.Any(e => e?.ViewSpecific == true))
+            {
+                if (previous == null)
+                {
+                    previous = new PlanDetails(plan, source);
+                    previous.MatchExisting();
+                }
+                if (hosts.All(e => e != null && (!e.ViewSpecific || previous.HasMatch(e))) &&
+                    existing.Contains(Key(refs.Select(previous.Map))))
+                {
+                    plan.Existing++;
+                    continue;
+                }
+            }
             if (hosts.Any(e => e is RevitLinkInstance link && link.GetLinkDocument() == null))
                 plan.Issues.Add($"Размер {original.Id} · не загружена связанная модель.");
-            else if (hosts.Any(e => e == null || e.ViewSpecific))
+            else if (hosts.Any(e => e == null || e.ViewSpecific && details == null))
                 plan.Issues.Add($"Размер {original.Id} · отсутствует привязка или требуется детализация исходного вида.");
             else pending.Add(original);
         }
@@ -96,10 +123,12 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             var distance = normal.DotProduct(line.Origin);
             if (normal.X < -1e-8 || Math.Abs(normal.X) <= 1e-8 && normal.Y < 0) distance *= -1;
             var values = d.NumberOfSegments == 0 ? new[] { d.Value } : d.Segments.Cast<DimensionSegment>().Select(s => s.Value);
-            return Key(d.References.Cast<Reference>()) + ":" + d.GetTypeId() + ":" + Math.Round(distance, 5) +
+            var refs = d.References.Cast<Reference>();
+            if (details != null && d.OwnerViewId == source.Id) refs = refs.Select(details.Map);
+            return Key(refs) + ":" + d.GetTypeId() + ":" + Math.Round(distance, 5) +
                 ":" + string.Join(",", values.Select(v => Math.Round(v ?? -1, 5)));
         }
-        bool copied = plan.TryCreate("Размеры образца", () =>
+        bool copied = details == null && plan.TryCreate("Размеры образца", () =>
         {
             var expected = pending.Select(Signature).OrderBy(x => x).ToList();
             using var options = new CopyPasteOptions();
@@ -121,7 +150,8 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             {
                 var refs = new ReferenceArray();
                 foreach (Reference r in original.References)
-                    refs.Append(Doc.GetElement(r.ElementId) is Grid grid ? new Reference(grid) : r);
+                    refs.Append(details != null ? details.Map(r) :
+                        Doc.GetElement(r.ElementId) is Grid grid ? new Reference(grid) : r);
                 var result = Doc.Create.NewDimension(View, (Line)original.Curve, refs, original.DimensionType);
                 Doc.Regenerate();
                 if (result == null || Signature(original) != Signature(result))
@@ -149,6 +179,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                         to.TextPosition = from.TextPosition;
                 }
             })) plan.Chains++;
+            else if (details != null) throw new InvalidOperationException(plan.Issues.Last());
         }
     }
 
@@ -221,7 +252,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         bool upper = Facade(groups, horizontal, high, 1);
         foreach (var run in groups.SelectMany(g => g).Where(r => mainWalls.Contains(r.Wall.Id)))
         {
-            var perimeter = lower && run.Axis - low < Offset || upper && high - run.Axis < Offset;
+            var perimeter = lower && run.Axis - low < FacadeDepth || upper && high - run.Axis < FacadeDepth;
             Openings(run, perimeter, run.Axis - low < high - run.Axis ? -1 : 1);
         }
     }
@@ -231,7 +262,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
     private bool Facade(List<IGrouping<double, Run>> groups, bool horizontal, double boundary, int sign)
     {
         if (settings.FacadeFilter.Length == 0) return false;
-        var perimeter = groups.Where(g => Math.Abs(g.First().Axis - boundary) < Offset).SelectMany(g => g).ToList();
+        var perimeter = groups.Where(g => Math.Abs(g.First().Axis - boundary) < FacadeDepth).SelectMany(g => g).ToList();
         if (perimeter.Count == 0) return false;
         var span = perimeter.Max(r => r.Max) - perimeter.Min(r => r.Min);
         var rows = perimeter.GroupBy(r => Math.Round(r.Axis / Tolerance))
@@ -261,18 +292,26 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             .Select(g => new Station(Along(plan.Project(g.Curve.GetEndPoint(0)), horizontal), new Reference(g)));
         var ordered = PlanLayout.DistinctStations(grids, s => s.Value);
         if (ordered.Count < 2) return;
-        // Leave enough space for façade labels between the building and the grid rows.
-        var windowBand = settings.Choices.Any(c => c.Rule.Role is PlanRole.Window or PlanRole.Curtain);
-        var axis = boundary - (settings.WallChains ? Offset + Step : windowBand ? Math.Max(Offset, 27 * plan.Paper) : Offset);
+        bool windows = settings.Choices.Any(c => c.Rule.Role is PlanRole.Window or PlanRole.Curtain);
+        var axis = boundary - Offset - (settings.WallChains ? Step : windows ? 7 * plan.Paper : 0);
         Create(ordered, horizontal, axis, "Шаги осей");
         if (ordered.Count > 2) Create(new[] { ordered.First(), ordered.Last() }, horizontal, axis - Step, "Габарит по осям");
     }
 
     private string Key(IEnumerable<Reference> refs) => string.Join("|", refs.Select(r =>
-        Doc.GetElement(r.ElementId) is Grid ? "grid-" + r.ElementId : r.ConvertToStableRepresentation(Doc))
-        .OrderBy(x => x, StringComparer.Ordinal));
+    {
+        if (Doc.GetElement(r.ElementId) is Grid) return "grid-" + r.ElementId;
+        // Revit removes the optional link type from the reference when the
+        // dimension is committed. A second run must still identify the face.
+        var stable = r.ConvertToStableRepresentation(Doc);
+        const string prefix = ":RVTLINK/";
+        var start = stable.IndexOf(prefix, StringComparison.Ordinal);
+        var end = start < 0 ? -1 : stable.IndexOf(':', start + prefix.Length);
+        return end < 0 ? stable : stable.Substring(0, start) + ":RVTLINK" + stable.Substring(end);
+    }).OrderBy(x => x, StringComparer.Ordinal));
 
-    private bool Create(IEnumerable<Station> input, bool horizontal, double axis, string label, double? wallAxis = null, bool keepSide = false)
+    private bool Create(IEnumerable<Station> input, bool horizontal, double axis, string label, double? wallAxis = null,
+        bool keepSide = false, IReadOnlyList<double>? sections = null)
     {
         var ordered = PlanLayout.DistinctStations(input, s => s.Value);
         if (ordered.Count < 2) return false;
@@ -326,7 +365,8 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             bool Equal(IEnumerable<double?> measures) => measures.Zip(expected, PlanLayout.Matches).All(x => x);
             if (values.Length != expected.Count || (!Equal(values) && !Equal(values.Reverse())))
                 throw new InvalidOperationException("Длины сегментов не совпали с привязками.");
-            lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis, wallAxis, keepSide);
+            lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis,
+                wallAxis, keepSide, sections);
         })) return false;
         lane!.Reserve(plan.Layout);
         existing.Add(key);

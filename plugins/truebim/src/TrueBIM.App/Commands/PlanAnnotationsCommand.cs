@@ -26,6 +26,25 @@ public sealed class PlanAnnotationsCommand : IExternalCommand
             var window = new PlanWindow(plan);
             new WindowInteropHelper(window).Owner = data.Application.MainWindowHandle;
             if (window.ShowDialog() != true || window.Settings is not { } settings) return Result.Cancelled;
+            if (window.Separate && settings.Sample is { } sample)
+            {
+                var confirm = new TaskDialog(Title)
+                {
+                    MainInstruction = $"Создать независимый план по виду «{sample.Name}»?",
+                    MainContent = "На новый вид перейдут все аннотации и графика образца, включая неутверждённые облака изменений. " +
+                        "Revit может предупредить о повторяющихся марках. Текущий план останется без изменений.",
+                    CommonButtons = TaskDialogCommonButtons.Cancel
+                };
+                confirm.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Создать и открыть план");
+                if (confirm.Show() != TaskDialogResult.CommandLink1) return Result.Cancelled;
+                using var group = new TransactionGroup(ui.Document, "Оформление нового плана");
+                if (group.Start() != TransactionStatus.Started) throw new InvalidOperationException("План недоступен.");
+                var copy = PlanDetails.Independent(sample);
+                if (group.Assimilate() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit не сохранил новый план.");
+                ui.RequestViewChange(copy);
+                return Result.Succeeded;
+            }
             var input = settings.PickChain ? ChainInput.Pick(plan, ui.Selection) : null;
 
             using var preview = new TransactionGroup(ui.Document, Title);
@@ -38,7 +57,8 @@ public sealed class PlanAnnotationsCommand : IExternalCommand
             ui.RefreshActiveView();
             var dialog = new TaskDialog(Title)
             {
-                MainInstruction = $"Марок: {plan.Tags}    Отметок: {plan.Spots}    Цепочек: {plan.Chains}",
+                MainInstruction = $"Марок: {plan.Tags}    Отметок: {plan.Spots}    Цепочек: {plan.Chains}" +
+                    (plan.Details > 0 ? $"    Деталей: {plan.Details}" : ""),
                 MainContent = $"Уже есть на плане: {plan.Existing}. Замечаний: {plan.Issues.Count}." +
                     (plan.Created == 0 ? "\nПроверьте область работы, типы марок и фильтры." :
                      "\nПроверьте расположение, значения и привязки на плане. Отмена уберёт всё созданное за этот запуск."),
@@ -68,7 +88,24 @@ public sealed class PlanAnnotationsCommand : IExternalCommand
     {
         using var transaction = new Transaction(plan.Document, Title);
         if (transaction.Start() != TransactionStatus.Started) throw new InvalidOperationException("План недоступен для изменения.");
-        new PlanDimensions(plan, settings).Place(input);
+        // Keep space in the corridor and on stair landings before the wall
+        // chains consume the only free positions for the level frames.
+        var spots = settings.Choices.Where(c => c.Rule.Role == PlanRole.Elevation).ToList();
+        if (settings.Sample == null && settings.WallChains && spots.Count > 0 && !settings.EveryFloor)
+        {
+            new PlanMarks(plan).Place(settings with { Choices = spots });
+            settings = settings with { Choices = settings.Choices.Except(spots).ToList() };
+        }
+        // A shelf must be reachable from the opening. Place it after the
+        // jamb dimensions but before searching for cross-wall sections.
+        var holes = settings.Choices.Where(c => c.Rule.Role is PlanRole.Opening or PlanRole.SlabOpening).ToList();
+        if (settings.Sample == null && settings.WallChains && holes.Count > 0)
+        {
+            new PlanDimensions(plan, settings).Place(input,
+                () => new PlanMarks(plan).Place(settings with { Choices = holes }));
+            settings = settings with { Choices = settings.Choices.Except(holes).ToList() };
+        }
+        else new PlanDimensions(plan, settings).Place(input);
         new PlanMarks(plan).Place(settings);
         if (transaction.Commit() != TransactionStatus.Committed)
             throw new InvalidOperationException("Revit откатил изменения плана.");
