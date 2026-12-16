@@ -17,6 +17,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
     private readonly HashSet<string> existing = new();
     private readonly List<WallFace> faces = [];
     private readonly List<Run> runs = [];
+    private readonly HashSet<ElementId> perimeterWalls = [];
     private Document Doc => plan.Document;
     private ViewPlan View => plan.View;
     private double Offset => settings.Offset * plan.Paper;
@@ -69,9 +70,13 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         {
             ThroughRooms(true);
             ThroughRooms(false);
+            ReturnDepths();
+            TiePenetrations();
             beforeSections?.Invoke();
+            InteriorInsulation();
             CrossWalls(firstPass: true);
             CrossWalls(firstPass: false);
+            ShaftReturns();
         }
     }
 
@@ -256,6 +261,15 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         foreach (var run in groups.SelectMany(g => g).Where(r => mainWalls.Contains(r.Wall.Id)))
         {
             var perimeter = lower && run.Axis - low < FacadeDepth || upper && high - run.Axis < FacadeDepth;
+            // Even a blind elevation without a cladding row has infills
+            // aligned with the exterior faces of structural columns.
+            if (perimeter || (run.Axis - low < FacadeDepth || high - run.Axis < FacadeDepth) &&
+                sides.TryGetValue(run.Wall.Id, out var pair) &&
+                supports.Any(s => s.Horizontal != horizontal &&
+                    (Math.Abs(s.High - run.Min) < Tolerance || Math.Abs(s.Low - run.Max) < Tolerance) &&
+                    (Math.Abs(s.Station.Value - pair.Left.Station.Value) < Tolerance ||
+                     Math.Abs(s.Station.Value - pair.Right.Station.Value) < Tolerance)))
+                perimeterWalls.Add(run.Wall.Id);
             Openings(run, perimeter, run.Axis - low < high - run.Axis ? -1 : 1);
         }
     }

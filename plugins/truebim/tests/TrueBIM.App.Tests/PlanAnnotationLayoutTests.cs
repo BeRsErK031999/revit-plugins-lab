@@ -6,6 +6,45 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Theory]
+    [InlineData(50)]
+    [InlineData(100)]
+    public void ThroughDimensionPrefersSpaceForAnOpeningLeader(int scale)
+    {
+        double paper = scale / 304.8;
+        var layout = new PlanLayout(paper);
+        layout.Opening(new(0, 0, 3 * paper, paper));
+        var number = new PlanBox(0, 2 * paper, 5 * paper, 6 * paper);
+        Assert.True(layout.BlocksOpening(number));
+        Assert.False(layout.BlocksOpening(number.Shift(0, paper)));
+        Assert.True(layout.Free(number));
+    }
+
+    [Theory]
+    [InlineData("(Перегородка)_Кирпич силикатный-90 мм", 2370, true)]
+    [InlineData("(Перегородка)_Кирпич-90_Звукоизоляция-70_Кирпич-90", 2680, true)]
+    [InlineData("(Перегородка)_Кирпич силикатный", 1200, false)]
+    [InlineData("(Перегородка)_Кирпич силикатный", null, false)]
+    [InlineData("(Наружная стена)_Кирпич силикатный", 2500, false)]
+    [InlineData("(Перегородка)_Плита гипсовая", 2550, false)]
+    public void HighOpeningRuleUsesBothConstructionAndCut(string name, int? sill, bool skip) =>
+        Assert.Equal(skip, PlanLayout.AboveBrickPartitionCut(name, sill / 304.8, 1200 / 304.8));
+
+    [Theory]
+    [InlineData(350, 0, 100, true)]
+    [InlineData(0, -350, 100, true)]
+    [InlineData(350, 0, 50, false)]
+    [InlineData(350, 80, 100, false)]
+    [InlineData(100, 0, 100, false)]
+    [InlineData(0, 0, 100, false)]
+    public void SlabPairsRequireAlignedSeparateEqualHoles(double x, double y, double scale, bool pair)
+    {
+        var a = new PlanBox(0, 0, 200 / 304.8, 150 / 304.8);
+        var b = a.Shift(x / 304.8, y / 304.8);
+        Assert.Equal(pair, PlanLayout.PairedHoles(a, b, scale / 304.8));
+        Assert.False(PlanLayout.PairedHoles(a, b.Expand(1 / 304.8), scale / 304.8));
+    }
+
+    [Theory]
     [InlineData("(Перегородка)_Плита гипсовая-12,5 мм", 12.5, true)]
     [InlineData("ГКЛ", 15, true)]
     [InlineData("Лист стали", 12, false)]

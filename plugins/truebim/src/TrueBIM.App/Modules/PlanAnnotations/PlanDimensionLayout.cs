@@ -71,6 +71,10 @@ internal static class PlanDimensionLayout
         if (sections != null) candidates = candidates.Concat(sections).Distinct();
         foreach (var position in candidates)
         {
+            // A long section must stay inside the range where the walls
+            // actually meet. Otherwise a crowded row can slide onto a facade.
+            if (wallAxis == axis && stations.Count >= 6 && sections is { Count: > 0 } &&
+                (position < sections.Min() - 0.5 * paper || position > sections.Max() + 0.5 * paper)) continue;
             if (keepSide && wallAxis.HasValue && (position - wallAxis.Value) * (axis - wallAxis.Value) < 0) continue;
             var lane = new DimensionLane(horizontal, position, paper);
             var origin = sections?.Contains(position) == true ? position : wallAxis ?? axis;
@@ -80,6 +84,9 @@ internal static class PlanDimensionLayout
             for (int i = 0; i < labels.Count; i++)
             {
                 if (plan.Layout.OverGrid(lane.Labels[i].Bounds)) score += 0.5;
+                // A short dimension over a hole can block every route for
+                // its shelf. Prefer a nearby clear section when available.
+                if (wallAxis == axis && plan.Layout.BlocksOpening(lane.Labels[i].Bounds)) score += 8;
                 var text = lane.Labels[i].Anchor;
                 if (Math.Abs((horizontal ? text.Y : text.X) - position) > 0.01 * paper) score += 12;
                 else if (Math.Abs(Along(text) - Along(plan.Project(labels[i].Origin))) > 0.01 * paper) score += 1;
@@ -134,16 +141,16 @@ internal static class PlanDimensionLayout
         var offset = axis - wallAxis.Value;
         if (Math.Abs(offset) < 1e-8)
         {
-            foreach (var delta in new[] { -2, 2, -4, 4, -6, 6, -8, 8 })
+            foreach (var delta in new[] { -2, 2, -4, 4, -6, 6, -8, 8, -1, 1, -3, 3, -5, 5, -7, 7, -9, 9 })
                 yield return axis + delta * paper;
             yield break;
         }
         foreach (var side in new[] { 1, -1 })
-            foreach (var delta in new[] { 0, -2, 2, -4, 4, -5, 6, 8, 10, 12, 14, 16, 18 })
+            foreach (var delta in new[] { 0, -2, 2, -4, 4, -5, 6, 8, 10, 12, 14, 16, 18, -1, 1, -3, 3, 5, -6, -7 })
             {
                 if (side == 1 && delta == 0) continue;
                 var distance = Math.Abs(offset) + delta * paper;
-                if (distance >= 5 * paper) yield return wallAxis.Value + side * Math.Sign(offset) * distance;
+                if (distance >= 3 * paper) yield return wallAxis.Value + side * Math.Sign(offset) * distance;
             }
     }
 }

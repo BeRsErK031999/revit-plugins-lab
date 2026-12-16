@@ -44,10 +44,14 @@ internal sealed partial class PlanDimensions
         foreach (var hole in plan.Visible.OfType<FamilyInstance>())
         {
             if (PlanContext.CategoryOf(hole) != BuiltInCategory.OST_GenericModel ||
-                hole.Host is not Wall wall || !mainWalls.Contains(wall.Id) ||
+                hole.Host is not Wall wall || !byWall.ContainsKey(wall.Id) ||
+                !mainWalls.Contains(wall.Id) && !PlanLayout.IsSheetFacing(wall.Name, wall.Width * 304.8) ||
+                Doc.GetElement(hole.LevelId) is Level floor &&
+                    Math.Abs(floor.ProjectElevation - View.GenLevel.ProjectElevation) > Tolerance ||
                 !PlanLayout.MatchesFilter(hole.Symbol.FamilyName, "отверст|проём|проем|opening")) continue;
             var run = runs.First(r => r.Wall.Id == wall.Id);
             var locations = new List<double>();
+            var bottom = double.MaxValue;
             try
             {
                 foreach (var item in hole.get_Geometry(new Options { IncludeNonVisibleObjects = true }))
@@ -57,8 +61,8 @@ internal sealed partial class PlanDimensions
                     {
                         var a = instance.Transform.OfPoint(line.GetEndPoint(0));
                         var b = instance.Transform.OfPoint(line.GetEndPoint(1));
-                        if (Math.Max(a.Z, b.Z) > cutHeight + Tolerance ||
-                            Math.Min(a.Z, b.Z) < View.GenLevel.ProjectElevation - Tolerance) continue;
+                        if (Math.Min(a.Z, b.Z) < View.GenLevel.ProjectElevation - Tolerance) continue;
+                        bottom = Math.Min(bottom, Math.Min(a.Z, b.Z));
                         locations.Add(Along(plan.Project(a), run.Horizontal));
                         locations.Add(Along(plan.Project(b), run.Horizontal));
                     }
@@ -71,6 +75,10 @@ internal sealed partial class PlanDimensions
                 continue;
             }
             if (locations.Count < 2 || locations.Max() - locations.Min() <= Tolerance) continue;
+            if (settings.BelowPartitionCut && PlanLayout.AboveBrickPartitionCut(wall.Name, bottom, cutHeight)) continue;
+            penetrations.Add((run, locations.Min(), locations.Max()));
+            if (plan.Bounds(hole) is { } bounds) plan.Layout.Opening(bounds);
+            if (bottom > cutHeight + Tolerance) continue;
             if (!lowOpenings.TryGetValue(wall.Id, out var list)) lowOpenings[wall.Id] = list = [];
             list.Add((locations.Min(), locations.Max()));
         }
@@ -111,11 +119,33 @@ internal sealed partial class PlanDimensions
                         (sign < 0 ? x.Pair.Right : x.Pair.Left).Station.Value) < Tolerance &&
                     Math.Abs(other.Axis - boundary) < FacadeDepth &&
                     other.Axis >= x.Run.Min - Tolerance && other.Axis <= x.Run.Max + Tolerance));
-            if (corner.Run == null) continue;
+            if (corner.Run == null)
+            {
+                // At a projecting end panel the return abuts its inner face.
+                // Follow the same two finishing layers in either orientation.
+                var cap = layers.Where(r => r.Horizontal != horizontal &&
+                        Math.Min(Math.Abs(r.Min - boundary), Math.Abs(r.Max - boundary)) < FacadeDepth)
+                    .Select(r => (Run: r, Pair: sides[r.Wall.Id]))
+                    .Where(x => x.Pair.Left.Station.Value < outer && x.Pair.Right.Station.Value > outer &&
+                        layers.Any(other => other.Horizontal == horizontal &&
+                            Math.Min(Math.Abs(sides[other.Wall.Id].Left.Station.Value - x.Run.Max),
+                                Math.Abs(sides[other.Wall.Id].Right.Station.Value - x.Run.Min)) < Tolerance &&
+                            Math.Abs(other.Axis - boundary) < FacadeDepth &&
+                            Math.Abs((sign < 0 ? other.Min : other.Max) - outer) < FacadeDepth))
+                    .Select(x => sign < 0 ? x.Pair.Left.Station : x.Pair.Right.Station)
+                    .OrderBy(x => Math.Abs(x.Value - outer)).FirstOrDefault();
+                if (cap != null && (cap.Value - outer) * sign > Tolerance)
+                    row.Insert(sign < 0 ? 0 : row.Count, cap);
+                continue;
+            }
             var a = corner.Pair.Left.Station;
             var b = corner.Pair.Right.Station;
             if (sign < 0 && outer > b.Value + Tolerance) row.InsertRange(0, [a, b]);
             if (sign > 0 && outer < a.Value - Tolerance) row.AddRange([a, b]);
+            // The final facing can overlap the return. In that case the
+            // inside face is behind the last reveal, only the tip extends it.
+            if (sign < 0 && a.Value < outer - Tolerance && outer <= b.Value + Tolerance) row.Insert(0, a);
+            if (sign > 0 && b.Value > outer + Tolerance && outer >= a.Value - Tolerance) row.Add(b);
         }
     }
 
@@ -216,6 +246,7 @@ internal sealed partial class PlanDimensions
             var ties = returns.Where(t => Math.Abs(t.Limit - l.Station.Value) <= Tolerance ||
                 Math.Abs(t.Limit - r.Station.Value) <= Tolerance).GroupBy(t => t.Side).OrderByDescending(g => g.Count()).FirstOrDefault();
             var stations = new List<Station> { l.Station, r.Station };
+            if (LayeredReturn(run, l.Station, r.Station, offset)) continue;
             if (ties != null) stations.AddRange(ties.SelectMany(t => new[] { t.From, t.To }));
             else
             {
@@ -251,6 +282,35 @@ internal sealed partial class PlanDimensions
                 else if (cut.Count >= 3)
                 {
                     if (endFace != null) stations.Add(endFace.Station);
+                }
+            }
+            if (ties == null && stations.Count == 3 && Doc.GetElement(stations[2].Reference.ElementId) is RevitLinkInstance)
+            {
+                // A jamb anchored to a column may have a short pier on the
+                // opposite side too. Dimension to the outside of that return.
+                bool low = stations[2].Value > r.Station.Value;
+                var end = low ? run.Min : run.Max;
+                var jamb = low ? l.Station.Value : r.Station.Value;
+                var turn = runs.Where(a => a.Horizontal != run.Horizontal && mainWalls.Contains(a.Wall.Id) &&
+                        sides.ContainsKey(a.Wall.Id) && Math.Abs(a.Axis - end) <= a.Wall.Width / 2 + Tolerance &&
+                        Math.Min(Math.Abs(a.Min - run.Axis), Math.Abs(a.Max - run.Axis)) <= run.Wall.Width + Tolerance)
+                    .Select(a => (a.Max - a.Min > 5 * a.Wall.Width) == low ?
+                        sides[a.Wall.Id].Left : sides[a.Wall.Id].Right)
+                    .Where(a => (jamb - a.Station.Value) * (low ? 1 : -1) > Tolerance &&
+                        Math.Abs(jamb - a.Station.Value) <=
+                            2 * Math.Min(Math.Abs(stations[2].Value - l.Station.Value), Math.Abs(stations[2].Value - r.Station.Value)) + Tolerance &&
+                        Math.Abs(jamb - a.Station.Value) <= 1.25 * (r.Station.Value - l.Station.Value) &&
+                        Math.Abs(jamb - a.Station.Value) >= 2 * plan.Paper - Tolerance)
+                    .OrderBy(a => Math.Abs(a.Station.Value - (low ? cut.First() : cut.Last()).Station.Value))
+                    .ThenBy(a => Math.Abs(a.Station.Value - jamb))
+                    .FirstOrDefault();
+                if (turn != null)
+                {
+                    var full = stations.Concat(new[] { turn.Station });
+                    int before = plan.Issues.Count;
+                    if (Create(full, run.Horizontal, run.Axis + sign * offset, $"Проём с простенками · стена {id}", run.Axis))
+                        continue;
+                    plan.Issues.RemoveRange(before, plan.Issues.Count - before);
                 }
             }
             if (!Create(stations, run.Horizontal, run.Axis + (ties?.Key ?? sign) * offset, $"Проём · стена {id}", run.Axis, keepSide: ties != null) &&
@@ -293,7 +353,8 @@ internal sealed partial class PlanDimensions
                     sides.ContainsKey(other.Wall.Id) && mainWalls.Contains(other.Wall.Id) &&
                     Math.Abs(other.Axis - end) <= other.Wall.Width + join.Wall.Width / 2 + Tolerance &&
                     other.Min <= join.Axis + 400 / 304.8 && other.Max >= join.Axis - 400 / 304.8)
-                .OrderBy(other => Math.Max(0, Math.Max(other.Min - cross, cross - other.Max))).FirstOrDefault();
+                .OrderBy(other => Math.Abs((above ? sides[other.Wall.Id].Left : sides[other.Wall.Id].Right).Station.Value - end))
+                .ThenBy(other => Math.Max(0, Math.Max(other.Min - cross, cross - other.Max))).FirstOrDefault();
             if (far == null) continue;
             var pair = sides[far.Wall.Id];
             return above ? pair.Left.Station : pair.Right.Station;
@@ -308,7 +369,7 @@ internal sealed partial class PlanDimensions
         foreach (bool horizontal in new[] { true, false })
         {
             var walls = runs.Where(r => r.Horizontal != horizontal && sides.ContainsKey(r.Wall.Id)).ToList();
-            var pending = walls.Where(r => mainWalls.Contains(r.Wall.Id))
+            var pending = walls.Where(r => mainWalls.Contains(r.Wall.Id) && !perimeterWalls.Contains(r.Wall.Id))
                 .OrderByDescending(r => withOpenings.Contains(r.Wall.Id))
                 .ThenByDescending(r => r.Max - r.Min).ToList();
             var done = measuredWalls;
@@ -376,15 +437,18 @@ internal sealed partial class PlanDimensions
                     continue;
                 }
                 var sections = new[] { 0.5, 0.25, 0.75, 0.125, 0.875, 0.375, 0.625, 0.06, 0.94, 0.2, 0.8, 0.3, 0.7 }
-                    .Select(t => run.Min + (run.Max - run.Min) * t).Where(x => SolidAt(run, x)).ToList();
+                    .Select(t => run.Min + (run.Max - run.Min) * t)
+                    .Concat(Enumerable.Range(1, Math.Min(120, (int)((run.Max - run.Min) / plan.Paper)))
+                        .Select(i => run.Min + i * plan.Paper))
+                    .Where(x => SolidAt(run, x)).Distinct().ToList();
                 var opposite = OppositeReturn(run, cross);
-                if (opposite != null && (best.Count > 3 || !best.Any(s => Math.Abs(s.Value - opposite.Value) <= Tolerance)))
+                if (opposite != null)
                 {
                     var sidesHere = sides[run.Wall.Id];
                     var label = $"Глубина у проёма · стена {run.Wall.Id}";
                     var issueCount = plan.Issues.Count;
-                    if (Create([sidesHere.Left.Station, sidesHere.Right.Station, opposite], horizontal, cross, label, cross,
-                        sections: sections))
+                    var depth = new[] { sidesHere.Left.Station, sidesHere.Right.Station, opposite };
+                    if (Create(depth, horizontal, cross, label, cross, sections: sections))
                     {
                         done.Add(run.Wall.Id);
                         continue;

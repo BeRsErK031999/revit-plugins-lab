@@ -40,7 +40,8 @@ internal sealed record TagChoice(PlanRule Rule, ElementType Type, string Filter)
 internal sealed record PlanSettings(List<TagChoice> Choices, string ApartmentParameter,
     bool SelectionOnly, bool Grids, bool WallChains, bool PickChain, DimensionType? DimensionType,
     double Offset, double Spacing, ViewPlan? Sample, bool RepeatDimensions, bool EveryFloor, string FacadeFilter,
-    bool Details = false, bool Revisions = false, bool EntryNumbers = false);
+    bool Details = false, bool Revisions = false, bool EntryNumbers = false,
+    bool BelowPartitionCut = false, bool PairSlabOpenings = false);
 
 internal static class PlanRules
 {
@@ -100,6 +101,62 @@ internal static class PlanRules
     private static bool IsRating(string? text) => !string.IsNullOrWhiteSpace(text) &&
         text!.Trim() is not ("-" or "—" or "0" or "Нет" or "нет");
 
+    private static void FilterHighOpenings(PlanContext plan, List<Element> all)
+    {
+        using var range = plan.View.GetViewRange();
+        if (plan.Document.GetElement(range.GetLevelId(PlanViewPlane.CutPlane)) is not Level level) return;
+        var cut = level.ProjectElevation + range.GetOffset(PlanViewPlane.CutPlane);
+        var skipped = new List<ElementId>();
+        foreach (var hole in all.OfType<FamilyInstance>())
+        {
+            // These families are inserted on the storey datum, even if the
+            // void is near the ceiling. Neither the box nor Location.Z gives its sill.
+            if (hole.Host is not Wall wall || plan.Document.GetElement(hole.LevelId) is not Level floor ||
+                hole.LookupParameter("Смещение от уровня этажа") is not
+                    { HasValue: true, StorageType: StorageType.Double } offset) continue;
+            if (PlanLayout.AboveBrickPartitionCut(wall.Name, floor.ProjectElevation + offset.AsDouble(), cut))
+                skipped.Add(hole.Id);
+        }
+        if (skipped.Count == 0) return;
+        all.RemoveAll(e => skipped.Contains(e.Id));
+        plan.Issues.Add($"Выше среза в кирпичных перегородках · без марки по настройке ({skipped.Count}) · ID {string.Join(", ", skipped)}");
+    }
+
+    private static void PairSlabOpenings(PlanContext plan, List<Element> all, ElementId type)
+    {
+        var candidates = all.OfType<FamilyInstance>().Where(h => h.Location is LocationPoint)
+            .Select(h => (Hole: h, Box: plan.Bounds(h),
+                Mark: h.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString()?.Trim(),
+                Note: h.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString(),
+                Bounds: h.get_BoundingBox(null)))
+            .Where(x => x.Box.HasValue && x.Bounds != null && !string.IsNullOrWhiteSpace(x.Mark))
+            .GroupBy(x => (x.Mark, x.Note, x.Hole.LevelId, x.Hole.Host?.Id, x.Hole.Symbol.Id,
+                Bottom: Math.Round(x.Bounds.Min.Z * 304.8), Top: Math.Round(x.Bounds.Max.Z * 304.8)));
+        var skip = new HashSet<ElementId>();
+        foreach (var group in candidates)
+        {
+            // Only isolated pairs. A row of three or more may need separate
+            // callouts. Preserve either member if it was already tagged.
+            var items = group.OrderBy(x => Math.Round(x.Box!.Value.Left * 304.8)).ThenBy(x => x.Box!.Value.Bottom).ToList();
+            var matches = items.Select(a => items.Where(b => b.Hole.Id != a.Hole.Id &&
+                PlanLayout.PairedHoles(a.Box!.Value, b.Box!.Value, plan.Paper)).Take(2).ToList()).ToList();
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (matches[i].Count != 1) continue;
+                var other = matches[i][0];
+                int j = items.IndexOf(other);
+                if (j <= i || matches[j].Count != 1) continue;
+                var a = items[i].Hole.Id;
+                var b = other.Hole.Id;
+                if (plan.Tagged.Contains((b, type))) (a, b) = (b, a);
+                if (plan.Tagged.Contains((b, type))) continue;
+                skip.Add(b);
+                plan.Issues.Add($"Парные отверстия в плите «{other.Mark}» · одна марка на ID {a}, второе отверстие ID {b}.");
+            }
+        }
+        all.RemoveAll(e => skip.Contains(e.Id));
+    }
+
     public static List<Element> Targets(PlanContext plan, TagChoice choice, PlanSettings settings)
     {
         var all = plan.Visible.Where(e => choice.Rule.Matches(e, choice.Filter)).ToList();
@@ -129,6 +186,10 @@ internal static class PlanRules
             return rooms;
         }
         if (settings.SelectionOnly) all.RemoveAll(e => !plan.Selection.Contains(e.Id));
+        if (choice.Rule.Role == PlanRole.Opening && settings.BelowPartitionCut)
+            FilterHighOpenings(plan, all);
+        if (choice.Rule.Role == PlanRole.SlabOpening && settings.PairSlabOpenings)
+            PairSlabOpenings(plan, all, choice.Type.Id);
         if (choice.Rule.Role == PlanRole.Wall && choice.Type.Name == "(Рамка) Марка типа" &&
             choice.Type.FamilyName == "(Марка) Стена")
         {

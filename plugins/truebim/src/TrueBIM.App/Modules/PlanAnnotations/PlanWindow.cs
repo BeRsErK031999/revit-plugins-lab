@@ -32,6 +32,18 @@ internal sealed class PlanWindow : Window
     private readonly ComboBox dimensionType = new() { MinWidth = 250, MaxWidth = 340 };
     private readonly CheckBox selected = new();
     private readonly CheckBox everyFloor = new() { Content = "Отметка на каждом полу, в том числе на одинаковой высоте" };
+    private readonly CheckBox belowCut = new()
+    {
+        Content = "В кирпичных перегородках пропускать отверстия выше среза",
+        ToolTip = "Проверяется низ отверстия по параметру «Смещение от уровня этажа». Снимите флажок для маркировки всех высот.",
+        IsChecked = true
+    };
+    private readonly CheckBox pairedSlabs = new()
+    {
+        Content = "Одна марка на пару одинаковых отверстий в плите",
+        ToolTip = "Одинаковая марка и габариты, в одном ряду до 4 мм на бумаге. Привязка к левому или нижнему отверстию.",
+        IsChecked = true
+    };
     private readonly CheckBox repeatDimensions = new() { Content = "Повторить линейные размеры образца на том же уровне" };
     private readonly CheckBox details = new() { Content = "Перенести также текст, линии, области и узлы на чистый план" };
     private readonly CheckBox revisions = new() { Content = "Включить неутверждённые облака изменений и их марки" };
@@ -139,6 +151,8 @@ internal sealed class PlanWindow : Window
         rules.Children.Add(TrueBimUi.CreateCommandBar(Label("Номер квартиры из параметра"), apartment));
         entries.IsChecked = apartment.SelectedIndex >= 0;
         rules.Children.Add(entries);
+        rules.Children.Add(belowCut);
+        rules.Children.Add(pairedSlabs);
         var spotRule = rows.First(r => r.Rule.Role == PlanRole.Elevation);
         everyFloor.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding("IsChecked") { Source = spotRule.Enabled });
         rules.Children.Add(everyFloor);
@@ -211,6 +225,7 @@ internal sealed class PlanWindow : Window
             }
             ((FrameworkElement)apartment.Parent).Visibility = masonry ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
             entries.Visibility = ((FrameworkElement)apartment.Parent).Visibility;
+            belowCut.Visibility = pairedSlabs.Visibility = masonry ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
             var missing = rules.Children.OfType<Expander>().FirstOrDefault();
             if (missing != null)
                 missing.Visibility = rows.Any(r => !r.Enabled.IsEnabled && r.Rule.Applies(masonry))
@@ -325,7 +340,9 @@ internal sealed class PlanWindow : Window
             first, step, source, copy, everyFloor.IsChecked == true, facade.Text.Trim(),
             transfer, transfer && revisions.IsChecked == true,
             source == null && mode.SelectedIndex == 0 && entries.IsChecked == true && apartment.SelectedIndex >= 0 &&
-            choices.Any(c => c.Rule.Role == PlanRole.Door));
+            choices.Any(c => c.Rule.Role == PlanRole.Door),
+            mode.SelectedIndex == 1 && belowCut.IsChecked == true,
+            mode.SelectedIndex == 1 && pairedSlabs.IsChecked == true);
         DialogResult = true;
     }
 }

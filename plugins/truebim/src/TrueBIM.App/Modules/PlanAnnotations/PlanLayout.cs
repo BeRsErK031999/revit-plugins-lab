@@ -62,6 +62,9 @@ public sealed class PlanLayout(double paper)
     }
 
     private readonly List<PlanBox> grids = [];
+    private readonly List<PlanBox> openings = [];
+    public void Opening(PlanBox bounds) => openings.Add(bounds);
+    public bool BlocksOpening(PlanBox text) => openings.Any(text.Expand(1.5 * paper).Intersects);
     public void Grid(PlanBox line) => grids.Add(line);
     public bool OverGrid(PlanBox box) => grids.Any(box.Intersects);
     public bool Clear(PlanBox box) => !occupied.Any(box.Intersects);
@@ -248,6 +251,24 @@ public sealed class PlanLayout(double paper)
 
     public static bool IsSheetFacing(string name, double widthMm) =>
         widthMm > 0 && widthMm <= 20 && MatchesFilter(name, "плита гипсовая|гипсокартон|гкл|plasterboard|gypsum board");
+
+    public static bool AboveBrickPartitionCut(string wall, double? bottom, double cut) =>
+        bottom.HasValue && bottom.Value > cut + 0.5 / 304.8 &&
+        MatchesFilter(wall, "перегород|partition") && MatchesFilter(wall, "кирпич|brick");
+
+    public static bool PairedHoles(PlanBox a, PlanBox b, double paper)
+    {
+        const double tolerance = 0.5 / 304.8;
+        var width = a.Right - a.Left;
+        var height = a.Top - a.Bottom;
+        if (width <= tolerance || height <= tolerance ||
+            Math.Abs(width - (b.Right - b.Left)) > tolerance ||
+            Math.Abs(height - (b.Top - b.Bottom)) > tolerance) return false;
+        var dx = Math.Abs(a.Left - b.Left);
+        var dy = Math.Abs(a.Bottom - b.Bottom);
+        return dx <= tolerance && dy > height + tolerance && dy <= 4 * paper ||
+               dy <= tolerance && dx > width + tolerance && dx <= 4 * paper;
+    }
 
     public static bool IsFinishLayer(string name)
     {
@@ -459,7 +480,8 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
             {
                 var text = new PlanDimensionText(Point(position, axis + offset), width, height, horizontal);
                 var box = text.Bounds.Expand(0.3 * paper);
-                if (avoidGrid && layout.OverGrid(text.Bounds.Expand(-0.2 * paper))) return false;
+                if (avoidGrid && (layout.OverGrid(text.Bounds.Expand(-0.2 * paper)) ||
+                    through && layout.BlocksOpening(text.Bounds))) return false;
                 if (!layout.Free(box) || Labels.Any(label => box.Intersects(label.Bounds))) return false;
                 if (offset != 0 && !layout.LeaderFits(anchor, text.Anchor)) return false;
                 Labels.Add(text);
@@ -500,7 +522,10 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
                 return Place(centre - outside, offset, avoidGrid) || Place(centre + outside, offset, avoidGrid);
             }
             var row = side * (height + paper);
-            if (SecondRow(row, true) || SecondRow(-row, true) || SecondRow(row, false) || SecondRow(-row, false)) continue;
+            if (SecondRow(row, true) || SecondRow(-row, true)) continue;
+            if (through && (SecondRow(row + side * 2 * paper, true) ||
+                SecondRow(-row - side * 2 * paper, true))) continue;
+            if (SecondRow(row, false) || SecondRow(-row, false)) continue;
             return false;
         }
         return true;
