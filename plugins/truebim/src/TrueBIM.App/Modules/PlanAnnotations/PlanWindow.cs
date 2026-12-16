@@ -232,6 +232,7 @@ internal sealed class PlanWindow : Window
                     ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
         };
         mode.SelectedIndex = view.Name.IndexOf("кладоч", StringComparison.OrdinalIgnoreCase) >= 0 ? 1 : 0;
+        if (mode.SelectedIndex == 1) offset.Text = "15";
     }
 
     private static TextBlock Label(string text) => new()

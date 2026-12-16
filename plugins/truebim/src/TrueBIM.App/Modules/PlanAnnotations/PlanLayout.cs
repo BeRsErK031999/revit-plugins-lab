@@ -246,8 +246,56 @@ public sealed class PlanLayout(double paper)
         }
     }
 
+    // Imported constraints can miss the intended whole millimetre by
+    // hundredths. Never round a designed fractional build-up (e.g. 12.5).
     public static bool NearIntegerMillimetres(double? feet) =>
-        feet.HasValue && Math.Abs(feet.Value * 304.8 - Math.Round(feet.Value * 304.8)) < 0.001;
+        feet.HasValue && Math.Abs(feet.Value * 304.8 - Math.Round(feet.Value * 304.8)) < 0.05;
+
+    public static bool DimensionOpening(bool perimeter, double bottom, double cut) =>
+        perimeter || bottom <= cut + 0.5 / 304.8;
+
+    // Side faces of a projecting pier are on two short perpendicular
+    // returns. Isolated reveals and different projection depths must not
+    // introduce extra ticks in a normal window row.
+    public static List<int> PierReturns(IReadOnlyList<(double Left, double Right, double Tip)> returns,
+        double start, double end, double maxWidth)
+    {
+        const double tolerance = 0.5 / 304.8;
+        var sorted = Enumerable.Range(0, returns.Count)
+            .Where(i => returns[i].Left > start + tolerance && returns[i].Right < end - tolerance)
+            .OrderBy(i => returns[i].Left).ToList();
+        var pairs = new List<(int A, int B, double Width, double Tip)>();
+        for (int i = 0; i + 1 < sorted.Count; i++)
+        {
+            int a = sorted[i], b = sorted[i + 1];
+            var left = returns[a];
+            var right = returns[b];
+            if (right.Left <= left.Right + tolerance || right.Right - left.Left > maxWidth ||
+                Math.Abs(left.Tip - right.Tip) > tolerance ||
+                Math.Abs(left.Right - left.Left - (right.Right - right.Left)) > tolerance) continue;
+            pairs.Add((a, b, right.Right - left.Left, left.Tip));
+        }
+
+        // A consistent run must occupy a substantial part of this facade.
+        // Leave irregular bays to the ordinary wall-face algorithm.
+        var best = new List<int>();
+        foreach (var sample in pairs)
+        {
+            var group = new List<int>();
+            double last = start;
+            foreach (var pair in pairs)
+            {
+                if (Math.Abs(sample.Width - pair.Width) > tolerance || Math.Abs(sample.Tip - pair.Tip) > tolerance ||
+                    returns[pair.A].Left <= last + tolerance) continue;
+                group.Add(pair.A);
+                group.Add(pair.B);
+                last = returns[pair.B].Right;
+            }
+            if (group.Count >= 4 && group.Count > best.Count &&
+                last - returns[group[0]].Left >= 0.35 * (end - start)) best = group;
+        }
+        return best;
+    }
 
     public static bool IsSheetFacing(string name, double widthMm) =>
         widthMm > 0 && widthMm <= 20 && MatchesFilter(name, "плита гипсовая|гипсокартон|гкл|plasterboard|gypsum board");

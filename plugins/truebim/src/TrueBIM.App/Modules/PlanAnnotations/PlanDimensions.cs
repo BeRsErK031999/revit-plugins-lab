@@ -20,7 +20,8 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
     private readonly HashSet<ElementId> perimeterWalls = [];
     private Document Doc => plan.Document;
     private ViewPlan View => plan.View;
-    private double Offset => settings.Offset * plan.Paper;
+    private double FacadeOffset => settings.Offset * plan.Paper;
+    private double Offset => Math.Min(FacadeOffset, 10 * plan.Paper);
     private double Step => settings.Spacing * plan.Paper;
     // Façade membership is geometry, not the paper offset of the first row.
     private double FacadeDepth => 1000 / 304.8;
@@ -300,7 +301,10 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             if (ordered.Last().Value - ordered.First().Value < span * (ordered.Count >= 6 ? 0.35 : 0.5)) continue;
             ExtendFacade(ordered, row.First(), horizontal);
             ExtendFacadeCorner(ordered, horizontal, boundary);
-            if (Create(ordered, horizontal, boundary + sign * Offset, $"Фасад · {row.First().Wall.Name}")) return true;
+            if (ordered.Count <= 5 && ProjectingPiers(ordered, row.First(), boundary) is { } piers &&
+                Create(piers, horizontal, boundary + sign * FacadeOffset, $"Выступы фасада · {row.First().Wall.Name}"))
+                return true;
+            if (Create(ordered, horizontal, boundary + sign * FacadeOffset, $"Фасад · {row.First().Wall.Name}")) return true;
         }
         return false;
     }
@@ -314,7 +318,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         var ordered = PlanLayout.DistinctStations(grids, s => s.Value);
         if (ordered.Count < 2) return;
         bool windows = settings.Choices.Any(c => c.Rule.Role is PlanRole.Window or PlanRole.Curtain);
-        var axis = boundary - Offset - (settings.WallChains ? Step : windows ? 7 * plan.Paper : 0);
+        var axis = boundary - FacadeOffset - (settings.WallChains ? Step : windows ? 7 * plan.Paper : 0);
         Create(ordered, horizontal, axis, "Шаги осей");
         if (ordered.Count > 2) Create(new[] { ordered.First(), ordered.Last() }, horizontal, axis - Step, "Габарит по осям");
     }
@@ -367,9 +371,10 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             Doc.Regenerate();
             // The project may have a dedicated whole-millimetre style for
             // nominally integral runs with small modelling tolerances.
-            if (settings.DimensionType == null && ordered.Count > 2 &&
-                dim.Segments.Cast<DimensionSegment>().Any(seg => seg.ValueString?.Length > 9) &&
-                dim.Segments.Cast<DimensionSegment>().All(seg => PlanLayout.NearIntegerMillimetres(seg.Value)))
+            if (settings.DimensionType == null && (ordered.Count == 2
+                ? dim.ValueString?.Length > 9 && PlanLayout.NearIntegerMillimetres(dim.Value)
+                : dim.Segments.Cast<DimensionSegment>().Any(seg => seg.ValueString?.Length > 9) &&
+                  dim.Segments.Cast<DimensionSegment>().All(seg => PlanLayout.NearIntegerMillimetres(seg.Value))))
             {
                 var rounded = new FilteredElementCollector(Doc).OfClass(typeof(DimensionType)).Cast<DimensionType>()
                     .FirstOrDefault(t => t.StyleType == DimensionStyleType.Linear &&
@@ -386,6 +391,10 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             bool Equal(IEnumerable<double?> measures) => measures.Zip(expected, PlanLayout.Matches).All(x => x);
             if (values.Length != expected.Count || (!Equal(values) && !Equal(values.Reverse())))
                 throw new InvalidOperationException("Длины сегментов не совпали с привязками.");
+            // Equal unsigned lengths could also describe a reflected pair.
+            if (ordered.Count == 2 && ordered.Any(s => Doc.GetElement(s.Reference.ElementId) is FamilyInstance) &&
+                Math.Abs(Along(plan.Project(dim.Origin), horizontal) - (ordered[0].Value + ordered[1].Value) / 2) > Tolerance)
+                throw new InvalidOperationException("Опорная плоскость не совпала с гранью отверстия.");
             lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis,
                 wallAxis, keepSide, sections);
         })) return false;

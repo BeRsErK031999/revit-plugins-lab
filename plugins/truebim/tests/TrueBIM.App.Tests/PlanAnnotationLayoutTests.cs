@@ -409,8 +409,40 @@ public sealed class PlanAnnotationLayoutTests
     public void WholeMillimetreStyleDoesNotRoundRealFractionalThicknesses()
     {
         Assert.True(PlanLayout.NearIntegerMillimetres(1114.999984 / 304.8));
+        Assert.True(PlanLayout.NearIntegerMillimetres(319.969949 / 304.8));
+        Assert.True(PlanLayout.NearIntegerMillimetres(355.030051 / 304.8));
+        Assert.False(PlanLayout.NearIntegerMillimetres(119.9 / 304.8));
         Assert.False(PlanLayout.NearIntegerMillimetres(12.5 / 304.8));
         Assert.False(PlanLayout.NearIntegerMillimetres(null));
+    }
+
+    [Theory]
+    [InlineData(true, 2100, true)]
+    [InlineData(true, 500, true)]
+    [InlineData(false, 500, true)]
+    [InlineData(false, 1400, false)]
+    public void HighOpeningTiesBelongOnlyOnFacades(bool exterior, int height, bool expected) =>
+        Assert.Equal(expected, PlanLayout.DimensionOpening(exterior, height / 304.8, 1200 / 304.8));
+
+    [Fact]
+    public void ReturnPairsUseOutsideFacesAndIgnoreIsolatedRevealsAndDifferentDepths()
+    {
+        var sides = new (double Left, double Right, double Tip)[]
+        {
+            (35, 35.4, 1), (12, 12.4, 1), (36.2, 36.6, 1), (13.2, 13.6, 1),
+            (22, 22.4, 2), (23.2, 23.6, 2), (48, 48.4, 1), (-0.4, 0, 1)
+        };
+        Assert.Equal(new[] { 1, 3, 0, 2 }, PlanLayout.PierReturns(sides, 0, 50, 3));
+    }
+
+    [Fact]
+    public void ALocalPairOrTwoWindowJambsDoNotReplaceAFacade()
+    {
+        Assert.Empty(PlanLayout.PierReturns([(4, 4.4, 1), (5, 5.4, 1)], 0, 50, 3));
+        Assert.Empty(PlanLayout.PierReturns([(4, 4.4, 1), (11, 11.4, 1), (20, 20.4, 1),
+            (27, 27.4, 1)], 0, 50, 3));
+        Assert.Empty(PlanLayout.PierReturns([(4, 4.4, 1), (5, 5.4, 1), (9, 9.4, 1),
+            (10, 10.4, 1)], 0, 50, 3));
     }
 
     [Fact]

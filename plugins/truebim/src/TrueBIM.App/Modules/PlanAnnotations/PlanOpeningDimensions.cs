@@ -6,6 +6,18 @@ internal sealed partial class PlanDimensions
 {
     private readonly List<(Run Run, double Min, double Max)> penetrations = [];
 
+    private bool HasDoorInsert(Run run, double left, double right)
+    {
+        foreach (var id in run.Wall.FindInserts(false, false, false, false))
+        {
+            if (Doc.GetElement(id) is not FamilyInstance { Location: LocationPoint location } door ||
+                PlanContext.CategoryOf(door) != BuiltInCategory.OST_Doors) continue;
+            var centre = Along(plan.Project(location.Point), run.Horizontal);
+            if (centre >= left - Tolerance && centre <= right + Tolerance) return true;
+        }
+        return false;
+    }
+
     // Measure the projection of a shaft return from the partition to
     // the outer face of its lining. Never mistake the sheet thickness
     // for the depth or invent an endpoint at the wall centre line.

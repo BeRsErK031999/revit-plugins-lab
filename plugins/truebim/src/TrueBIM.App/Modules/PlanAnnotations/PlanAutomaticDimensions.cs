@@ -9,7 +9,8 @@ internal sealed partial class PlanDimensions
     private readonly HashSet<ElementId> concrete = [];
     private readonly Dictionary<ElementId, List<WallFace>> byWall = [];
     private readonly Dictionary<ElementId, (WallFace Left, WallFace Right)> sides = [];
-    private readonly Dictionary<ElementId, List<(double Min, double Max)>> lowOpenings = [];
+    private sealed record WallOpening(FamilyInstance Instance, double Min, double Max, double Bottom);
+    private readonly Dictionary<ElementId, List<WallOpening>> wallOpenings = [];
 
     private void IndexWalls()
     {
@@ -78,9 +79,8 @@ internal sealed partial class PlanDimensions
             if (settings.BelowPartitionCut && PlanLayout.AboveBrickPartitionCut(wall.Name, bottom, cutHeight)) continue;
             penetrations.Add((run, locations.Min(), locations.Max()));
             if (plan.Bounds(hole) is { } bounds) plan.Layout.Opening(bounds);
-            if (bottom > cutHeight + Tolerance) continue;
-            if (!lowOpenings.TryGetValue(wall.Id, out var list)) lowOpenings[wall.Id] = list = [];
-            list.Add((locations.Min(), locations.Max()));
+            if (!wallOpenings.TryGetValue(wall.Id, out var list)) wallOpenings[wall.Id] = list = [];
+            list.Add(new(hole, locations.Min(), locations.Max(), bottom));
         }
     }
 
@@ -156,28 +156,21 @@ internal sealed partial class PlanDimensions
         var cut = PlanLayout.DistinctStations(ends.Where(f => OnFace(f, run.Axis)), f => f.Station.Value);
         double offset = Offset + run.Wall.Width / 2;
         var returns = new List<(double Limit, int Side, Station From, Station To)>();
-        if (lowOpenings.TryGetValue(id, out var openings))
+        if (wallOpenings.TryGetValue(id, out var openings))
         {
             foreach (var opening in openings)
             {
+                if (!PlanLayout.DimensionOpening(perimeter, opening.Bottom, cutHeight)) continue;
+                if (perimeter)
+                {
+                    FacadeOpening(run, sign, opening, ends);
+                    continue;
+                }
                 var a = ends.FirstOrDefault(e => Math.Abs(e.Station.Value - opening.Min) <= Tolerance);
                 var b = ends.FirstOrDefault(e => Math.Abs(e.Station.Value - opening.Max) <= Tolerance);
                 if (a == null || b == null) continue;
-                // Use a consistent station direction for a facade row:
-                // left to right for a horizontal elevation, top to bottom
-                // for a vertical one. Small asymmetric reveals must not
-                // randomly flip the datum between successive windows.
-                bool left = perimeter ? run.Horizontal : opening.Min - run.Min <= run.Max - opening.Max;
+                bool left = opening.Min - run.Min <= run.Max - opening.Max;
                 var start = left ? a.Station : b.Station;
-                if (perimeter)
-                {
-                    var terminal = ends.FirstOrDefault(e => Math.Abs(e.Station.Value - (left ? run.Min : run.Max)) <= Tolerance);
-                    if (terminal != null)
-                        Create([terminal.Station, start], run.Horizontal,
-                            run.Axis - sign * (run.Wall.Width / 2 + Math.Min(Offset, 3 * plan.Paper)),
-                            $"Привязка отверстия под окном · стена {id}", run.Axis);
-                    continue;
-                }
                 // Follow the recess up to a perpendicular partition on the same
                 // pier. The next cut opening is the limit, never jump across it.
                 var limit = left
@@ -244,7 +237,12 @@ internal sealed partial class PlanDimensions
             if (l.Face.FaceNormal.DotProduct(axis) < 0.99999 || r.Face.FaceNormal.DotProduct(axis) > -0.99999) continue;
             withOpenings.Add(id);
             var ties = returns.Where(t => Math.Abs(t.Limit - l.Station.Value) <= Tolerance ||
-                Math.Abs(t.Limit - r.Station.Value) <= Tolerance).GroupBy(t => t.Side).OrderByDescending(g => g.Count()).FirstOrDefault();
+                    Math.Abs(t.Limit - r.Station.Value) <= Tolerance)
+                .Where(t => !supports.Any(s => s.Horizontal == run.Horizontal &&
+                    s.Low <= run.Axis + run.Wall.Width && s.High >= run.Axis - run.Wall.Width &&
+                    s.Station.Value > Math.Min(t.To.Value, t.Limit) + Tolerance &&
+                    s.Station.Value < Math.Max(t.To.Value, t.Limit) - Tolerance))
+                .GroupBy(t => t.Side).OrderByDescending(g => g.Count()).FirstOrDefault();
             var stations = new List<Station> { l.Station, r.Station };
             if (LayeredReturn(run, l.Station, r.Station, offset)) continue;
             if (ties != null) stations.AddRange(ties.SelectMany(t => new[] { t.From, t.To }));
@@ -284,10 +282,11 @@ internal sealed partial class PlanDimensions
                     if (endFace != null) stations.Add(endFace.Station);
                 }
             }
-            if (ties == null && stations.Count == 3 && Doc.GetElement(stations[2].Reference.ElementId) is RevitLinkInstance)
+            if (ties == null && stations.Count == 3 && Doc.GetElement(stations[2].Reference.ElementId) is RevitLinkInstance &&
+                HasDoorInsert(run, l.Station.Value, r.Station.Value))
             {
-                // A jamb anchored to a column may have a short pier on the
-                // opposite side too. Dimension to the outside of that return.
+                // Include the second short pier on an installed door. Keep
+                // a simple opening tied to one structural datum.
                 bool low = stations[2].Value > r.Station.Value;
                 var end = low ? run.Min : run.Max;
                 var jamb = low ? l.Station.Value : r.Station.Value;
