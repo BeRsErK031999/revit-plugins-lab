@@ -100,4 +100,34 @@ public sealed class OpeningLayoutTests
     [InlineData(12, 400)]
     public void OpeningLengthUsesAlphaOne(double diameter, double length) =>
         Assert.Equal(length, SlabLayoutRules.OpeningAnchor(diameter, 435, 1.4));
+
+    [Theory]
+    [InlineData(230, 100)] // Four axes cannot fit.
+    [InlineData(250, 100)] // Interleaved axes already have 50 mm.
+    [InlineData(280, 100)] // Moving one side cannot resolve the conflict.
+    [InlineData(300, 50)]  // The original second axes coincide.
+    [InlineData(319, 65)]  // A 30 mm reduction would leave only 49 mm.
+    [InlineData(320, 70)]
+    [InlineData(350, 100)]
+    public void PierSpacingMovesOnlyTheSecondAxisOnOneFacingSide(double width, double expectedB)
+    {
+        var low = new OpeningBox(0, 1000, -600, 0);
+        var high = new OpeningBox(0, 1000, width, width + 600);
+        var expected = new[] { -750, -650, 50, 150, width - 50 - expectedB, width - 50, width + 650, width + 750 };
+        foreach (var groups in new[] { new[] { low, high }, new[] { high, low } })
+            Assert.Equal(expected.OrderBy(x => x), OpeningLayout.Rows(groups, false, 50, 100, 350).Select(r => r.Station).OrderBy(x => x));
+    }
+
+    [Fact]
+    public void UpperLimitUsesTheEnteredOffsetsAndFacesMustOverlap()
+    {
+        var low = new OpeningBox(0, 500, -500, 0);
+        var high = new OpeningBox(0, 500, 230, 730);
+        // a=10 and b=100 give an inclusive upper limit of 230 mm.
+        Assert.Contains(new OpeningRow(160, 0, 500), OpeningLayout.Rows(new[] { low, high }, false, 10, 100, 350));
+        var outside = new OpeningBox(0, 500, 231, 731);
+        Assert.Contains(new OpeningRow(121, 0, 500), OpeningLayout.Rows(new[] { low, outside }, false, 10, 100, 350));
+        var diagonal = new OpeningBox(510, 1010, 230, 730);
+        Assert.Contains(new OpeningRow(120, 510, 1010), OpeningLayout.Rows(new[] { low, diagonal }, false, 10, 100, 350));
+    }
 }

@@ -29,26 +29,51 @@ public sealed class SharedFolderUpdateService
     }
 
     public async Task<UpdatePackage> CheckAsync(CancellationToken cancellationToken)
+        => (await CheckWithNotesAsync(cancellationToken)).Package;
+
+    public async Task<AvailableUpdate> CheckWithNotesAsync(CancellationToken cancellationToken)
     {
-        Task<UpdatePackage> operation = RunNetworkOperation(() =>
+        Task<AvailableUpdate> operation = RunNetworkOperation(() =>
         {
             using FileStream stream = new(Path.Combine(releaseDirectory, ManifestFileName), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length > 64 * 1024) throw new InvalidDataException("Описание обновления слишком большое.");
             using StreamReader reader = new(stream, new UTF8Encoding(false, true));
-            return ParseManifest(reader.ReadToEnd());
+            return ParseManifestWithNotes(reader.ReadToEnd());
         }, cancellationToken);
         return await AwaitWithTimeout(operation, checkTimeout, cancellationToken);
     }
 
-    public static UpdatePackage ParseManifest(string json)
+    public static UpdatePackage ParseManifest(string json) => ParseManifestWithNotes(json).Package;
+
+    public static AvailableUpdate ParseManifestWithNotes(string json)
     {
         using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 8 });
         JsonElement root = document.RootElement;
         if (root.GetProperty("schemaVersion").GetInt32() != 1 || root.GetProperty("product").GetString() != "TrueBIM")
             throw new InvalidDataException("Файл обновлений не соответствует TrueBIM.");
         JsonElement latest = root.GetProperty("latest");
-        return new UpdatePackage(latest.GetProperty("version").GetString()!,
+        UpdatePackage package = new(latest.GetProperty("version").GetString()!,
             latest.GetProperty("file").GetString()!, latest.GetProperty("sha256").GetString()!);
+        SortedDictionary<Version, IReadOnlyList<string>> releaseNotes = new();
+        if (root.TryGetProperty("releaseNotes", out JsonElement notes) && notes.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty entry in notes.EnumerateObject())
+            {
+                if (!Version.TryParse(entry.Name, out Version? version) || version.Build < 0 ||
+                    version.Revision >= 0 || version.ToString(3) != entry.Name ||
+                    version > package.Version || entry.Value.ValueKind != JsonValueKind.Array)
+                    continue;
+
+                string[] changes = entry.Value.EnumerateArray()
+                    .Where(change => change.ValueKind == JsonValueKind.String)
+                    .Select(change => change.GetString()!.Trim())
+                    .Where(change => change.Length > 0)
+                    .ToArray();
+                if (changes.Length > 0) releaseNotes[version] = changes;
+            }
+        }
+
+        return new AvailableUpdate(package, releaseNotes);
     }
 
     public async Task<PreparedUpdate> PrepareAsync(UpdatePackage package, IProgress<int>? progress, CancellationToken cancellationToken)
@@ -127,6 +152,27 @@ public sealed class SharedFolderUpdateService
         timer.Cancel();
         cancellationToken.ThrowIfCancellationRequested();
         return await operation;
+    }
+}
+
+public sealed class AvailableUpdate
+{
+    private readonly SortedDictionary<Version, IReadOnlyList<string>> releaseNotes;
+
+    internal AvailableUpdate(UpdatePackage package, SortedDictionary<Version, IReadOnlyList<string>> releaseNotes)
+    {
+        Package = package;
+        this.releaseNotes = releaseNotes;
+    }
+
+    public UpdatePackage Package { get; }
+
+    public IEnumerable<KeyValuePair<Version, IReadOnlyList<string>>> GetVisibleChanges(Version installedVersion)
+    {
+        // SortedDictionary uses numeric Version order. Keep the last two entries visible after installation.
+        return Package.Version > installedVersion
+            ? releaseNotes.Where(entry => entry.Key > installedVersion)
+            : releaseNotes.Skip(Math.Max(0, releaseNotes.Count - 2));
     }
 }
 

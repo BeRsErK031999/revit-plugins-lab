@@ -19,6 +19,24 @@ public sealed class UpdateWindow : TrueBimWindow
     private readonly TextBlock status = new() { Name = "UpdateStatus", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) };
     private readonly ProgressBar progress = new() { Height = 5, Minimum = 0, Maximum = 100, Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
     private readonly Button check;
+    private readonly StackPanel releaseNotes = new();
+    private readonly ScrollViewer notesScroll = new()
+    {
+        Name = "ReleaseNotes",
+        MaxHeight = 180,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+    };
+    private readonly Border changesSection = new()
+    {
+        Visibility = Visibility.Collapsed,
+        Margin = new Thickness(0, 14, 0, 0),
+        Padding = new Thickness(14, 12, 14, 12),
+        BorderBrush = TrueBimBrushes.Border,
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(8),
+        Background = TrueBimBrushes.Surface
+    };
     private readonly Button update;
     private readonly Button close;
     private UpdatePackage? package;
@@ -53,6 +71,17 @@ public sealed class UpdateWindow : TrueBimWindow
         versions.Children.Add(current);
         versions.Children.Add(available);
         root.Children.Add(versions);
+        StackPanel changes = new();
+        changes.Children.Add(new TextBlock
+        {
+            Text = "Что изменилось",
+            FontSize = TrueBimTheme.SectionTitleFontSize,
+            FontWeight = FontWeights.SemiBold
+        });
+        notesScroll.Content = releaseNotes;
+        changes.Children.Add(notesScroll);
+        changesSection.Child = changes;
+        root.Children.Add(changesSection);
         root.Children.Add(status);
         root.Children.Add(progress);
         root.Children.Add(new TextBlock { Text = SharedFolderUpdateService.ReleaseDirectory, Foreground = TrueBimBrushes.TextSecondary,
@@ -82,12 +111,16 @@ public sealed class UpdateWindow : TrueBimWindow
     private async Task CheckAsync()
     {
         package = null;
+        releaseNotes.Children.Clear();
+        changesSection.Visibility = Visibility.Collapsed;
         SetBusy(true);
         availableVersion.Text = "Проверяем…";
         status.Text = "Читаем сведения об обновлении из общей папки.";
         try
         {
-            package = await service.CheckAsync(lifetime.Token);
+            AvailableUpdate available = await service.CheckWithNotesAsync(lifetime.Token);
+            package = available.Package;
+            ShowChanges(available);
             availableVersion.Text = package.Version.ToString(3);
             status.Text = package.Version > SharedFolderUpdateService.CurrentVersion
                 ? "Доступна новая версия. После загрузки сохраните модели и закройте Revit во всех сеансах своей учётной записи. Установка начнётся автоматически."
@@ -96,6 +129,27 @@ public sealed class UpdateWindow : TrueBimWindow
         catch (OperationCanceledException) { }
         catch (Exception exception) { ShowError(exception); }
         finally { if (!lifetime.IsCancellationRequested) SetBusy(false); }
+    }
+
+    private void ShowChanges(AvailableUpdate available)
+    {
+        foreach (var release in available.GetVisibleChanges(SharedFolderUpdateService.CurrentVersion))
+        {
+            releaseNotes.Children.Add(new TextBlock
+            {
+                Text = release.Key.ToString(3),
+                Foreground = TrueBimBrushes.Primary,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 10, 0, 2)
+            });
+            foreach (string change in release.Value)
+                releaseNotes.Children.Add(new TextBlock { Text = "• " + change, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 2) });
+        }
+
+        if (releaseNotes.Children.Count == 0)
+            releaseNotes.Children.Add(new TextBlock { Text = "Список изменений пока не опубликован.", Foreground = TrueBimBrushes.TextSecondary, Margin = new Thickness(0, 8, 0, 0) });
+        notesScroll.ScrollToTop();
+        changesSection.Visibility = Visibility.Visible;
     }
 
     private async Task PrepareAsync()

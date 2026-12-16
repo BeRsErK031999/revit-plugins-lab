@@ -33,6 +33,14 @@ public sealed class AppRibbonButtonDefinitionTests
             "ведомости отделки"
         },
         {
+            "TrueBIM_PlanAnnotations",
+            TrueBimRibbon.ArPanelName,
+            "Оформление планов",
+            $"TrueBIM.App.Commands.{nameof(PlanAnnotationsCommand)}",
+            TrueBimIcon.AutoTags,
+            "кладочном плане"
+        },
+        {
             "TrueBIM_SketchSplit",
             TrueBimRibbon.ArPanelName,
             "Разделить контуры",

@@ -1,0 +1,336 @@
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI.Selection;
+
+namespace TrueBIM.App.Modules.PlanAnnotations;
+
+internal sealed record ChainInput(PlanPoint Start, PlanPoint End, PlanPoint Line)
+{
+    public static ChainInput Pick(PlanContext plan, Selection selection) => new(
+        plan.Project(selection.PickPoint("Начало прохода через стены")),
+        plan.Project(selection.PickPoint("Конец прохода. Направление по ближайшей оси вида")),
+        plan.Project(selection.PickPoint("Положение размерной линии")));
+}
+
+internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings settings)
+{
+    private const double Tolerance = 0.5 / 304.8;
+    private readonly HashSet<string> existing = new();
+    private readonly List<WallFace> faces = [];
+    private readonly List<Run> runs = [];
+    private Document Doc => plan.Document;
+    private ViewPlan View => plan.View;
+    private double Offset => settings.Offset * plan.Paper;
+    private double Step => settings.Spacing * plan.Paper;
+    private double cutHeight;
+
+    private sealed record Station(double Value, Reference Reference);
+    private sealed record WallFace(ElementId Wall, bool Horizontal, Station Station, PlanarFace Face);
+    private sealed record Run(Wall Wall, bool Horizontal, double Axis, double Min, double Max);
+
+    public void Place(ChainInput? pick)
+    {
+        if (!settings.Grids && !settings.WallChains && pick == null && !settings.RepeatDimensions) return;
+        foreach (var dimension in plan.Dimensions)
+        {
+            if (dimension is SpotDimension || dimension.Curve is not Line) continue;
+            var refs = dimension.References.Cast<Reference>().ToList();
+            if (refs.Count >= 2) existing.Add(Key(refs));
+        }
+        if (settings.RepeatDimensions && settings.Sample != null)
+        {
+            Repeat(settings.Sample);
+            return;
+        }
+        using var range = View.GetViewRange();
+        var level = Doc.GetElement(range.GetLevelId(PlanViewPlane.CutPlane)) as Level ?? View.GenLevel;
+        cutHeight = level.ProjectElevation + range.GetOffset(PlanViewPlane.CutPlane);
+        ReadWalls(settings.WallChains || pick != null);
+        if (pick != null) PickedChain(pick);
+        if (settings.WallChains) IndexWalls();
+        foreach (var horizontal in new[] { true, false })
+        {
+            var bounds = runs.SelectMany(r => r.Horizontal == horizontal
+                ? new[] { r.Axis - r.Wall.Width / 2, r.Axis + r.Wall.Width / 2 }
+                : new[] { r.Min, r.Max }).ToList();
+            if (bounds.Count == 0)
+            {
+                var points = plan.Visible.OfType<Grid>().Select(g => g.Curve).OfType<Line>()
+                    .SelectMany(l => new[] { l.GetEndPoint(0), l.GetEndPoint(1) });
+                bounds.AddRange(points.Select(p => Across(plan.Project(p), horizontal)));
+            }
+            if (bounds.Count == 0) continue;
+            double low = bounds.Min(), high = bounds.Max();
+            if (settings.WallChains) WallChains(horizontal, low, high);
+            if (settings.Grids) GridChains(horizontal, low);
+        }
+        if (settings.WallChains) CrossWalls();
+    }
+
+    private void Repeat(ViewPlan source)
+    {
+        var originals = new FilteredElementCollector(Doc, source.Id).OfClass(typeof(Dimension))
+            .Cast<Dimension>().Where(d => d is not SpotDimension && d.Curve is Line && d.References.Size >= 2).ToList();
+        if (originals.Count == 0)
+        {
+            plan.Issues.Add("На образце нет линейных размеров с привязками.");
+            return;
+        }
+        var pending = new List<Dimension>();
+        foreach (var original in originals)
+        {
+            var refs = original.References.Cast<Reference>().ToList();
+            if (existing.Contains(Key(refs))) { plan.Existing++; continue; }
+            var hosts = refs.Select(r => Doc.GetElement(r.ElementId)).ToList();
+            if (hosts.Any(e => e is RevitLinkInstance link && link.GetLinkDocument() == null))
+                plan.Issues.Add($"Размер {original.Id} · не загружена связанная модель.");
+            else if (hosts.Any(e => e == null || e.ViewSpecific))
+                plan.Issues.Add($"Размер {original.Id} · отсутствует привязка или требуется детализация исходного вида.");
+            else pending.Add(original);
+        }
+        if (pending.Count == 0) return;
+
+        string Signature(Dimension d)
+        {
+            var line = (Line)d.Curve;
+            var normal = View.ViewDirection.CrossProduct(line.Direction);
+            var distance = normal.DotProduct(line.Origin);
+            if (normal.X < -1e-8 || Math.Abs(normal.X) <= 1e-8 && normal.Y < 0) distance *= -1;
+            var values = d.NumberOfSegments == 0 ? new[] { d.Value } : d.Segments.Cast<DimensionSegment>().Select(s => s.Value);
+            return Key(d.References.Cast<Reference>()) + ":" + d.GetTypeId() + ":" + Math.Round(distance, 5) +
+                ":" + string.Join(",", values.Select(v => Math.Round(v ?? -1, 5)));
+        }
+        bool copied = plan.TryCreate("Размеры образца", () =>
+        {
+            var expected = pending.Select(Signature).OrderBy(x => x).ToList();
+            using var options = new CopyPasteOptions();
+            var ids = ElementTransformUtils.CopyElements(source, pending.Select(d => d.Id).ToList(), View, Transform.Identity, options);
+            Doc.Regenerate();
+            var result = ids.Select(Doc.GetElement).Where(e => e != null).ToList();
+            if (result.Count != pending.Count || result.Any(e => e.OwnerViewId != View.Id || e is not Dimension) ||
+                !expected.SequenceEqual(result.Cast<Dimension>().Select(Signature).OrderBy(x => x)))
+                throw new InvalidOperationException("Вместо общего копирования размеры построены и проверены по отдельности.");
+        });
+        if (copied)
+        {
+            plan.Chains += pending.Count;
+            return;
+        }
+        foreach (var original in pending)
+        {
+            if (plan.TryCreate($"Размер образца {original.Id}", () =>
+            {
+                var refs = new ReferenceArray();
+                foreach (Reference r in original.References)
+                    refs.Append(Doc.GetElement(r.ElementId) is Grid grid ? new Reference(grid) : r);
+                var result = Doc.Create.NewDimension(View, (Line)original.Curve, refs, original.DimensionType);
+                Doc.Regenerate();
+                if (result == null || Signature(original) != Signature(result))
+                    throw new InvalidOperationException("Привязки или значения размера изменились.");
+                if (original.NumberOfSegments == 0)
+                {
+                    if (!string.IsNullOrEmpty(original.ValueOverride)) result.ValueOverride = original.ValueOverride;
+                    if (!string.IsNullOrEmpty(original.Prefix)) result.Prefix = original.Prefix;
+                    if (!string.IsNullOrEmpty(original.Suffix)) result.Suffix = original.Suffix;
+                    if (!string.IsNullOrEmpty(original.Above)) result.Above = original.Above;
+                    if (!string.IsNullOrEmpty(original.Below)) result.Below = original.Below;
+                    if (original.IsTextPositionAdjustable() && result.IsTextPositionAdjustable())
+                        result.TextPosition = original.TextPosition;
+                }
+                else for (int i = 0; i < original.NumberOfSegments; i++)
+                {
+                    var from = original.Segments.get_Item(i);
+                    var to = result.Segments.get_Item(i);
+                    if (!string.IsNullOrEmpty(from.ValueOverride)) to.ValueOverride = from.ValueOverride;
+                    if (!string.IsNullOrEmpty(from.Prefix)) to.Prefix = from.Prefix;
+                    if (!string.IsNullOrEmpty(from.Suffix)) to.Suffix = from.Suffix;
+                    if (!string.IsNullOrEmpty(from.Above)) to.Above = from.Above;
+                    if (!string.IsNullOrEmpty(from.Below)) to.Below = from.Below;
+                    if (from.IsTextPositionAdjustable() && to.IsTextPositionAdjustable())
+                        to.TextPosition = from.TextPosition;
+                }
+            })) plan.Chains++;
+        }
+    }
+
+    private bool Included(Element e) => !settings.SelectionOnly || plan.Selection.Contains(e.Id);
+    private static double Along(PlanPoint p, bool horizontal) => horizontal ? p.X : p.Y;
+    private static double Across(PlanPoint p, bool horizontal) => horizontal ? p.Y : p.X;
+    private XYZ At(double station, double axis, bool horizontal, double? z = null) =>
+        plan.Point(horizontal ? new(station, axis) : new(axis, station), z ?? cutHeight);
+
+    private void ReadWalls(bool needFaces)
+    {
+        var options = new Options { ComputeReferences = true, IncludeNonVisibleObjects = false };
+        int skipped = 0;
+        foreach (var wall in plan.Walls)
+        {
+            plan.Progress?.Invoke($"Поиск граней · стена {wall.Id}");
+            if (wall.Location is not LocationCurve { Curve: Line line }) { skipped++; continue; }
+            bool horizontal = Math.Abs(line.Direction.DotProduct(View.RightDirection)) > 0.999999;
+            if (!horizontal && Math.Abs(line.Direction.DotProduct(View.UpDirection)) < 0.999999) { skipped++; continue; }
+            var p = plan.Project(line.GetEndPoint(0));
+            var q = plan.Project(line.GetEndPoint(1));
+            var start = Along(p, horizontal);
+            var end = Along(q, horizontal);
+            runs.Add(new(wall, horizontal, Across(p, horizontal), Math.Min(start, end), Math.Max(start, end)));
+            if (!needFaces || !Included(wall) || wall.WallType.Kind != WallKind.Basic) continue;
+            try
+            {
+                var geometry = wall.get_Geometry(options);
+                if (geometry == null) continue;
+                foreach (var face in geometry.OfType<Solid>().SelectMany(s => s.Faces.OfType<PlanarFace>()))
+                {
+                    if (face.Reference == null) continue;
+                    bool alongX = Math.Abs(face.FaceNormal.DotProduct(View.RightDirection)) > 0.999999;
+                    if (!alongX && Math.Abs(face.FaceNormal.DotProduct(View.UpDirection)) < 0.999999) continue;
+                    var value = Along(plan.Project(face.Origin), alongX);
+                    faces.Add(new(wall.Id, alongX, new(value, face.Reference), face));
+                }
+            }
+            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+            catch (Exception ex) { plan.Issues.Add($"Грани стены {wall.Id} · {ex.Message}"); }
+        }
+        if (skipped > 0 && needFaces) plan.Issues.Add($"Криволинейных или наклонных в плане стен вне расчёта размеров: {skipped}.");
+    }
+
+    private bool OnFace(WallFace face, double axis, double? z = null) =>
+        face.Face.Project(At(face.Station.Value, axis, face.Horizontal, z))?.Distance < Tolerance;
+
+    private void PickedChain(ChainInput pick)
+    {
+        bool horizontal = Math.Abs(pick.End.X - pick.Start.X) >= Math.Abs(pick.End.Y - pick.Start.Y);
+        var a = Along(pick.Start, horizontal);
+        var b = Along(pick.End, horizontal);
+        var axis = Across(pick.Start, horizontal);
+        var stations = faces.Where(f => f.Horizontal == horizontal &&
+            f.Station.Value >= Math.Min(a, b) - Tolerance && f.Station.Value <= Math.Max(a, b) + Tolerance &&
+            OnFace(f, axis)).Select(f => f.Station).ToList();
+        if (PlanLayout.DistinctStations(stations, s => s.Value).Count < 2)
+        {
+            plan.Issues.Add("Проход пересёк меньше двух граней на высоте секущей плоскости.");
+            return;
+        }
+        Create(stations, horizontal, Across(pick.Line, horizontal), "Внутренняя цепочка");
+    }
+
+    private void WallChains(bool horizontal, double low, double high)
+    {
+        var groups = runs.Where(r => r.Horizontal == horizontal && Included(r.Wall) && r.Wall.WallType.Kind == WallKind.Basic && !concrete.Contains(r.Wall.Id))
+            .GroupBy(r => Math.Round(r.Axis / Tolerance)).ToList();
+        bool lower = Facade(groups, horizontal, low, -1);
+        bool upper = Facade(groups, horizontal, high, 1);
+        foreach (var run in groups.SelectMany(g => g).Where(r => mainWalls.Contains(r.Wall.Id)))
+        {
+            var perimeter = lower && run.Axis - low < Offset || upper && high - run.Axis < Offset;
+            Openings(run, perimeter, run.Axis - low < high - run.Axis ? -1 : 1);
+        }
+    }
+
+    // At window sills the cladding can stop below the cut plane. Dimension one coherent row
+    // of the requested wall type, without combining it with the insulation behind it.
+    private bool Facade(List<IGrouping<double, Run>> groups, bool horizontal, double boundary, int sign)
+    {
+        if (settings.FacadeFilter.Length == 0) return false;
+        var perimeter = groups.Where(g => Math.Abs(g.First().Axis - boundary) < Offset).SelectMany(g => g).ToList();
+        if (perimeter.Count == 0) return false;
+        var span = perimeter.Max(r => r.Max) - perimeter.Min(r => r.Min);
+        var rows = perimeter.GroupBy(r => Math.Round(r.Axis / Tolerance))
+            .SelectMany(g => g.Where(r => PlanLayout.MatchesFilter(r.Wall.Name, settings.FacadeFilter))
+                .GroupBy(r => r.Wall.GetTypeId()))
+            .OrderByDescending(g => g.Max(r => r.Max) - g.Min(r => r.Min));
+        foreach (var row in rows)
+        {
+            var ids = new HashSet<ElementId>(row.Select(r => r.Wall.Id));
+            var axis = row.First().Axis;
+            var stations = faces.Where(f => f.Horizontal == horizontal && ids.Contains(f.Wall) &&
+                (OnFace(f, axis) || OnFace(f, axis, View.GenLevel.ProjectElevation + Tolerance)))
+                .Select(f => f.Station);
+            var ordered = PlanLayout.DistinctStations(stations, s => s.Value);
+            if (ordered.Count < 3 || ordered.Last().Value - ordered.First().Value < span / 2) continue;
+            ExtendFacade(ordered, row.First(), horizontal);
+            if (Create(ordered, horizontal, boundary + sign * Offset, $"Фасад · {row.First().Wall.Name}")) return true;
+        }
+        return false;
+    }
+
+    private void GridChains(bool horizontal, double boundary)
+    {
+        var direction = horizontal ? View.UpDirection : View.RightDirection;
+        var grids = plan.Visible.OfType<Grid>().Where(Included)
+            .Where(g => g.Curve is Line l && Math.Abs(l.Direction.DotProduct(direction)) > 0.999999)
+            .Select(g => new Station(Along(plan.Project(g.Curve.GetEndPoint(0)), horizontal), new Reference(g)));
+        var ordered = PlanLayout.DistinctStations(grids, s => s.Value);
+        if (ordered.Count < 2) return;
+        // Leave enough space for façade labels between the building and the grid rows.
+        var windowBand = settings.Choices.Any(c => c.Rule.Role is PlanRole.Window or PlanRole.Curtain);
+        var axis = boundary - (settings.WallChains ? Offset + Step : windowBand ? Math.Max(Offset, 27 * plan.Paper) : Offset);
+        Create(ordered, horizontal, axis, "Шаги осей");
+        if (ordered.Count > 2) Create(new[] { ordered.First(), ordered.Last() }, horizontal, axis - Step, "Габарит по осям");
+    }
+
+    private string Key(IEnumerable<Reference> refs) => string.Join("|", refs.Select(r =>
+        Doc.GetElement(r.ElementId) is Grid ? "grid-" + r.ElementId : r.ConvertToStableRepresentation(Doc))
+        .OrderBy(x => x, StringComparer.Ordinal));
+
+    private bool Create(IEnumerable<Station> input, bool horizontal, double axis, string label, double? wallAxis = null, bool keepSide = false)
+    {
+        var ordered = PlanLayout.DistinctStations(input, s => s.Value);
+        if (ordered.Count < 2) return false;
+        var key = Key(ordered.Select(s => s.Reference));
+        if (existing.Contains(key))
+        {
+            if (wallAxis.HasValue)
+            {
+                var old = plan.Dimensions.FirstOrDefault(d => d is not SpotDimension && d.Curve is Line &&
+                    Key(d.References.Cast<Reference>()) == key);
+                if (old?.Curve is Line line)
+                {
+                    var previousAxis = Across(plan.Project(line.Origin), horizontal);
+                    foreach (var s in ordered)
+                        plan.Layout.Dimension(PlanBox.Span(plan.Project(At(s.Value, wallAxis.Value, horizontal)),
+                            plan.Project(At(s.Value, previousAxis, horizontal))).Expand(0.18 * plan.Paper));
+                }
+            }
+            plan.Existing++;
+            return true;
+        }
+        DimensionLane? lane = null;
+        if (!plan.TryCreate(label, () =>
+        {
+            var line = Line.CreateBound(At(ordered.First().Value, axis, horizontal), At(ordered.Last().Value, axis, horizontal));
+            var refs = new ReferenceArray();
+            foreach (var s in ordered) refs.Append(s.Reference);
+            var dim = settings.DimensionType == null
+                ? Doc.Create.NewDimension(View, line, refs)
+                : Doc.Create.NewDimension(View, line, refs, settings.DimensionType);
+            if (dim == null) throw new InvalidOperationException("Revit не создал размер.");
+            Doc.Regenerate();
+            // The project may have a dedicated whole-millimetre style for
+            // nominally integral runs with small modelling tolerances.
+            if (settings.DimensionType == null && ordered.Count > 2 &&
+                dim.Segments.Cast<DimensionSegment>().Any(seg => seg.ValueString?.Length > 9) &&
+                dim.Segments.Cast<DimensionSegment>().All(seg => PlanLayout.NearIntegerMillimetres(seg.Value)))
+            {
+                var rounded = new FilteredElementCollector(Doc).OfClass(typeof(DimensionType)).Cast<DimensionType>()
+                    .FirstOrDefault(t => t.StyleType == DimensionStyleType.Linear &&
+                        t.Name.StartsWith(dim.DimensionType.Name, StringComparison.OrdinalIgnoreCase) &&
+                        t.Name.IndexOf("округление до целых", StringComparison.OrdinalIgnoreCase) >= 0);
+                if (rounded != null)
+                {
+                    dim.ChangeTypeId(rounded.Id);
+                    Doc.Regenerate();
+                }
+            }
+            var values = ordered.Count == 2 ? new[] { dim.Value } : dim.Segments.Cast<DimensionSegment>().Select(s => s.Value).ToArray();
+            var expected = ordered.Zip(ordered.Skip(1), (a, b) => b.Value - a.Value).ToList();
+            bool Equal(IEnumerable<double?> measures) => measures.Zip(expected, PlanLayout.Matches).All(x => x);
+            if (values.Length != expected.Count || (!Equal(values) && !Equal(values.Reverse())))
+                throw new InvalidOperationException("Длины сегментов не совпали с привязками.");
+            lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis, wallAxis, keepSide);
+        })) return false;
+        lane!.Reserve(plan.Layout);
+        existing.Add(key);
+        plan.Chains++;
+        return true;
+    }
+}
