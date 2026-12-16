@@ -523,6 +523,14 @@ public static class TrueBimRibbon
             "Выберите область поиска, категории, семейства и экземпляры, затем загруженный тип замены. Результат показывает заменённые экземпляры и причины пропуска."),
         new(
             BimCoordinationPanelName,
+            "TrueBIM_BatchLinks",
+            "Пакетные связи RVT",
+            $"{CommandNamespace}.{nameof(BatchLinksCommand)}",
+            TrueBimIcon.Import,
+            "Подключает несколько моделей RVT из файлов или папки.",
+            "Выберите способ размещения и рабочий набор. Существующие связи сохраняются, результат показывается по каждому файлу."),
+        new(
+            BimCoordinationPanelName,
             "TrueBIM_ClashReport",
             "Отчёт\nколлизий",
             $"{CommandNamespace}.{nameof(ClashReportCommand)}",
@@ -667,14 +675,15 @@ public static class TrueBimRibbon
         new(ToolsPanelName,
         [
             Menu("TrueBIM_ModelMenu", "Модель", TrueBimIcon.Family,
-                "Семейства, геометрия и проверка модели.",
+                "Семейства, связи RVT, геометрия и проверка модели.",
             [
                 MenuItem("TrueBIM_FamilyManager"),
                 MenuItem("TrueBIM_ReplaceFamilies"),
                 MenuItem("TrueBIM_JoinCut"),
                 MenuItem("TrueBIM_ColorByParameter", beginsGroup: true),
                 MenuItem("TrueBIM_ParameterAudit"),
-                MenuItem("TrueBIM_ClashReport")
+                MenuItem("TrueBIM_ClashReport"),
+                MenuItem("TrueBIM_BatchLinks")
             ]),
             Menu("TrueBIM_ParametersMenu", "Параметры", TrueBimIcon.Parameters,
                 "Копирование и управление параметрами, рабочие наборы.",

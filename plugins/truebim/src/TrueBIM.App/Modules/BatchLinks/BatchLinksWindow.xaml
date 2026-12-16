@@ -1,0 +1,100 @@
+<ui:TrueBimWindow x:Class="TrueBIM.App.Modules.BatchLinks.BatchLinksWindow"
+        xmlns:ui="clr-namespace:TrueBIM.App.UI"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="TrueBIM • Пакетные связи RVT" Width="832" Height="626" MinWidth="744" MinHeight="480"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Grid Margin="16">
+        <Grid.Resources>
+            <Style TargetType="Button" BasedOn="{StaticResource TrueBim.SecondaryButtonStyle}"/>
+            <Style TargetType="ComboBox" BasedOn="{StaticResource TrueBim.ComboBoxStyle}">
+                <Setter Property="Margin" Value="0,6,0,0"/>
+            </Style>
+            <Style TargetType="CheckBox" BasedOn="{StaticResource TrueBim.CheckBoxStyle}"/>
+            <Style x:Key="Card" TargetType="Border">
+                <Setter Property="Background" Value="White"/>
+                <Setter Property="BorderBrush" Value="#D2DAE5"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="CornerRadius" Value="8"/>
+                <Setter Property="Padding" Value="16"/>
+            </Style>
+        </Grid.Resources>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,16">
+            <Border Width="42" Height="42" Background="#E4EEFC" CornerRadius="12" Margin="0,0,12,0">
+                <Canvas Width="28" Height="28" RenderTransformOrigin="0.5,0.5">
+                    <Canvas.RenderTransform><RotateTransform Angle="-45"/></Canvas.RenderTransform>
+                    <Rectangle Canvas.Left="0" Canvas.Top="8" Width="17" Height="12" RadiusX="6" RadiusY="6" Stroke="#1E4594" StrokeThickness="2.6"/>
+                    <Rectangle Canvas.Left="11" Canvas.Top="8" Width="17" Height="12" RadiusX="6" RadiusY="6" Stroke="#2D70B1" StrokeThickness="2.6"/>
+                </Canvas>
+            </Border>
+            <TextBlock Name="Header" Text="Пакетные связи RVT" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        </DockPanel>
+        <Border Grid.Row="1" Style="{StaticResource Card}">
+            <Grid>
+                <DockPanel Name="SelectionPanel">
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button Name="Add" Content="Добавить файлы…" Margin="0,0,8,0"/>
+                            <Button Name="Folder" Content="Из папки…" Margin="0,0,8,0" ToolTipService.InitialShowDelay="300"
+                                    ToolTip="Из папки берутся RVT без подпапок и копий вида имя.0001.rvt."/>
+                            <Button Name="Remove" Content="Убрать выбранные" IsEnabled="False"/>
+                        </StackPanel>
+                        <TextBlock Text="Файлы" VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold"/>
+                    </DockPanel>
+                    <Grid>
+                        <ListBox Name="Files" SelectionMode="Extended" HorizontalContentAlignment="Stretch"
+                                 BorderBrush="#D2DAE5" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="False">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="6,5" ToolTip="{Binding FullName}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="5*"/>
+                                            <ColumnDefinition Width="6*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,16,0"/>
+                                        <TextBlock Text="{Binding DirectoryName}" Grid.Column="1" TextTrimming="CharacterEllipsis" Opacity="0.8"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock Name="Empty" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#485463"
+                                   IsHitTestVisible="False" Text="Добавьте модели RVT или выберите папку"/>
+                    </Grid>
+                </DockPanel>
+                <TextBox Name="Report" Visibility="Collapsed" BorderThickness="0" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/>
+            </Grid>
+        </Border>
+        <Border Grid.Row="2" Style="{StaticResource Card}" Name="Options" Margin="0,12,0,0">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,8,0">
+                        <TextBlock Text="Способ размещения" FontWeight="SemiBold"/>
+                        <ComboBox Name="Placement" AutomationProperties.Name="Способ размещения"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                        <TextBlock Text="Рабочий набор" FontWeight="SemiBold"/>
+                        <ComboBox Name="Workset" AutomationProperties.Name="Рабочий набор" ToolTipService.ShowOnDisabled="True"/>
+                    </StackPanel>
+                </Grid>
+                <WrapPanel Margin="0,11,0,0">
+                    <CheckBox Name="Pin" Content="Закрепить экземпляры" Margin="0,5,24,0"/>
+                    <CheckBox Name="Relative" Content="Относительные пути" Margin="0,5,24,0"/>
+                    <CheckBox Name="Attach" Content="Вложение вместо наложения" Margin="0,5,0,0"/>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+        <DockPanel Grid.Row="3" Margin="0,16,0,0">
+            <Button DockPanel.Dock="Right" Name="Cancel" Content="Отмена" IsCancel="True" Height="36" Margin="8,0,0,0"/>
+            <Button DockPanel.Dock="Right" Name="Run" Content="Подключить" IsEnabled="False" MinWidth="136" Height="36" Style="{StaticResource TrueBim.PrimaryButtonStyle}"/>
+            <TextBlock Name="Count" Foreground="#485463" VerticalAlignment="Center" TextWrapping="Wrap"/>
+        </DockPanel>
+    </Grid>
+</ui:TrueBimWindow>

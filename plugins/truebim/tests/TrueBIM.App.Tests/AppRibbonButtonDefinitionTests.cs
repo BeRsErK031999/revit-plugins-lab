@@ -129,6 +129,14 @@ public sealed class AppRibbonButtonDefinitionTests
             "активном плане"
         },
         {
+            "TrueBIM_BatchLinks",
+            TrueBimRibbon.BimCoordinationPanelName,
+            "Пакетные связи RVT",
+            $"TrueBIM.App.Commands.{nameof(BatchLinksCommand)}",
+            TrueBimIcon.Import,
+            "моделей RVT"
+        },
+        {
             "TrueBIM_ClashReport",
             TrueBimRibbon.BimCoordinationPanelName,
             "Отчёт\nколлизий",
