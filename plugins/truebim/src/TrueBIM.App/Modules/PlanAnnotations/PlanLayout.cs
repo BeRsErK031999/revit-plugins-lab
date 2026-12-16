@@ -246,6 +246,9 @@ public sealed class PlanLayout(double paper)
     public static bool NearIntegerMillimetres(double? feet) =>
         feet.HasValue && Math.Abs(feet.Value * 304.8 - Math.Round(feet.Value * 304.8)) < 0.001;
 
+    public static bool IsSheetFacing(string name, double widthMm) =>
+        widthMm > 0 && widthMm <= 20 && MatchesFilter(name, "плита гипсовая|гипсокартон|гкл|plasterboard|gypsum board");
+
     public static bool IsFinishLayer(string name)
     {
         // Do not discard an entire masonry wall just because one of its
@@ -294,6 +297,39 @@ public sealed class PlanLayout(double paper)
             }
         }
         return best;
+    }
+
+    // In a small bathroom an empty corner between the two labels may
+    // contain a fixture. Test each footprint, including the offset of the
+    // triangle's insertion point, instead of reserving their enclosing box.
+    public (PlanPoint Number, PlanPoint Floor)? StaggeredPair(PlanPoint centre, PlanBox number,
+        PlanBox floor, Func<PlanPoint, bool> inside)
+    {
+        var gap = 0.6 * paper;
+        var down = number.Bottom - floor.Top - gap;
+        var right = number.Right - floor.Left + gap;
+        var left = number.Left - floor.Right - gap;
+        var aligned = (number.Top + number.Bottom - floor.Top - floor.Bottom) / 2;
+        var possible = new List<(PlanPoint Number, PlanPoint Floor, double Score)>();
+        foreach (var shift in new[] { 0, 3, -3, 6, -6 })
+        {
+            double delta = shift * paper;
+            foreach (var (dx, dy) in new[] { (delta, down), (right, aligned + delta), (left, aligned + delta) })
+            {
+                var middle = centre.Shift(-dx / 2, -dy / 2);
+                var candidate = FindNear(middle, number, false, a =>
+                {
+                    var b = a.Shift(dx, dy);
+                    return Free(floor.Shift(b.X, b.Y).Expand(0.2 * paper)) && inside(a) && inside(b);
+                }, 12, fine: true);
+                if (candidate is not { } first) continue;
+                var distance = Math.Abs(first.X - middle.X) + Math.Abs(first.Y - middle.Y);
+                possible.Add((first, first.Shift(dx, dy), distance + Math.Abs(delta) * 0.45));
+            }
+        }
+        if (possible.Count == 0) return null;
+        var best = possible.OrderBy(x => x.Score).First();
+        return (best.Number, best.Floor);
     }
 
     public static bool MatchesFilter(string name, string filter)
@@ -456,7 +492,12 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
                 if (Place(centre, offset, avoidGrid) || Place(centre - reach, offset, avoidGrid) ||
                     Place(centre + reach, offset, avoidGrid)) return true;
                 var shift = width / 2 + paper;
-                return Place(centre - shift, offset, avoidGrid) || Place(centre + shift, offset, avoidGrid);
+                if (Place(centre - shift, offset, avoidGrid) || Place(centre + shift, offset, avoidGrid)) return true;
+                // In a continuous section both sides of a short segment
+                // can be the faces of the same wall. Clear the full hatch.
+                if (to - from > width + 2 * paper) return false;
+                var outside = (to - from + width) / 2 + paper;
+                return Place(centre - outside, offset, avoidGrid) || Place(centre + outside, offset, avoidGrid);
             }
             var row = side * (height + paper);
             if (SecondRow(row, true) || SecondRow(-row, true) || SecondRow(row, false) || SecondRow(-row, false)) continue;

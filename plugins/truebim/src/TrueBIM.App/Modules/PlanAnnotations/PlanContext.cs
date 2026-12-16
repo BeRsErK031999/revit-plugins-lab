@@ -25,6 +25,7 @@ internal sealed class PlanContext
     public int Spots { get; set; }
     public int Chains { get; set; }
     public int Details { get; set; }
+    public HashSet<ElementId> EntryNotes { get; } = [];
     public int Existing { get; set; }
     public int Created => Tags + Spots + Chains + Details;
     public Action<string>? Progress { get; set; }
@@ -185,7 +186,7 @@ internal sealed class PlanContext
 
     private IEnumerable<Element> OwnedAnnotations() =>
         new FilteredElementCollector(Document).OwnedByView(View.Id)
-            .Where(e => e is IndependentTag or RoomTag or Dimension);
+            .Where(e => e is IndependentTag or RoomTag or Dimension || EntryNotes.Contains(e.Id));
 
     // Revit can retain an annotation in the document even if the view cannot display its references.
     // Check after commit, while the caller can still roll back the entire preview.
@@ -209,6 +210,7 @@ internal sealed class PlanContext
         Tags = result.Count(e => e is IndependentTag or RoomTag);
         Spots = result.OfType<SpotDimension>().Count();
         Chains = result.OfType<Dimension>().Count() - Spots;
+        if (EntryNotes.Count != 0) Details = result.Count(e => EntryNotes.Contains(e.Id));
         if (expected > Created)
             Issues.Add($"Не отображаются на виде и исключены из результата: {expected - Created}. Проверьте видимость категорий и привязки.");
     }

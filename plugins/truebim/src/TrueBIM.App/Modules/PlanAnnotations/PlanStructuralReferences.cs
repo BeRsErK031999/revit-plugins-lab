@@ -72,6 +72,17 @@ internal sealed partial class PlanDimensions
         }
     }
 
+    // At a partition ending against a structural column, dimension the jamb
+    // directly from that column rather than from the opposite return wall.
+    private Station? JambDatum(Run run, double left, double right) => supports
+        .Where(s => s.Horizontal == run.Horizontal && s.Low <= run.Axis + Tolerance &&
+            s.High >= run.Axis - Tolerance &&
+            Math.Min(Math.Abs(s.Station.Value - left), Math.Abs(s.Station.Value - right)) <= right - left + Tolerance &&
+            (s.Normal > 0 && Math.Abs(s.Station.Value - run.Min) < Tolerance && left > s.Station.Value + Tolerance ||
+             s.Normal < 0 && Math.Abs(s.Station.Value - run.Max) < Tolerance && right < s.Station.Value - Tolerance))
+        .OrderBy(s => Math.Min(Math.Abs(s.Station.Value - left), Math.Abs(s.Station.Value - right)))
+        .Select(s => s.Station).FirstOrDefault();
+
     private Station? StructuralAnchor(Run run, bool horizontal, double centre, double cross)
     {
         const double reach = 1200 / 304.8;

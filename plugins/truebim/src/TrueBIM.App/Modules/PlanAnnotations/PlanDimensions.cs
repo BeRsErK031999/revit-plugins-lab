@@ -67,8 +67,10 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         }
         if (settings.WallChains)
         {
-            CrossWalls(firstPass: true);
+            ThroughRooms(true);
+            ThroughRooms(false);
             beforeSections?.Invoke();
+            CrossWalls(firstPass: true);
             CrossWalls(firstPass: false);
         }
     }
@@ -278,8 +280,12 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                 (OnFace(f, axis) || OnFace(f, axis, View.GenLevel.ProjectElevation + Tolerance)))
                 .Select(f => f.Station);
             var ordered = PlanLayout.DistinctStations(stations, s => s.Value);
-            if (ordered.Count < 3 || ordered.Last().Value - ordered.First().Value < span / 2) continue;
+            if (ordered.Count < 3) continue;
+            // A change in the facade finish can end a row of windows
+            // halfway along the building. Keep a substantial repeated row.
+            if (ordered.Last().Value - ordered.First().Value < span * (ordered.Count >= 6 ? 0.35 : 0.5)) continue;
             ExtendFacade(ordered, row.First(), horizontal);
+            ExtendFacadeCorner(ordered, horizontal, boundary);
             if (Create(ordered, horizontal, boundary + sign * Offset, $"Фасад · {row.First().Wall.Name}")) return true;
         }
         return false;

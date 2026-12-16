@@ -5,6 +5,47 @@ namespace TrueBIM.App.Tests;
 
 public sealed class PlanAnnotationLayoutTests
 {
+    [Theory]
+    [InlineData("(Перегородка)_Плита гипсовая-12,5 мм", 12.5, true)]
+    [InlineData("ГКЛ", 15, true)]
+    [InlineData("Лист стали", 12, false)]
+    [InlineData("(Перегородка)_Плита гипсовая-12,5_каркас-50_ГКЛ", 75, false)]
+    public void SingleSheetDoesNotHideCompositePartition(string name, double width, bool lining) =>
+        Assert.Equal(lining, PlanLayout.IsSheetFacing(name, width));
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MiddlePartitionThicknessClearsBothFacesInAThroughChain(bool horizontal)
+    {
+        var layout = new PlanLayout(1);
+        layout.Obstacle(horizontal ? new(37, -20, 39.5, 20) : new(-20, 37, 20, 39.5));
+        var lane = new DimensionLane(horizontal, 0, 1);
+        Assert.True(lane.Fit(layout, [0, 37, 39.5, 139.4], 0, [7, 5.4, 7], 4.15, true, true));
+        Assert.Equal(3, lane.Labels.Count);
+        Assert.Equal(lane.Point(18.5, 0), lane.Labels[0].Anchor);
+        Assert.True(layout.Free(lane.Labels[1].Bounds.Expand(0.3)));
+        Assert.NotEqual(0, horizontal ? lane.Labels[1].Anchor.Y : lane.Labels[1].Anchor.X);
+    }
+
+    [Fact]
+    public void StaggeredPairKeepsBothSymbolsOnTheFloorWhenTheCentreIsObstructed()
+    {
+        var layout = new PlanLayout(1);
+        var number = PlanBox.Around(default, 8, 8);
+        var floor = new PlanBox(-4.33, -2.5, 4.33, 5);
+        bool Inside(PlanPoint p) => Math.Abs(p.X) < 7 && Math.Abs(p.Y) < 7;
+        layout.Obstacle(new(-2, -1, 2, 1));
+        var pair = layout.StaggeredPair(default, number, floor, Inside);
+        Assert.NotNull(pair);
+        var (a, b) = pair.Value;
+        Assert.True(Inside(a) && Inside(b));
+        Assert.True(layout.Free(number.Shift(a.X, a.Y)));
+        Assert.True(layout.Free(floor.Shift(b.X, b.Y)));
+        Assert.False(number.Shift(a.X, a.Y).Intersects(floor.Shift(b.X, b.Y)));
+        Assert.Null(layout.StaggeredPair(default, number, floor, _ => false));
+    }
+
     [Fact]
     public void TrialShelfRoutingDoesNotReserveGhostLabelsOrLeaders()
     {

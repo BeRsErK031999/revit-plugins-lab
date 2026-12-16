@@ -100,13 +100,72 @@ internal sealed class PlanMarks(PlanContext plan)
             }
         }
         CheckValues();
+        // A fire door has only a narrow strip along its jamb. A level
+        // frame can move within the hall, while the two door labels must
+        // stay together and opposite the opening.
+        bool IsDoor(Pending item) => item.Role is PlanRole.Door or PlanRole.FireRating;
+        var doors = pending.Where(IsDoor).OrderBy(i => i.Role).ToList();
+        pending.RemoveAll(IsDoor);
+        Arrange(doors);
         foreach (var (floor, type, label, cover) in spots)
-            if (plan.TryCreate(label, () => PlaceSpot(floor, type, null, cover))) plan.Spots++;
+            if (plan.TryCreate(label, () => PlaceSpot(floor, type, null, cover, settings.WallChains))) plan.Spots++;
         if (landingType != null) LandingSpots(settings, landingType);
         Arrange(pending);
+        if (settings.EntryNumbers)
+            EntryNumbers(doors.Where(i => i.Role == PlanRole.Door && i.Tag.IsValidObject)
+                .Select(i => i.Host).OfType<FamilyInstance>(), settings.ApartmentParameter);
     }
 
-    private PlanBox OpeningBox(IndependentTag independent, PlanBox relative)
+    private void EntryNumbers(IEnumerable<FamilyInstance> doors, string parameter)
+    {
+        if (string.IsNullOrWhiteSpace(parameter) ||
+            Doc.GetElement(View.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId() ?? ElementId.InvalidElementId)
+                is not Phase phase) return;
+        var type = new FilteredElementCollector(Doc).OfClass(typeof(TextNoteType)).Cast<TextNoteType>()
+            .Where(t => Math.Abs((t.get_Parameter(BuiltInParameter.TEXT_SIZE)?.AsDouble() ?? 0) * 304.8 - 2.5) < 0.01)
+            .OrderBy(t => t.Name.Length).FirstOrDefault();
+        if (type == null) return;
+        var notes = new FilteredElementCollector(Doc, View.Id).OfClass(typeof(TextNote)).Cast<TextNote>().ToList();
+        foreach (var door in doors)
+        {
+            if (door.Location is not LocationPoint location) continue;
+            TextNote? note = null;
+            PlanBox bounds = default;
+            if (!plan.TryCreate($"Номер квартиры · дверь {door.Id}", () =>
+            {
+                var room = door.get_FromRoom(phase);
+                var hall = door.get_ToRoom(phase);
+                if (room == null || hall == null) return;
+                if (PlanRoomFloors.Common(room, parameter)) (room, hall) = (hall, room);
+                if (!PlanRoomFloors.Common(hall, parameter) || PlanRoomFloors.Common(room, parameter)) return;
+                var number = PlanRules.ParameterText(room, parameter);
+                if (number is "" or "0" or "-" or "—" || number.Any(char.IsControl)) return;
+                var label = number.StartsWith("Кв.", StringComparison.OrdinalIgnoreCase) ? number : "Кв." + number;
+                var point = plan.Project(location.Point);
+                if (notes.Any(n => n.Text.Trim().Equals(label, StringComparison.OrdinalIgnoreCase) &&
+                    n.Coord.DistanceTo(location.Point) < 30 * plan.Paper)) return;
+                var options = new TextNoteOptions(type.Id) { HorizontalAlignment = HorizontalTextAlignment.Center };
+                note = TextNote.Create(Doc, View.Id, location.Point, label, options);
+                Doc.Regenerate();
+                var box = plan.Bounds(note) ?? throw new InvalidOperationException("Не определена ширина текста.");
+                var middle = new PlanPoint((box.Left + box.Right) / 2, (box.Bottom + box.Top) / 2);
+                var relative = box.Shift(-middle.X, -middle.Y);
+                var target = plan.Layout.FindNear(point, relative, Vertical(door), p => covers.Belongs(hall, p), 15,
+                    fine: true) ?? throw new InvalidOperationException("Нет места для подписи со стороны МОП.");
+                note.Coord += plan.Point(target, 0) - plan.Point(middle, 0);
+                Doc.Regenerate();
+                if (plan.Bounds(note) is not { } actual || !plan.Layout.Free(actual))
+                    throw new InvalidOperationException("Номер перекрыл оформление.");
+                bounds = actual;
+            }) || note == null) continue;
+            notes.Add(note);
+            plan.EntryNotes.Add(note.Id);
+            plan.Layout.Reserve(bounds);
+            plan.Details++;
+        }
+    }
+
+    private PlanBox OpeningBox(IndependentTag independent, PlanBox relative, bool compact = false)
     {
         // In some "with shelf" families the invisible vertical reference lines
         // extend well beyond the printed label. Always cover the printed width.
@@ -120,7 +179,9 @@ internal sealed class PlanMarks(PlanContext plan)
             type.FamilyName is "(Марка) Отверстие" or "(Марка) Обобщенная модель" &&
             Math.Abs(relative.Bottom / plan.Paper + 6) < 0.01 && Math.Abs(relative.Top / plan.Paper - 6) < 0.01 &&
             independent.TagText.TrimEnd('-').All(char.IsDigit))
-            relative = new(relative.Left, -1.2 * plan.Paper, relative.Right, 4.2 * plan.Paper);
+            relative = compact
+                ? new(relative.Left, -0.25 * plan.Paper, relative.Right, 3.6 * plan.Paper)
+                : new(relative.Left, -1.2 * plan.Paper, relative.Right, 4.2 * plan.Paper);
         return relative;
     }
 
@@ -206,7 +267,15 @@ internal sealed class PlanMarks(PlanContext plan)
                 var normal = plan.Project(orientation);
                 preferred = p => (p.X - centre.X) * normal.X + (p.Y - centre.Y) * normal.Y > 0;
             }
-            if (door && covers.HasRooms) preferred = covers.InRoom;
+            if (door && item.Host is FamilyInstance { Location: LocationPoint location } leaf)
+            {
+                // A swing arc shifts the bounding-box centre towards the open
+                // leaf. Measure the label offset from the wall opening instead.
+                centre = plan.Project(location.Point);
+                var normal = plan.Project(leaf.FacingOrientation);
+                preferred = p => (p.X - centre.X) * normal.X + (p.Y - centre.Y) * normal.Y < 0 &&
+                    (!covers.HasRooms || covers.InRoom(p));
+            }
             PlanPoint? point = null;
             (ElementId Id, PlanPoint Position, PlanBox Bounds)? pairedPosition = null;
             // A room without a closed contour cannot accept an arbitrary
@@ -247,6 +316,13 @@ internal sealed class PlanMarks(PlanContext plan)
                         var second = row.Value.Shift(gap, 0);
                         pairedPosition = (partner.Item.Tag.Id, second, triangle.Shift(second.X, second.Y));
                     }
+                    else if (plan.Layout.StaggeredPair(centre, relative, triangle, p => covers.Contains(roomCover, p))
+                        is { } staggered)
+                    {
+                        point = staggered.Number;
+                        var second = staggered.Floor;
+                        pairedPosition = (partner.Item.Tag.Id, second, triangle.Shift(second.X, second.Y));
+                    }
                     else point = plan.Layout.FindNear(centre, relative, false, p => covers.Contains(roomCover, p), 24, fine: true);
                 }
             }
@@ -255,7 +331,7 @@ internal sealed class PlanMarks(PlanContext plan)
                 var vertical = Vertical(item.Host);
                 var tagHead = plan.Project(((IndependentTag)rating.Item.Tag).TagHeadPosition);
                 var text = rating.Bounds!.Value.Shift(-tagHead.X, -tagHead.Y);
-                var gap = 0.75 * plan.Paper;
+                var gap = 0.4 * plan.Paper;
                 var dx = vertical ? (relative.Right - text.Left + gap) / 2 : 0;
                 var dy = vertical ? 0 : (relative.Top - text.Bottom + gap) / 2;
                 var first = relative.Shift(-dx, -dy);
@@ -265,6 +341,17 @@ internal sealed class PlanMarks(PlanContext plan)
                 var pair = plan.Layout.FindNear(centre, both, vertical, Inside, 14, preferred, false, fine: true);
                 if (pair.HasValue)
                 {
+                    // The door number goes next to the jamb and its fire
+                    // rating on the outside of the pair.
+                    if ((pair.Value.X - centre.X) * dx + (pair.Value.Y - centre.Y) * dy < 0 &&
+                        !relative.Shift(dx, dy).Intersects(text.Shift(-dx, -dy)) &&
+                        plan.Layout.Free(relative.Shift(pair.Value.X + dx, pair.Value.Y + dy).Expand(0.2 * plan.Paper)) &&
+                        plan.Layout.Free(text.Shift(pair.Value.X - dx, pair.Value.Y - dy).Expand(0.2 * plan.Paper)))
+                    {
+                        dx = -dx;
+                        dy = -dy;
+                        second = text.Shift(dx, dy);
+                    }
                     point = pair.Value.Shift(-dx, -dy);
                     pairedPosition = (rating.Item.Tag.Id, pair.Value.Shift(dx, dy), second.Shift(pair.Value.X, pair.Value.Y));
                 }
@@ -288,7 +375,20 @@ internal sealed class PlanMarks(PlanContext plan)
             bool freeEnd = false;
             if (routed && plan.Bounds(item.Host) is { } hole)
             {
-                if (plan.Layout.OpeningShelf(hole, relative, fine: true) is { } route)
+                var shelf = plan.Layout.OpeningShelf(hole, relative, fine: true);
+                if (shelf == null)
+                {
+                    // One line of digits above a standard shelf can sit
+                    // between a shaft and a dimension line. Retain the full
+                    // width and the leader clearance on both sides.
+                    var compact = OpeningBox((IndependentTag)item.Tag, bounds.Value.Shift(-head.X, -head.Y), compact: true);
+                    if (compact != relative && plan.Layout.OpeningShelf(hole, compact, fine: true) is { } tight)
+                    {
+                        relative = compact;
+                        shelf = tight;
+                    }
+                }
+                if (shelf is { } route)
                 {
                     point = route.Head;
                     start = route.End;
@@ -339,7 +439,8 @@ internal sealed class PlanMarks(PlanContext plan)
                     }
                     return false;
                 }
-                point = plan.Layout.Find(centre, relative, false, false, Reach, null, extended: true);
+                point = plan.Layout.FindNear(centre, relative, false, Reach, 26, tryCentre: false) ??
+                    plan.Layout.Find(centre, relative, false, false, Reach, null, extended: true);
                 if (point.HasValue) start = ends[point.Value];
             }
 #endif
@@ -403,6 +504,10 @@ internal sealed class PlanMarks(PlanContext plan)
                 plan.Layout.Leader(bend, point.Value);
             }
         }
+        // Flush the new leader geometry before another dimension attempt can
+        // roll back a subtransaction. Otherwise the displayed heads can stay
+        // at the original insertion points despite TagHeadPosition changing.
+        Doc.Regenerate();
         if (rejected.Count == 0) return;
         if (Doc.Delete(rejected).Any(id => !rejected.Contains(id)))
             throw new InvalidOperationException("Снятие пересекающихся марок затронуло бы другие элементы.");
@@ -597,7 +702,8 @@ internal sealed class PlanMarks(PlanContext plan)
         }
     }
 
-    private void PlaceSpot(Floor floor, ElementType type, PlanPoint? desired, PlanRoomFloors.Cover? cover = null)
+    private void PlaceSpot(Floor floor, ElementType type, PlanPoint? desired, PlanRoomFloors.Cover? cover = null,
+        bool wallChains = false)
     {
         var top = Top(floor, cover == null ? desired : plan.Project(cover.Anchor));
         var p = top.Point;
@@ -608,6 +714,17 @@ internal sealed class PlanMarks(PlanContext plan)
             bool Inside(PlanPoint q) => cover != null ? covers.Contains(cover, q) :
                 face.Project(plan.Point(q, top.Point.Z))?.Distance < 0.5 / 304.8;
             var origin = plan.Project(p).Shift(0, -(frame.Top + frame.Bottom) / 2);
+            // In a corridor leave the centre strip free for the chain
+            // through the entry doors. Keep the whole frame in the room.
+            if (wallChains && cover != null && plan.Bounds(cover.Room) is { } room)
+            {
+                var w = room.Right - room.Left;
+                var h = room.Top - room.Bottom;
+                if (w > 3 * h && h > 2 * (frame.Top - frame.Bottom))
+                    origin = origin.Shift(0, Math.Min(7 * plan.Paper, h / 4));
+                else if (h > 3 * w && w > 2 * (frame.Right - frame.Left))
+                    origin = origin.Shift(Math.Min(7 * plan.Paper, w / 4), 0);
+            }
             var centre = plan.Layout.FindNear(origin, frame, false,
                 candidate => Inside(candidate) && (cover == null || frame.FitsAt(candidate, Inside)), 24);
             if (!centre.HasValue) throw new InvalidOperationException("Нет свободного места для отметки на полу.");

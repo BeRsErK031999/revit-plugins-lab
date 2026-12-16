@@ -22,7 +22,8 @@ internal sealed partial class PlanDimensions
             var material = wall.WallType.get_Parameter(BuiltInParameter.STRUCTURAL_MATERIAL_PARAM)?.AsElementId();
             var name = wall.Name + " " + (material == null ? "" : Doc.GetElement(material)?.Name);
             if (PlanLayout.IsMonolithic(name)) concrete.Add(wall.Id);
-            else if (!PlanLayout.IsFinishLayer(wall.Name))
+            else if (!PlanLayout.IsFinishLayer(wall.Name) &&
+                !PlanLayout.IsSheetFacing(wall.Name, wall.Width * 304.8))
                 mainWalls.Add(wall.Id);
 
             // The location curve may lie on the core boundary. Only accept two
@@ -90,6 +91,34 @@ internal sealed partial class PlanDimensions
         if (last.Value > row.Last().Value + Tolerance) row.Add(last);
     }
 
+    private void ExtendFacadeCorner(List<Station> row, bool horizontal, double boundary)
+    {
+        // A blind insulated end can continue past the last cladding
+        // return. Include its outside corner only where two actual
+        // perpendicular layers meet at the same termination.
+        var layers = runs.Where(r => Included(r.Wall) && PlanLayout.IsFinishLayer(r.Wall.Name) &&
+            sides.ContainsKey(r.Wall.Id)).ToList();
+        foreach (var sign in new[] { -1, 1 })
+        {
+            double outer = sign < 0 ? row.First().Value : row.Last().Value;
+            var corner = layers.Where(r => r.Horizontal != horizontal &&
+                    (r.Axis - outer) * sign > Tolerance &&
+                    Math.Min(Math.Abs(r.Min - boundary), Math.Abs(r.Max - boundary)) < FacadeDepth)
+                .Select(r => (Run: r, Pair: sides[r.Wall.Id]))
+                .OrderByDescending(x => x.Run.Axis * sign)
+                .FirstOrDefault(x => layers.Any(other => other.Horizontal == horizontal &&
+                    Math.Abs((sign < 0 ? other.Min : other.Max) -
+                        (sign < 0 ? x.Pair.Right : x.Pair.Left).Station.Value) < Tolerance &&
+                    Math.Abs(other.Axis - boundary) < FacadeDepth &&
+                    other.Axis >= x.Run.Min - Tolerance && other.Axis <= x.Run.Max + Tolerance));
+            if (corner.Run == null) continue;
+            var a = corner.Pair.Left.Station;
+            var b = corner.Pair.Right.Station;
+            if (sign < 0 && outer > b.Value + Tolerance) row.InsertRange(0, [a, b]);
+            if (sign > 0 && outer < a.Value - Tolerance) row.AddRange([a, b]);
+        }
+    }
+
     private void Openings(Run run, bool perimeter, int sign)
     {
         var id = run.Wall.Id;
@@ -104,13 +133,18 @@ internal sealed partial class PlanDimensions
                 var a = ends.FirstOrDefault(e => Math.Abs(e.Station.Value - opening.Min) <= Tolerance);
                 var b = ends.FirstOrDefault(e => Math.Abs(e.Station.Value - opening.Max) <= Tolerance);
                 if (a == null || b == null) continue;
-                bool left = opening.Min - run.Min <= run.Max - opening.Max;
+                // Use a consistent station direction for a facade row:
+                // left to right for a horizontal elevation, top to bottom
+                // for a vertical one. Small asymmetric reveals must not
+                // randomly flip the datum between successive windows.
+                bool left = perimeter ? run.Horizontal : opening.Min - run.Min <= run.Max - opening.Max;
                 var start = left ? a.Station : b.Station;
                 if (perimeter)
                 {
                     var terminal = ends.FirstOrDefault(e => Math.Abs(e.Station.Value - (left ? run.Min : run.Max)) <= Tolerance);
                     if (terminal != null)
-                        Create([terminal.Station, start], run.Horizontal, run.Axis - sign * offset,
+                        Create([terminal.Station, start], run.Horizontal,
+                            run.Axis - sign * (run.Wall.Width / 2 + Math.Min(Offset, 3 * plan.Paper)),
                             $"Привязка отверстия под окном · стена {id}", run.Axis);
                     continue;
                 }
@@ -158,8 +192,16 @@ internal sealed partial class PlanDimensions
                         returns.Add((limit, side, from, to));
                         continue;
                     }
-                    Create([start, pair.Left.Station, pair.Right.Station], run.Horizontal, run.Axis + side * offset,
-                        $"Отверстие и примыкание · стены {id}, {neighbour.Wall.Id}", run.Axis, keepSide: true);
+                    var near = Math.Min(offset, run.Wall.Width / 2 + 5 * plan.Paper);
+                    var datum = supports.Where(s => s.Horizontal == run.Horizontal &&
+                            Math.Abs(s.Station.Value - start.Value) < Tolerance &&
+                            s.Low <= neighbour.Max + Tolerance && s.High >= neighbour.Min - Tolerance &&
+                            (neighbour.Axis - start.Value) * s.Normal > 0)
+                        .OrderBy(s => Math.Max(0, Math.Max(s.Low - run.Axis, run.Axis - s.High)))
+                        .Select(s => s.Station).FirstOrDefault() ?? start;
+                    if (Create([datum, pair.Left.Station, pair.Right.Station], run.Horizontal, run.Axis + side * near,
+                        $"Отверстие и примыкание · стены {id}, {neighbour.Wall.Id}", run.Axis, keepSide: true))
+                        measuredWalls.Add(neighbour.Wall.Id);
                 }
             }
         }
@@ -179,7 +221,8 @@ internal sealed partial class PlanDimensions
             {
                 // Dimension the clear opening and the pier in one chain.
                 // The inside face of the return is the end of the pier.
-                var returnFace = runs.Where(a => a.Horizontal != run.Horizontal &&
+                var returnFace = JambDatum(run, l.Station.Value, r.Station.Value) ??
+                    runs.Where(a => a.Horizontal != run.Horizontal &&
                         mainWalls.Contains(a.Wall.Id) && sides.ContainsKey(a.Wall.Id) &&
                         Math.Min(Math.Abs(a.Min - run.Axis), Math.Abs(a.Max - run.Axis)) <= run.Wall.Width + Tolerance)
                     .Select(a => sides[a.Wall.Id])
@@ -188,14 +231,26 @@ internal sealed partial class PlanDimensions
                         (s.Value < l.Station.Value - Tolerance || s.Value > r.Station.Value + Tolerance))
                     .OrderBy(s => Math.Min(Math.Abs(s.Value - l.Station.Value), Math.Abs(s.Value - r.Station.Value)))
                     .FirstOrDefault();
+                var endFace = new[] { cut.First(), cut.Last() }
+                    .Where(f => f != l && f != r)
+                    .OrderBy(f => Math.Min(Math.Abs(f.Station.Value - l.Station.Value),
+                        Math.Abs(f.Station.Value - r.Station.Value))).FirstOrDefault();
+                if (endFace != null && returnFace != null &&
+                    Math.Min(Math.Abs(endFace.Station.Value - l.Station.Value), Math.Abs(endFace.Station.Value - r.Station.Value))
+                        < Math.Min(Math.Abs(returnFace.Value - l.Station.Value), Math.Abs(returnFace.Value - r.Station.Value)) - Tolerance &&
+                    returnFace.Reference.ElementId is { } host && Doc.GetElement(host) is not RevitLinkInstance)
+                {
+                    var near = endFace.Station;
+                    var contact = runs.Where(a => a.Horizontal != run.Horizontal && sides.ContainsKey(a.Wall.Id) &&
+                            run.Axis >= a.Min - Tolerance && run.Axis <= a.Max + Tolerance)
+                        .SelectMany(a => new[] { sides[a.Wall.Id].Left.Station, sides[a.Wall.Id].Right.Station })
+                        .FirstOrDefault(s => Math.Abs(s.Value - near.Value) < Tolerance);
+                    if (contact != null) returnFace = contact;
+                }
                 if (returnFace != null) stations.Add(returnFace);
                 else if (cut.Count >= 3)
                 {
-                    var end = new[] { cut.First(), cut.Last() }
-                        .Where(f => f != l && f != r)
-                        .OrderBy(f => Math.Min(Math.Abs(f.Station.Value - l.Station.Value),
-                            Math.Abs(f.Station.Value - r.Station.Value))).FirstOrDefault();
-                    if (end != null) stations.Add(end.Station);
+                    if (endFace != null) stations.Add(endFace.Station);
                 }
             }
             if (!Create(stations, run.Horizontal, run.Axis + (ties?.Key ?? sign) * offset, $"Проём · стена {id}", run.Axis, keepSide: ties != null) &&

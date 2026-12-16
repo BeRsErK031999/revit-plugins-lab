@@ -24,6 +24,11 @@ internal sealed class PlanWindow : Window
     private readonly ComboBox mode = new() { ItemsSource = new[] { "Маркировочный", "Кладочный" }, Width = 165 };
     private readonly ComboBox sample = new() { MinWidth = 210, MaxWidth = 420, IsTextSearchEnabled = true };
     private readonly ComboBox apartment = new() { Width = 290 };
+    private readonly CheckBox entries = new()
+    {
+        Content = "Подписать «Кв.» у новых входных дверей со стороны МОП (текст)",
+        ToolTip = "Номер берётся из помещения квартиры. Текст не обновляется при перенумерации."
+    };
     private readonly ComboBox dimensionType = new() { MinWidth = 250, MaxWidth = 340 };
     private readonly CheckBox selected = new();
     private readonly CheckBox everyFloor = new() { Content = "Отметка на каждом полу, в том числе на одинаковой высоте" };
@@ -132,6 +137,8 @@ internal sealed class PlanWindow : Window
             rules.Children.Add(new Expander { Header = "Категории без загруженных марок", Content = missing });
         }
         rules.Children.Add(TrueBimUi.CreateCommandBar(Label("Номер квартиры из параметра"), apartment));
+        entries.IsChecked = apartment.SelectedIndex >= 0;
+        rules.Children.Add(entries);
         var spotRule = rows.First(r => r.Rule.Role == PlanRole.Elevation);
         everyFloor.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding("IsChecked") { Source = spotRule.Enabled });
         rules.Children.Add(everyFloor);
@@ -203,6 +210,7 @@ internal sealed class PlanWindow : Window
                 }
             }
             ((FrameworkElement)apartment.Parent).Visibility = masonry ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+            entries.Visibility = ((FrameworkElement)apartment.Parent).Visibility;
             var missing = rules.Children.OfType<Expander>().FirstOrDefault();
             if (missing != null)
                 missing.Visibility = rows.Any(r => !r.Enabled.IsEnabled && r.Rule.Applies(masonry))
@@ -315,7 +323,9 @@ internal sealed class PlanWindow : Window
         Settings = new(choices, apartment.Text, selected.IsChecked == true, !copy && grids.IsChecked == true,
             !copy && walls.IsChecked == true, !copy && pick.IsChecked == true, (dimensionType.SelectedItem as Option)?.Type as DimensionType,
             first, step, source, copy, everyFloor.IsChecked == true, facade.Text.Trim(),
-            transfer, transfer && revisions.IsChecked == true);
+            transfer, transfer && revisions.IsChecked == true,
+            source == null && mode.SelectedIndex == 0 && entries.IsChecked == true && apartment.SelectedIndex >= 0 &&
+            choices.Any(c => c.Rule.Role == PlanRole.Door));
         DialogResult = true;
     }
 }
