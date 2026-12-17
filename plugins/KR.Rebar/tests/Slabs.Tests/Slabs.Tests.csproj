@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\KR.Rebar.Core\KR.Rebar.Core.csproj" />
+    <ProjectReference Include="..\..\src\KR.Rebar.Slabs\KR.Rebar.Slabs.csproj" />
+    <Compile Include="..\Performance\*.cs" Link="Performance\%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

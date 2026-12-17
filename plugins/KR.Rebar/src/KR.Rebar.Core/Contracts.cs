@@ -22,13 +22,17 @@ namespace KR.Rebar.Core
     {
         public readonly string Key, Name;
         public readonly double Length, Width, Thickness;
-        public readonly RectMm Opening;
+        // Normalized loops in the slab basis. The current reader accepts one void at most.
+        public readonly IReadOnlyList<RectMm> Contours;
+        public RectMm Opening { get { return Contours.Count == 2 ? Contours[1] : null; } }
         public readonly PointMm Origin, AxisX, AxisY;
         public SlabSnapshot(string key, string name, double length, double width, double thickness,
                             RectMm opening, PointMm origin, PointMm axisX, PointMm axisY)
         {
             Key = key; Name = name; Length = length; Width = width; Thickness = thickness;
-            Opening = opening; Origin = origin; AxisX = axisX; AxisY = axisY;
+            var outer = new RectMm(0, 0, length, width);
+            Contours = Array.AsReadOnly(opening == null ? new[] { outer } : new[] { outer, opening });
+            Origin = origin; AxisX = axisX; AxisY = axisY;
         }
         public PointMm ToWorld(PointMm p)
         {
@@ -41,9 +45,10 @@ namespace KR.Rebar.Core
     public sealed class BarTypeSpec
     {
         public readonly string Key, Name;
+        public readonly Guid Version;
         public readonly double Diameter, BendDiameter;
-        public BarTypeSpec(string key, string name, double diameter, double bendDiameter)
-        { Key = key; Name = name; Diameter = diameter; BendDiameter = bendDiameter; }
+        public BarTypeSpec(string key, string name, double diameter, double bendDiameter, Guid version = default(Guid))
+        { Key = key; Name = name; Diameter = diameter; BendDiameter = bendDiameter; Version = version; }
         public override string ToString() { return Name; }
     }
 
@@ -70,13 +75,18 @@ namespace KR.Rebar.Core
     public sealed class SlabSettings
     {
         public readonly GridSpec TopX, TopY, BottomX, BottomY;
-        public readonly double TopCover, BottomCover, SideCover, LayerGap, OpeningCover;
+        public readonly double TopCover, BottomCover, SideCover, LayerGap, OpeningCover, EndCover;
         public readonly bool TopXOuter, BottomXOuter;
         public readonly FrameSpec Frame;
         public SlabSettings(GridSpec topX, GridSpec topY, GridSpec bottomX, GridSpec bottomY,
             double topCover, double bottomCover, double sideCover, bool topXOuter, bool bottomXOuter,
             double layerGap, double openingCover, FrameSpec frame)
+            : this(topX,topY,bottomX,bottomY,topCover,bottomCover,sideCover,topXOuter,bottomXOuter,layerGap,openingCover,frame,sideCover) {}
+        public SlabSettings(GridSpec topX, GridSpec topY, GridSpec bottomX, GridSpec bottomY,
+            double topCover, double bottomCover, double sideCover, bool topXOuter, bool bottomXOuter,
+            double layerGap, double openingCover, FrameSpec frame, double endCover)
         {
+            EndCover = endCover;
             TopX = topX; TopY = topY; BottomX = bottomX; BottomY = bottomY;
             TopCover = topCover; BottomCover = bottomCover; SideCover = sideCover;
             TopXOuter = topXOuter; BottomXOuter = bottomXOuter;
@@ -98,11 +108,16 @@ namespace KR.Rebar.Core
 
     public sealed class LayoutPlan
     {
+        public readonly string HostKey;
+        public readonly long Revision;
         public readonly IReadOnlyList<BarPath> Bars;
         public readonly IReadOnlyList<string> Errors, Warnings;
         public bool IsValid { get { return Errors.Count == 0 && Bars.Count > 0; } }
-        public LayoutPlan(IEnumerable<BarPath> bars, IEnumerable<string> errors, IEnumerable<string> warnings)
+        public LayoutPlan(IEnumerable<BarPath> bars, IEnumerable<string> errors, IEnumerable<string> warnings,
+                          string hostKey, long revision)
         {
+            HostKey = hostKey;
+            Revision = revision;
             Bars = Array.AsReadOnly(bars.ToArray());
             Errors = Array.AsReadOnly(errors.ToArray());
             Warnings = Array.AsReadOnly(warnings.ToArray());

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <UseWPF>true</UseWPF>
+    <DefineConstants Condition="'$(TestRollback)' == 'true'">$(DefineConstants);KR_REBAR_TEST_FAULT</DefineConstants>
+    <DefineConstants Condition="'$(IntegrationProbe)' == 'true'">$(DefineConstants);KR_REBAR_INTEGRATION_PROBE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Condition="'$(IntegrationProbe)' == 'true'" Include="..\..\tests\Integration\SlabProbe.cs" Link="SlabProbe.cs" />
+    <ProjectReference Include="..\KR.Rebar.Core\KR.Rebar.Core.csproj" />
+    <ProjectReference Include="..\KR.Rebar.Slabs\KR.Rebar.Slabs.csproj" />
+    <ProjectReference Include="..\KR.Rebar.UI\KR.Rebar.UI.csproj" />
+    <Reference Include="RevitAPI">
+      <HintPath>$(RevitDir)\RevitAPI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="RevitAPIUI">
+      <HintPath>$(RevitDir)\RevitAPIUI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>
