@@ -92,7 +92,8 @@ namespace KR.Rebar.Revit2024
             var now=SlabReader.Read(floor);
             if(now.Name!=slab.Name || !Same(now.Origin,slab.Origin) || !Same(now.AxisX,slab.AxisX) ||
                 !Same(now.AxisY,slab.AxisY) || !Near(now.Length,slab.Length) || !Near(now.Width,slab.Width) ||
-                !Near(now.Thickness,slab.Thickness) || !Same(now.Opening,slab.Opening) ||
+                !Near(now.Thickness,slab.Thickness) || now.Openings.Count!=slab.Openings.Count ||
+                now.Openings.Where((hole,i)=>!Same(hole,slab.Openings[i])).Any() ||
                 !covers.SequenceEqual(SlabReader.Covers(floor)))
                 throw new InvalidOperationException("Геометрия, тип или защитный слой плиты изменились.");
             var check=RebarWriter.Inspect(floor);

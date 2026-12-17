@@ -3,6 +3,9 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\..\src\KR.Rebar.Revit2024\Area\AreaLayout.cs" Link="AreaLayout.cs" />
+    <Compile Include="..\..\src\KR.Rebar.Revit2024\Sheets\SheetRules.cs" Link="SheetRules.cs" />
+    <Compile Include="..\..\src\KR.Rebar.Revit2024\Team\TeamData.cs" Link="TeamData.cs" />
     <ProjectReference Include="..\..\src\KR.Rebar.Core\KR.Rebar.Core.csproj" />
     <ProjectReference Include="..\..\src\KR.Rebar.Slabs\KR.Rebar.Slabs.csproj" />
     <Compile Include="..\Performance\*.cs" Link="Performance\%(Filename)%(Extension)" />

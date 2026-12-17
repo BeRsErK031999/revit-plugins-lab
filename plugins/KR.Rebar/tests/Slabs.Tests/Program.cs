@@ -59,6 +59,11 @@ namespace KR.Rebar.Slabs.Tests
 
         private static void RunTests()
         {
+            Verify("Openings, compensation and slab edges", ContourTests.Run);
+            Verify("Area geometry and preview integrity", AreaTests.Run);
+            Verify("Vertical reinforcement", VerticalTests.Run);
+            Verify("Sheet numbering and output", SheetsTests.Run);
+            Verify("Team exchange and statistics", TeamTests.Run);
             Verify("Reference: 100 bars, 460 m, all coordinates", Reference);
             Verify("Pre-expanded exclusion: 110 segments, 455.2 m, cut points", Clipping);
             Verify("Grid spacing, variable diameters, layer order, residual interval", Layers);

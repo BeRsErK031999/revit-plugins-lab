@@ -34,12 +34,20 @@ namespace KR.Rebar.Revit2024
                                      anchor.Y + x.Y * outer.X0 + y.Y * outer.Y0, baseZ);
             double length = outer.X1 - outer.X0, width = outer.Y1 - outer.Y0;
             double area = length * width;
-            RectMm hole = null;
-            if (top.Length == 2)
+            var holes = new List<RectMm>();
+            var lowerHoles = bottom.Skip(1).Select(c=>Rectangle(c,origin,x,y)).ToList();
+            for (int i=1;i<top.Length;i++)
             {
-                hole = Rectangle(top[1], origin, x, y);
-                var other = Rectangle(bottom[1], origin, x, y);
-                Match(hole, other);
+                var hole = Rectangle(top[i], origin, x, y);
+                var other = lowerHoles.FirstOrDefault(b=>Math.Abs(hole.X0-b.X0)<=Epsilon &&
+                    Math.Abs(hole.Y0-b.Y0)<=Epsilon && Math.Abs(hole.X1-b.X1)<=Epsilon &&
+                    Math.Abs(hole.Y1-b.Y1)<=Epsilon);
+                if (other==null) throw Invalid("Проём не сквозной или смещён на нижней грани.");
+                lowerHoles.Remove(other);
+                if(holes.Any(r=>hole.X0<=r.X1+Epsilon && hole.X1>=r.X0-Epsilon &&
+                    hole.Y0<=r.Y1+Epsilon && hole.Y1>=r.Y0-Epsilon))
+                    throw Invalid("Проёмы пересекаются или касаются друг друга.");
+                holes.Add(hole);
                 foreach (var r in new[] { hole, other })
                 {
                     if (r.X0 <= Epsilon || r.Y0 <= Epsilon ||
@@ -55,15 +63,15 @@ namespace KR.Rebar.Revit2024
                 Math.Abs(volumeMm3 - expected) > Math.Max(0.001, expected * 1e-8))
                 throw Invalid("Объём плиты не совпадает с контуром и толщиной. Проверьте ниши и скрытые вырезы.");
 
-            return new SlabSnapshot(key, name, length, width, thickness, hole, origin, x, y);
+            return new SlabSnapshot(key, name, length, width, thickness, origin, x, y, holes);
         }
 
         static PointMm[][] ReadLoops(PointMm[][] raw)
         {
             if (raw == null || raw.Length == 0)
                 throw Invalid("Не удалось получить контуры грани.");
-            if (raw.Length > 2)
-                throw Invalid("Поддерживается не более одного прямоугольного отверстия.");
+            if (raw.Length > SlabSnapshot.MaxOpenings + 1)
+                throw Invalid("Превышено допустимое количество проёмов в плите.");
             var loops = new List<PointMm[]>();
             double? elevation = null;
             foreach (var loop in raw)

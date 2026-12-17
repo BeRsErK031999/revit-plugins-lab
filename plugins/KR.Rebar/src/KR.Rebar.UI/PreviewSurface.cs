@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -51,6 +52,7 @@ namespace KR.Rebar.UI
         bool dragged;
 
         public event Action<string> Picked;
+        public event Action<int> OpeningPicked;
 
         public PreviewSurface()
         {
@@ -63,6 +65,7 @@ namespace KR.Rebar.UI
         {
             if (!ReferenceEquals(this.slab, slab))
             {
+                focusIndex=0;
                 pan = new Vector();
                 zoom = 1;
             }
@@ -194,9 +197,22 @@ namespace KR.Rebar.UI
             internal bool Dot, Bent;
         }
 
+        int focusIndex;
+        RectMm FocusHole { get {return slab==null || slab.Openings.Count==0 ? null : slab.Openings[focusIndex];} }
+        public void FocusOpening(int index)
+        {
+            if(slab==null || index<0 || index>=slab.Openings.Count || focusIndex==index)return;
+            focusIndex=index;
+            sectionDrawing=null;
+            marks[0].Clear();
+            marks[1].Clear();
+            if(plan!=null && plan.IsValid){Project(true,marks[0]);Project(false,marks[1]);}
+            InvalidateVisual();
+        }
+
         double Station(bool x)
         {
-            var h = slab.Opening;
+            var h = FocusHole;
             if (h == null) return (x ? slab.Width : slab.Length) / 2;
             return x ? (h.Y0 + h.Y1) / 2 : (h.X0 + h.X1) / 2;
         }
@@ -206,7 +222,7 @@ namespace KR.Rebar.UI
         void Project(bool x, List<Mark> result)
         {
             double station = Station(x);
-            var h = slab.Opening;
+            var h = FocusHole;
             var nearest = new Dictionary<string, double>();
             var candidates = new List<Mark>();
             foreach (var b in plan.Bars)
@@ -371,18 +387,15 @@ namespace KR.Rebar.UI
             dc.Pop();
 
             Text(dc, "План, мм", 14, 15, 13, Ink, 0, true);
-            var hole = slab.Opening;
+            var hole = FocusHole;
             if (hole != null)
-                Text(dc, "Проём  " + Mm(hole.X1 - hole.X0) + " × " + Mm(hole.Y1 - hole.Y0),
+                Text(dc, "№"+(focusIndex+1)+"   " + Mm(hole.X1 - hole.X0) + " × " + Mm(hole.Y1 - hole.Y0),
                     box.Width / 2, 15, 12, Muted, 1);
             Text(dc, (100 * zoom).ToString("0", Culture) + " %", box.Right - 14, 15, 12, Accent, -1, true);
         }
 
         void DrawHole(DrawingContext dc, View v)
         {
-            var h = slab.Opening;
-            if (h == null) return;
-            var r = new Rect(v.Map(h.X0, h.Y1), v.Map(h.X1, h.Y0));
             bool error = false;
             if (plan != null)
                 foreach (string message in plan.Errors)
@@ -392,9 +405,17 @@ namespace KR.Rebar.UI
                         error = true;
                         break;
                     }
-            dc.DrawRectangle(Paper, error ? Active : Edge, r);
-            dc.DrawLine(Thin, r.TopLeft, r.BottomRight);
-            dc.DrawLine(Thin, r.BottomLeft, r.TopRight);
+            int i=0;
+            foreach(var h in slab.Openings)
+            {
+                var r = new Rect(v.Map(h.X0, h.Y1), v.Map(h.X1, h.Y0));
+                dc.DrawRectangle(Paper, error ? Active : i==focusIndex && slab.Openings.Count>1 ? Axis : Edge, r);
+                dc.DrawLine(Thin, r.TopLeft, r.BottomRight);
+                dc.DrawLine(Thin, r.BottomLeft, r.TopRight);
+                if(r.Width>24 && r.Height>15 && slab.Openings.Count>1)
+                    Text(dc,"№"+(i+1),r.Left+r.Width/2,r.Top+r.Height/2,11,Ink,1,true,true);
+                i++;
+            }
         }
 
         void Dims(DrawingContext dc, Rect r)
@@ -435,14 +456,14 @@ namespace KR.Rebar.UI
             dc.PushClip(new RectangleGeometry(box));
             Text(dc, x ? "Разрез X–X" : "Разрез Y–Y", v.Left, box.Top + 16, 12, Ink, 0, true);
             Text(dc, "h = " + Mm(slab.Thickness) + " мм", box.Right - 16, box.Top + 16, 11.5, Muted, -1);
-            var h = slab.Opening;
-            if (h == null)
-                Block(dc, v, 0, span);
-            else
+            double station=Station(x),cursor=0;
+            foreach(var h in slab.Openings.OrderBy(r=>x?r.X0:r.Y0))
             {
-                Block(dc, v, 0, x ? h.X0 : h.Y0);
-                Block(dc, v, x ? h.X1 : h.Y1, span);
+                if(station<=(x?h.Y0:h.X0) || station>=(x?h.Y1:h.X1))continue;
+                Block(dc,v,cursor,x?h.X0:h.Y0);
+                cursor=x?h.X1:h.Y1;
             }
+            Block(dc,v,cursor,span);
 
             Mark? highlight = null;
             var list = marks[index];
@@ -626,7 +647,20 @@ namespace KR.Rebar.UI
 
         void Pick(Point p)
         {
-            if (plan == null || paper.Sx <= 0) return;
+            if (slab == null || paper.Sx <= 0) return;
+            if (OpeningPicked != null && paper.Bounds.Contains(p))
+            {
+                for (int i = 0; i < slab.Openings.Count; i++)
+                {
+                    var h = slab.Openings[i];
+                    var bounds = new Rect(paper.Map(h.X0, h.Y1), paper.Map(h.X1, h.Y0));
+                    if (!bounds.Contains(p)) continue;
+                    Select(null);
+                    OpeningPicked(i);
+                    return;
+                }
+            }
+            if (plan == null) return;
             var hits = new List<BarPath>();
             double nearest = 6;
             if (paper.Bounds.Contains(p))

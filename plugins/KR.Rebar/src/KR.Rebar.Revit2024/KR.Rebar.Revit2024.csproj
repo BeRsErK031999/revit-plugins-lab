@@ -6,6 +6,7 @@
     <DefineConstants Condition="'$(IntegrationProbe)' == 'true'">$(DefineConstants);KR_REBAR_INTEGRATION_PROBE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
     <Compile Condition="'$(IntegrationProbe)' == 'true'" Include="..\..\tests\Integration\SlabProbe.cs" Link="SlabProbe.cs" />
     <ProjectReference Include="..\KR.Rebar.Core\KR.Rebar.Core.csproj" />
     <ProjectReference Include="..\KR.Rebar.Slabs\KR.Rebar.Slabs.csproj" />

@@ -147,7 +147,7 @@ namespace KR.Rebar.Revit2024
                     if (conflict.Length != 0) return Blocked(bar, conflict);
                     using (Entity tag = bar.GetEntity(schema))
                     {
-                        if (!Valid(tag, bar, host) || tag.Get<int>("Count") != 1 || !IsSingle(bar, floor))
+                        if (!Valid(tag, bar, host) || !IsManagedLayout(bar, floor,tag.Get<int>("Count")))
                             return Blocked(bar, "Обнаружена чужая, скопированная или изменённая арматура. Автозамена заблокирована.");
                         string path = tag.Get<string>("Plan");
                         if (string.IsNullOrEmpty(path) || ids.ContainsKey(path) || tag.Get<string>("State") != BarState(bar))

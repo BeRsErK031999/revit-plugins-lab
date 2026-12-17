@@ -5,8 +5,17 @@ param([string]$PayloadDirectory)
 # Везде передаётся -TestRoot. В журнал установки Revit и в профиль нет записи.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$script:verified = 0
 $root = Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts'
-$stage = Join-Path $root ('kr-test-' + [Guid]::NewGuid().ToString('N'))
+$testName = 'kr-test-' + [Guid]::NewGuid().ToString('N')
+# Windows PowerShell 5.1 can report a missing marker for a valid release beyond MAX_PATH.
+# Only shorten the isolated test root. Keep the same marker, GUID and validation rules.
+$longest = Join-Path $testName ('Local\KR.Rebar\Revit2024\Releases\v' + ('0' * 64) + '\KR.Rebar.Revit2024.dll')
+if ((Join-Path $root $longest).Length -ge 248) {
+    $root = Join-Path ([IO.Path]::GetTempPath()) 'KR.Rebar\artifacts'
+    if ((Join-Path $root $longest).Length -ge 248) { throw 'Set TEMP to a shorter path for installation tests.' }
+}
+$stage = Join-Path $root $testName
 $box = Join-Path $stage 'пакет & проверка'
 $payload = Join-Path $box 'payload'
 $addinDir = Join-Path $stage 'Roaming\Autodesk\Revit\Addins\2024'
@@ -25,13 +34,15 @@ Write-Host "Тестовый каталог: $stage"
 function New-KRTestAssembly([string]$Name, [int]$BuildNumber) {
     $cs = Join-Path $stage 'Dummy.cs'
     $dll = Join-Path $payload $Name
-    [IO.File]::WriteAllText($cs, "public class Dummy { public int Build { get { return $BuildNumber; } } }")
+    [IO.File]::WriteAllText($cs, '[assembly:System.Reflection.AssemblyVersion("0.1.1.0")] ' +
+        "public class Dummy { public int Build { get { return $BuildNumber; } } }")
     & $csc /nologo /target:library /platform:x64 "/out:$dll" $cs
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать тестовую сборку.' }
 }
 
 function Assert-KRTest([bool]$Condition, [string]$Reason) {
     if (!$Condition) { throw "Сбой теста: $Reason" }
+    $script:verified++
     Write-Host "PASS  $Reason"
 }
 
@@ -40,19 +51,57 @@ function Assert-KRTestFailure([string]$Action, [string]$Expected) {
     try { & $installer -TestRoot $stage -Action $Action | Out-Null }
     catch { $errorText = $_.Exception.Message }
     if ($errorText -notmatch $Expected) { throw "Ожидался отказ '$Expected', получено '$errorText'" }
+    $script:verified++
     Write-Host "PASS  $Expected"
 }
 
 $main = 'KR.Rebar.Revit2024.dll'
 $assemblies = @('KR.Rebar.Core.dll', 'KR.Rebar.Slabs.dll', 'KR.Rebar.UI.dll', $main)
 if ($PayloadDirectory) {
+    # Имитируем состав 0.1.1 только в изолированном корне. Новый комплект берём из сборки.
+    foreach ($filename in $assemblies) { New-KRTestAssembly $filename 1 }
+    $legacy = & $installer -TestRoot $stage -Action Install
+    $legacyDir = Join-Path $localRoot $legacy.VersionId
+    $legacyManifest = [IO.File]::ReadAllText($manifest)
+    $pdf = 'KR.Rebar.Pdf.exe'
+    $pdfSource = Join-Path $PayloadDirectory $pdf
+    $pdfStaged = Join-Path $payload $pdf
+    Assert-KRTest ($legacy.Installed -and !$legacy.PreviousId -and
+        @(Get-ChildItem -LiteralPath $legacyDir -Force).Count -eq 5 -and
+        ![IO.File]::Exists((Join-Path $legacyDir $pdf))) 'Выпуск 0.1.1 из четырёх тестовых DLL установлен без PDF'
     foreach ($filename in $assemblies) {
         Copy-Item -LiteralPath (Join-Path $PayloadDirectory $filename) -Destination (Join-Path $payload $filename)
     }
+    Assert-KRTestFailure Install 'Отсутствует модуль PDF'
+    Assert-KRTest ([IO.File]::ReadAllText($manifest) -ceq $legacyManifest) 'Неполное обновление сохранило регистрацию 0.1.1'
+    Copy-Item -LiteralPath $pdfSource -Destination $pdfStaged
     $real = & $installer -TestRoot $stage -Action Install
-    Assert-KRTest ($real.Installed) 'Пакет зарегистрирован в тестовом каталоге'
+    $realDir = Join-Path $localRoot $real.VersionId
+    $pdfInstalled = Join-Path $realDir $pdf
+    $realManifest = [IO.File]::ReadAllText($manifest)
+    Assert-KRTest ($real.Installed -and $real.PreviousId -ceq $legacy.VersionId -and
+        $real.VersionId -cne $legacy.VersionId -and @(Get-ChildItem -LiteralPath $realDir -Force).Count -eq 6 -and
+        ([xml]$realManifest).RevitAddIns.AddIn.Assembly -eq (Join-Path $realDir $main)) 'Переход с четырёх DLL на реальный пакет из пяти файлов'
+    $expectedHash = (Get-FileHash -LiteralPath $pdfSource -Algorithm SHA256).Hash
+    Assert-KRTest ((Get-FileHash -LiteralPath $pdfInstalled -Algorithm SHA256).Hash -ceq $expectedHash) 'Хеш установленного модуля PDF совпадает с исходным'
+    # Дописываем байты к тестовой копии, сохраняя читаемые метаданные .NET.
+    [IO.File]::AppendAllText($pdfInstalled, 'integrity-test')
+    try {
+        Assert-KRTestFailure Rollback 'целостность'
+        Assert-KRTest ([IO.File]::ReadAllText($manifest) -ceq $realManifest -and
+            [IO.File]::ReadAllText((Join-Path $addinDir 'KR.Rebar.previous')) -ceq $legacyManifest) 'Подмена PDF блокирует смену регистрации'
+    } finally { [IO.File]::Copy($pdfStaged, $pdfInstalled, $true) }
+    $legacyBack = & $installer -TestRoot $stage -Action Rollback
+    Assert-KRTest ($legacyBack.VersionId -ceq $legacy.VersionId -and $legacyBack.PreviousId -ceq $real.VersionId -and
+        [IO.File]::ReadAllText($manifest) -ceq $legacyManifest -and
+        ![IO.File]::Exists((Join-Path $legacyDir $pdf))) 'Откат на четыре DLL с исходным манифестом'
+    $realBack = & $installer -TestRoot $stage -Action Rollback
+    Assert-KRTest ($realBack.VersionId -ceq $real.VersionId -and $realBack.PreviousId -ceq $legacy.VersionId -and
+        [IO.File]::ReadAllText($manifest) -ceq $realManifest -and
+        (Get-FileHash -LiteralPath $pdfInstalled -Algorithm SHA256).Hash -ceq $expectedHash) 'Возврат нового пакета с проверкой PDF'
     $clean = & $installer -TestRoot $stage -Action Uninstall
-    Assert-KRTest (!$clean.Installed) 'Тестовая регистрация пакета удалена'
+    Assert-KRTest (!$clean.Installed -and ![IO.Directory]::Exists($legacyDir) -and ![IO.Directory]::Exists($realDir)) 'Оба тестовых выпуска удалены'
+    [IO.File]::Delete($pdfStaged)
 }
 foreach ($filename in $assemblies) {
     New-KRTestAssembly $filename 1
@@ -114,4 +163,4 @@ Assert-KRTest (!$gone.Installed -and !$gone.PreviousId -and [IO.File]::ReadAllTe
     !(Test-Path -LiteralPath (Join-Path $localRoot $three.VersionId))) 'Удаление только собственных файлов'
 $repeat = & $installer -TestRoot $stage -Action Uninstall
 Assert-KRTest (!$repeat.Installed) 'Повторное удаление'
-Write-Host 'Завершено. Проверены сценарии регистрации на тестовых DLL, Revit не запускался.'
+Write-Host "Завершено. Проверок регистрации пройдено $script:verified. Revit не запускался."

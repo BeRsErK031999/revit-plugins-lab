@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using KR.Rebar.Core;
@@ -95,8 +96,11 @@ namespace KR.Rebar.Slabs
                         "Защитный слой у проёма", true);
                     SlabValidator.Require(settings.Frame != null, "Frame",
                         "Выберите обрамление или явно задайте режим «Без обрамления».");
-                    if (settings.Frame.Mode == FrameMode.None)
-                        warnings.Add("Обрамление проёма отключено. Проверьте проектное решение перед размещением.");
+                    if(settings.Overrides!=null)
+                        SlabValidator.Require(settings.Overrides.All(p=>p.Key>=0 && p.Key<slab.Openings.Count && p.Value!=null),
+                            "Frame","Перечитайте проёмы и проверьте индивидуальные настройки.");
+                    int omitted=Enumerable.Range(0,slab.Openings.Count).Count(i=>settings.ForOpening(i).Mode==FrameMode.None);
+                    if(omitted>0)warnings.Add("Без обрамления — "+omitted+". Проверьте проектное решение.");
                 }
                 else
                     SlabValidator.Require(settings.Frame == null || settings.Frame.Mode == FrameMode.None, "Frame",
@@ -109,8 +113,9 @@ namespace KR.Rebar.Slabs
                         (bottomDepth + topDepth).ToString("0.###") + " мм. Толщина плиты " +
                         slab.Thickness.ToString("0.###") + " мм.");
 
-                OpeningFraming frame = OpeningFraming.Prepare(slab, settings);
-                int estimated = frame == null ? 0 : frame.Count;
+                var frames = OpeningFraming.Prepare(slab, settings, token);
+                int framing = frames.Sum(f=>f.Count);
+                int estimated = framing;
                 foreach (Direction d in directions) estimated += d.Count;
                 SlabValidator.CheckVolume(estimated);
                 SlabValidator.Require(estimated > 0, "Grids", "Включите направление сетки или обрамление.");
@@ -123,14 +128,61 @@ namespace KR.Rebar.Slabs
                     if (!TryReuse(d, previous)) Generate(d);
                     d.SegmentCount = bars.Count - d.Start;
                 }
-                SlabValidator.CheckVolume(bars.Count + (frame == null ? 0 : frame.Count));
-                if (frame != null) frame.Append(bars, token);
+                SlabValidator.CheckVolume(bars.Count + framing);
+                int gridCount=bars.Count;
+                var envelopes=new List<OpeningFraming.Envelope>();
+                foreach(var frame in frames)
+                {
+                    frame.VerifyNeighbours(envelopes,token);
+                    frame.Append(bars,gridCount,token);
+                }
+                if (Enumerable.Range(0,slab.Openings.Count).Any(i=>settings.ForOpening(i).Mode==FrameMode.Compensation))
+                {
+                    SlabValidator.Require(gridCount>0,"Frame","Для компенсации включите хотя бы одну фоновую сетку.");
+                    warnings.Add("Компенсация по площади прерванных осей. Сверьте класс стали, выпуски и анкеровку.");
+                }
                 token.ThrowIfCancellationRequested();
-                var plan = new LayoutPlan(slab.Key, revision, bars, warnings);
+                var plan = new LayoutPlan(slab.Key, revision, bars, warnings,
+                    settings.GroupBars ? BuildArrays(gridCount) : null);
                 // Публикуем только готовый набор. Параллельные расчёты читают один
                 // неизменяемый снимок результата, порядок завершения не влияет на геометрию.
                 cache.Latest = new CacheEntry(directions, plan, settings);
                 return plan;
+            }
+
+            // Group only exact consecutive translations of an uninterrupted straight row.
+            // The preview retains all physical bars, including every member of a set.
+            private List<BarPath> BuildArrays(int gridCount)
+            {
+                var elements=new List<BarPath>();
+                foreach(var d in directions)
+                {
+                    int end=d.Start+d.SegmentCount;
+                    for(int i=d.Start;i<end;)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var first=bars[i];
+                        int count=1;
+                        while(count<1000 && i+count<end)
+                        {
+                            var next=bars[i+count];
+                            double shift=d.Grid.Step*count;
+                            if(!Translated(first.Points[0],next.Points[0],d.AlongX,shift) ||
+                               !Translated(first.Points[1],next.Points[1],d.AlongX,shift))break;
+                            count++;
+                        }
+                        elements.Add(count==1?first:new BarPath(first,count,d.Grid.Step));
+                        i+=count;
+                    }
+                }
+                for(int i=gridCount;i<bars.Count;i++)elements.Add(bars[i]);
+                return elements;
+            }
+
+            static bool Translated(PointMm a,PointMm b,bool alongX,double shift)
+            {
+                return Math.Abs(a.X+(alongX?0:shift)-b.X)<SlabValidator.Epsilon &&
+                    Math.Abs(a.Y+(alongX?shift:0)-b.Y)<SlabValidator.Epsilon && a.Z==b.Z;
             }
 
             private double AddMesh(bool top, bool xOuter, double cover)
@@ -188,7 +240,7 @@ namespace KR.Rebar.Slabs
                 GridSpec spec = d.Grid;
                 double start = settings.EndCover;
                 double end = (d.AlongX ? slab.Length : slab.Width) - start;
-                RectMm opening = slab.Opening;
+                var holes = d.AlongX ? slab.Openings : slab.Openings.OrderBy(r=>r.Y0).ToArray();
                 double gap = settings.OpeningCover + spec.Type.Diameter * 0.5;
                 bool createKeys = d.AxisKeys == null;
                 if (createKeys) d.AxisKeys = new string[d.Count];
@@ -198,17 +250,19 @@ namespace KR.Rebar.Slabs
                     double p = spec.First + i * spec.Step;
                     if (createKeys) d.AxisKeys[i] = d.Group + ":" + i.ToString(CultureInfo.InvariantCulture);
                     string key = d.AxisKeys[i];
-                    if (opening != null)
+                    double cursor=start;
+                    int piece=0;
+                    for(int h=0;h<holes.Count;h++)
                     {
+                        var opening=holes[h];
                         GridLayout.Cut cut = GridLayout.Clip(d.AlongX, p, opening, settings.OpeningCover, gap);
-                        if (cut.Split)
-                        {
-                            AddSegment(d, key + ":A", p, start, cut.FirstEnd);
-                            AddSegment(d, key + ":B", p, cut.SecondStart, end);
-                            continue;
-                        }
+                        if (!cut.Split) continue;
+                        AddSegment(d, key + (piece==0 ? ":A" : ":"+piece.ToString(CultureInfo.InvariantCulture)),
+                            p, cursor,cut.FirstEnd);
+                        cursor=cut.SecondStart;
+                        piece++;
                     }
-                    AddSegment(d, key, p, start, end);
+                    AddSegment(d, piece==0?key:key+":B", p, cursor, end);
                 }
             }
 

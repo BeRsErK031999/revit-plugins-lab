@@ -85,7 +85,7 @@ namespace KR.Rebar.Revit2024
                         if (!added) id = delta.Kept[item.Key];
                         var bar = doc.GetElement(id) as NativeBar;
                         string actual = VerifyAndReadState(floor, bar, snapshot, item.Value, observed);
-                        if (added) Stamp(schema, bar, snapshot.Key, item.Key, actual, 1);
+                        if (added) Stamp(schema, bar, snapshot.Key, item.Key, actual, item.Value.Positions);
                         // Kept bars must retain their original tag. The final Inspect
                         // rejects any unplanned changes resulting from Revit constraints.
                         records.Add(Entry(item.Key, id, actual));
@@ -104,7 +104,7 @@ namespace KR.Rebar.Revit2024
 
             return string.Format(Inv, "Создано {0}, удалено {1}, оставлено без изменения {2}, пропущено 0. " +
                 "Проверено стержней — {3}. Для отмены используйте одну команду Undo.",
-                created.Count, delta.Remove.Count, delta.Kept.Count, delta.Paths.Count);
+                created.Count, delta.Remove.Count, delta.Kept.Count, delta.Paths.Values.Sum(p=>p.Positions));
         }
 
         private static Dictionary<string, RebarBarType> ValidatePlanTypes(Document doc, IEnumerable<BarPath> paths)
@@ -162,7 +162,7 @@ namespace KR.Rebar.Revit2024
             foreach (string uid in uids)
             {
                 NativeBar bar = doc.GetElement(uid) as NativeBar;
-                if (bar == null || !bar.IsModifiable || bar.Pinned || !IsSingle(bar, floor))
+                if (bar == null || !bar.IsModifiable || bar.Pinned || !IsManagedLayout(bar, floor,bar.Quantity))
                     throw new InvalidOperationException("Не удалось подтвердить возможность замены стержня. Проверьте права и привязки.");
                 removed.Add(bar.Id);
             }

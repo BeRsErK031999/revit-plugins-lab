@@ -152,7 +152,7 @@
                                 <Path Data="M0 0 L4 4 8 0" Stroke="{StaticResource Muted}" StrokeThickness="1.5"
                                       VerticalAlignment="Center" HorizontalAlignment="Right"/>
                                 <TextBlock Name="Value" Margin="0,0,14,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                           Text="{TemplateBinding SelectionBoxItem}"/>
+                                           Text="{Binding SelectionBoxItem, RelativeSource={RelativeSource TemplatedParent}}"/>
                             </Grid>
                         </Border>
                         <ToggleButton Focusable="False" ClickMode="Press" Cursor="Hand"
@@ -249,7 +249,7 @@
             <Path Name="Scheme" Width="48" Height="26" StrokeThickness="1.75" StrokeLineJoin="Round" StrokeEndLineCap="Round"
                   StrokeStartLineCap="Round" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
                   Data="M2 5 H16 M32 5 H46 M2 21 H16 M32 21 H46 M17 1 V25 M31 1 V25"/>
-            <TextBlock Name="Label" Text="Без обрамления" FontSize="12" Margin="0,6,0,0" HorizontalAlignment="Center"/>
+            <TextBlock Name="Label" Text="Нет" FontSize="12" Margin="0,6,0,0" HorizontalAlignment="Center"/>
         </StackPanel>
         <DataTemplate.Triggers>
             <DataTrigger Binding="{Binding}" Value="Прямые стержни">
@@ -259,6 +259,10 @@
             <DataTrigger Binding="{Binding}" Value="П-образные скобы">
                 <Setter TargetName="Label" Property="Text" Value="П-скобы"/>
                 <Setter TargetName="Scheme" Property="Data" Value="M2 4 H12 Q17 4 17 9 V17 Q17 22 12 22 H2 M46 4 H36 Q31 4 31 9 V17 Q31 22 36 22 H46"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding}" Value="Компенсация">
+                <Setter TargetName="Label" Property="Text" Value="По As"/>
+                <Setter TargetName="Scheme" Property="Data" Value="M2 3 H46 M2 8 H46 M2 19 H46 M2 24 H46 M17 11 H31 V16 H17 Z"/>
             </DataTrigger>
         </DataTemplate.Triggers>
     </DataTemplate>

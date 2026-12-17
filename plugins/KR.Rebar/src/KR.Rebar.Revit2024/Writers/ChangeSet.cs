@@ -56,6 +56,8 @@ namespace KR.Rebar.Revit2024
         private static string PathKey(SlabSnapshot slab, BarPath bar)
         {
             var key = new StringBuilder(Algorithm);
+            if (bar.Positions > 1)
+                key.Append(".set.").Append(bar.Positions.ToString(Inv)).Append('.').Append(Rounded(bar.Pitch));
             key.Append('|').Append(slab.Key).Append('|').Append(bar.Group).Append('|').Append(bar.Type.Key)
                 .Append('|').Append(Rounded(bar.Type.Diameter)).Append('|').Append(Rounded(bar.Type.BendDiameter))
                 .Append('|').Append(Rounded(bar.Length));
@@ -84,10 +86,10 @@ namespace KR.Rebar.Revit2024
                     throw new InvalidOperationException("Выберите плиту и проверьте раскладку заново.");
                 Snapshot = slab;
                 Original = original;
-                var paths = new Dictionary<string, BarPath>(plan.Bars.Count, StringComparer.Ordinal);
+                var paths = new Dictionary<string, BarPath>(plan.Elements.Count, StringComparer.Ordinal);
                 var kept = new Dictionary<string, string>(StringComparer.Ordinal);
                 var remove = new List<string>();
-                foreach (BarPath bar in plan.Bars)
+                foreach (BarPath bar in plan.Elements)
                 {
                     if (bar.Points.Count != 2 && bar.Points.Count != 4)
                         throw new InvalidOperationException("Недопустимая форма стержня " + bar.Key + ".");
@@ -115,9 +117,11 @@ namespace KR.Rebar.Revit2024
         internal static string DescribeChanges(Changes delta)
         {
             if (delta.AddCount == 0 && delta.Remove.Count == 0)
-                return "Изменений нет. Уже размещено стержней — " + delta.Kept.Count + ".";
+                return string.Format(Inv, "Изменений нет. Элементов Revit — {0}, физических стержней — {1}.",
+                    delta.Kept.Count, delta.Paths.Values.Sum(p => p.Positions));
             return string.Format(Inv, "Создать {0}, удалить {1}, оставить без изменения {2}. " +
-                "Изменённые стержни KR.Rebar заменяются новыми.", delta.AddCount, delta.Remove.Count, delta.Kept.Count);
+                "Элементов Revit — {3}, физических стержней — {4}. Изменённые элементы KR.Rebar заменяются.",
+                delta.AddCount, delta.Remove.Count, delta.Kept.Count,delta.Paths.Count,delta.Paths.Values.Sum(p=>p.Positions));
         }
     }
 }

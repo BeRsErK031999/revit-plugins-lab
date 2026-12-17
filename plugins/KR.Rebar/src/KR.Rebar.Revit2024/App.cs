@@ -23,21 +23,54 @@ namespace KR.Rebar.Revit2024
             try
             {
                 if (host.ControlledApplication.VersionNumber!="2024") return Result.Failed;
-                var panel=host.GetRibbonPanels().FirstOrDefault(p=>p.Name=="KR.Rebar") ?? host.CreateRibbonPanel("KR.Rebar");
-                if (!panel.GetItems().Any(i=>i.Name=="KR.Rebar.Slab"))
-                {
-                    var data=new PushButtonData("KR.Rebar.Slab","Армирование\nплит",
-                        Assembly.GetExecutingAssembly().Location,typeof(SlabCommand).FullName);
-                    data.ToolTip="Настроить армирование перекрытия или фундаментной плиты с предпросмотром.";
-                    data.LargeImage=Icon();
-                    panel.AddItem(data);
-                }
+                host.CreateRibbonTab("KR.Rebar");
+                var bars=host.CreateRibbonPanel("KR.Rebar","Армирование");
+                Add<SlabCommand>(bars,"Плиты","Сетки, проёмы и торцы. План и два сечения.",null);
+                Add<Area.AreaCommand>(bars,"По площади","Создать систему армирования по площади на свободной плите.",
+                    "M5 5 H27 V27 H5 Z M5 13 L13 5 M5 21 L21 5 M7 27 L27 7 M15 27 L27 15 M23 27 L27 23");
+                Add<Vertical.WallCommand>(bars,"Стены","Сетки, проёмы и локальное усиление стен.",
+                    "M5 5 H26 V27 H5 Z M10 5 V27 M16 5 V27 M22 5 V27 M5 10 H26 M5 16 H26 M5 22 H26");
+                Add<Vertical.CageCommand>(bars,"Колонны\nи пилоны","Продольные стержни, хомуты и групповая раскладка.",
+                    "M10 3 V29 M16 3 V29 M22 3 V29 M7 6 H25 V9 H7 Z M7 14 H25 V17 H7 Z M7 22 H25 V25 H7 Z");
+                Add<Vertical.RegistryCommand>(bars,"Реестр\nТЗА","Выбрать группу и открыть именованную схему армирования.",
+                    "M4 5 H28 V27 H4 Z M4 11 H28 M4 17 H28 M4 22 H28 M11 11 V27 M20 11 V27");
+                var control=host.CreateRibbonPanel("KR.Rebar","Проверка");
+                Add<ReferenceCommand>(control,"Справочник\nЖБ","Площадь по шагу и количеству, анкеровка и нахлёст.",
+                    "M4 6 L16 9 28 6 V25 L16 28 4 25 Z M16 9 V28 M8 12 L12 13 M8 17 L12 18 M20 13 L25 12 M20 18 L25 17");
+                Add<Team.Rebar3DCommand>(control,"Арматура\n3D","Видимость арматуры в активном 3D-виде.",
+                    "M4 10 L16 4 28 10 16 16 Z M4 10 V22 L16 28 28 22 V10 M16 16 V28 M10 7 L22 13 V25");
+                var sheets=host.CreateRibbonPanel("KR.Rebar","Чертежи и выпуск");
+                Add<Sheets.SheetsCommand>(sheets,"Листы\nи виды","Нумерация, копирование и проверка названий.",
+                    "M6 4 H22 V24 H6 Z M10 9 H18 M10 14 H18 M10 19 H15 M12 28 H26 V9");
+                Add<Sheets.DetailCommand>(sheets,"Оформление\nКЖ","Оси и размеры конструкций на виде.",
+                    "M5 5 V17 M27 5 V17 M4 11 H28 M3 14 L8 8 M24 14 L29 8 M6 20 H26 V27 H6 Z");
+                Add<Sheets.PlaceCommand>(sheets,"На лист","Размещение видов и спецификаций на листе.",
+                    "M3 5 H29 V27 H3 Z M7 9 H17 V19 H7 Z M20 9 H26 M20 14 H26 M20 19 H26 M15 23 H26");
+                Add<Sheets.PublishCommand>(sheets,"Печать\nи экспорт","Печать и выпуск PDF и DWG.",
+                    "M9 10 V4 H23 V10 M8 23 H4 V11 H28 V23 H24 M9 17 H23 V28 H9 Z M12 21 H20 M12 24 H20 M23 14 H25");
+                Add<PdfCommand>(sheets,"Обновить\nPDF","Заменить страницы в копии готового комплекта.",
+                    "M6 4 H20 L26 10 V28 H6 Z M20 4 V10 H26 M10 16 H22 L18 12 M22 22 H10 L14 26");
+                var team=host.CreateRibbonPanel("KR.Rebar","Работа в команде");
+                Add<Team.TeamCommand>(team,"Команда\nи чат","Время работы, участники, сообщения и запросы синхронизации.",
+                    "M4 6 H28 V22 H15 L8 28 V22 H4 Z M9 12 H23 M9 17 H18");
+                Add<Team.LogCommand>(team,"Журнал","История действий и диагностика версии.",
+                    "M8 6 H24 V28 H8 Z M13 4 H19 V8 H13 Z M11 13 H21 M11 18 H21 M11 23 H18");
+                try { Team.TeamSession.Start(host); }
+                catch(Exception e) { Log.Error("team.start",e); }
                 host.ControlledApplication.DocumentClosing+=OnClosing;
                 return Result.Succeeded;
             }
             catch(Exception e) { Log.Error("startup",e); return Result.Failed; }
         }
-        static DrawingImage Icon()
+        static void Add<T>(RibbonPanel panel,string title,string hint,string path) where T:IExternalCommand
+        {
+            var data=new PushButtonData("KR.Rebar."+typeof(T).Name,title,
+                Assembly.GetExecutingAssembly().Location,typeof(T).FullName);
+            data.ToolTip=hint;
+            data.LargeImage=Icon(path);
+            panel.AddItem(data);
+        }
+        static DrawingImage Icon(string path)
         {
             var art=new DrawingGroup();
             var primary=new SolidColorBrush(System.Windows.Media.Color.FromRgb(30,69,148));
@@ -46,12 +79,16 @@ namespace KR.Rebar.Revit2024
                 var outline=new Pen(primary,1.8);
                 g.DrawRoundedRectangle(new SolidColorBrush(System.Windows.Media.Color.FromRgb(228,238,252)),outline,
                     new System.Windows.Rect(2,2,28,28),3,3);
-                for(int pos=7;pos<=25;pos+=6)
+                if(path!=null) g.DrawGeometry(null,outline,System.Windows.Media.Geometry.Parse(path));
+                else
                 {
-                    g.DrawLine(outline,new System.Windows.Point(4,pos),new System.Windows.Point(28,pos));
-                    g.DrawLine(outline,new System.Windows.Point(pos,4),new System.Windows.Point(pos,28));
+                    for(int pos=7;pos<=25;pos+=6)
+                    {
+                        g.DrawLine(outline,new System.Windows.Point(4,pos),new System.Windows.Point(28,pos));
+                        g.DrawLine(outline,new System.Windows.Point(pos,4),new System.Windows.Point(pos,28));
+                    }
+                    g.DrawRectangle(Brushes.White,new Pen(Brushes.SteelBlue,1.8),new System.Windows.Rect(11,12,10,8));
                 }
-                g.DrawRectangle(Brushes.White,new Pen(Brushes.SteelBlue,1.8),new System.Windows.Rect(11,12,10,8));
             }
             var image=new DrawingImage(art); image.Freeze(); return image;
         }
@@ -62,9 +99,46 @@ namespace KR.Rebar.Revit2024
         }
         public Result OnShutdown(UIControlledApplication host)
         {
+            try { Team.TeamSession.Stop(host); }
+            catch(Exception e){Log.Error("team.stop",e);}
             try { host.ControlledApplication.DocumentClosing-=OnClosing; if(Active!=null)Active.Stop(); }
             catch(Exception ex){Log.Error("shutdown",ex);}
             return Result.Succeeded;
+        }
+    }
+
+    [Transaction(TransactionMode.ReadOnly)]
+    public sealed class PdfCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData command,ref string message,ElementSet elements)
+        {
+            try
+            {
+                var dir=Path.GetDirectoryName(typeof(App).Assembly.Location);
+                var file=Path.Combine(dir,"KR.Rebar.Pdf.exe");
+                var name=AssemblyName.GetAssemblyName(file);
+                if(name.Name!="KR.Rebar.Pdf" || name.Version!=typeof(App).Assembly.GetName().Version)
+                    throw new InvalidOperationException("Проверьте версию модуля PDF.");
+                using(var process=Process.Start(new ProcessStartInfo(file){WorkingDirectory=dir,UseShellExecute=false}))
+                    return process==null?Result.Failed:Result.Succeeded;
+            }
+            catch(Exception e){Log.Error("pdf",e); message="Не удалось запустить обновление PDF. "+e.Message;return Result.Failed;}
+        }
+    }
+
+    [Transaction(TransactionMode.ReadOnly)]
+    public sealed class ReferenceCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData command,ref string message,ElementSet elements)
+        {
+            try
+            {
+                var window=new ReferenceWindow();
+                new WindowInteropHelper(window).Owner=command.Application.MainWindowHandle;
+                window.ShowDialog();
+                return Result.Succeeded;
+            }
+            catch(Exception e){Log.Error("reference",e); message=e.Message;return Result.Failed;}
         }
     }
 

@@ -12,6 +12,7 @@ $ErrorActionPreference = 'Stop'
 $id = '33A29403-6FBC-4A92-A616-BD7C48DB46AB'
 $className = 'KR.Rebar.Revit2024.App'
 $files = @('KR.Rebar.Core.dll', 'KR.Rebar.Slabs.dll', 'KR.Rebar.UI.dll', 'KR.Rebar.Revit2024.dll')
+$pdf = 'KR.Rebar.Pdf.exe'
 $marker = '.kr-rebar-release'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $testing = $PSBoundParameters.ContainsKey('TestRoot')
@@ -52,16 +53,19 @@ function Get-KRReleaseId([string]$Directory) {
     Assert-KRPhysical $Directory
     $digest = ''
     $version = $null
-    foreach ($name in $files) {
+    $items = $files
+    if ([IO.File]::Exists((Join-Path $Directory $pdf))) { $items += $pdf }
+    foreach ($name in $items) {
         $file = Join-Path $Directory $name
         Assert-KRPhysical $file
         if (![IO.File]::Exists($file)) { throw "Отсутствует $file" }
         $info = [Reflection.AssemblyName]::GetAssemblyName($file)
-        if (($info.Name + '.dll') -cne $name) { throw "Неожиданное имя сборки $file" }
+        if ($info.Name -cne [IO.Path]::GetFileNameWithoutExtension($name)) { throw "Неожиданное имя сборки $file" }
         if ($null -eq $version) { $version = $info.Version }
         elseif ($version -ne $info.Version) { throw 'Библиотеки KR.Rebar имеют разные версии.' }
         $digest += (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
     }
+    if ($version -ge [version]'0.2.0.0' -and $items -notcontains $pdf) { throw 'Отсутствует модуль PDF.' }
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
         $bytes = $sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($digest))
@@ -133,8 +137,9 @@ function Remove-KRRelease([string]$ReleaseId) {
     # Удаляем по именам только файлы, для которых заново подтверждены путь и хеш.
     Assert-KRRelease $ReleaseId
     $dir = Join-Path $releases $ReleaseId
-    foreach ($name in ($files + $marker)) {
-        Remove-Item -LiteralPath (Join-Path $dir $name) -Force
+    foreach ($name in ($files + $pdf + $marker)) {
+        $file = Join-Path $dir $name
+        if ([IO.File]::Exists($file)) { Remove-Item -LiteralPath $file -Force }
     }
     if ([IO.Directory]::GetFileSystemEntries($dir).Length -eq 0) {
         [IO.Directory]::Delete($dir, $false)
@@ -151,7 +156,9 @@ function New-KRRelease([string]$ReleaseId) {
     $tmp = Join-Path $releases ('.stage-' + [Guid]::NewGuid().ToString('N'))
     [void][IO.Directory]::CreateDirectory($tmp)
     try {
-        foreach ($name in $files) {
+        $items = $files
+        if ([IO.File]::Exists((Join-Path $package $pdf))) { $items += $pdf }
+        foreach ($name in $items) {
             [IO.File]::Copy((Join-Path $package $name), (Join-Path $tmp $name), $false)
         }
         if ((Get-KRReleaseId $tmp) -cne $ReleaseId) { throw 'Изменился состав пакета.' }
@@ -159,7 +166,7 @@ function New-KRRelease([string]$ReleaseId) {
         [IO.Directory]::Move($tmp, $target)
     } finally {
         if ([IO.Directory]::Exists($tmp)) {
-            foreach ($name in ($files + $marker)) {
+            foreach ($name in ($files + $pdf + $marker)) {
                 $part = Join-Path $tmp $name
                 if ([IO.File]::Exists($part)) { Remove-Item -LiteralPath $part -Force }
             }

@@ -50,6 +50,7 @@
                             <UniformGrid Rows="1">
                                 <RadioButton x:Name="MeshPage" Content="Сетки" IsChecked="True" Style="{StaticResource Page}"/>
                                 <RadioButton x:Name="HolePage" Content="Проём" Style="{StaticResource Page}"/>
+                                <RadioButton x:Name="EdgePage" Content="Торцы" Style="{StaticResource Page}"/>
                             </UniformGrid>
                         </Border>
                         <Grid>
@@ -58,6 +59,9 @@
                             </ScrollViewer>
                             <ScrollViewer x:Name="HoleScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                 <StackPanel Margin="16,14,16,16" x:Name="OpeningFields"/>
+                            </ScrollViewer>
+                            <ScrollViewer x:Name="EdgeScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel Margin="16,14,16,16" x:Name="EdgeFields"/>
                             </ScrollViewer>
                         </Grid>
                     </DockPanel>

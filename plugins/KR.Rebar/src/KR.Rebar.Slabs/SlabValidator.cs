@@ -58,12 +58,20 @@ namespace KR.Rebar.Slabs
                 "Некорректное начало координат, уклон или оси. Заново выберите горизонтальную плиту.");
             Require(ValidSize(slab.Length) && ValidSize(slab.Width) && ValidSize(slab.Thickness),
                 "Slab", "Проверьте длину, ширину и толщину плиты. Допустимы только положительные размеры.");
-            RectMm opening = slab.Opening;
-            if (opening == null) return;
-            Require(opening.X0 > Epsilon && opening.Y0 > Epsilon &&
-                opening.X1 < slab.Length - Epsilon && opening.Y1 < slab.Width - Epsilon &&
-                opening.X1 - opening.X0 > Epsilon && opening.Y1 - opening.Y0 > Epsilon,
-                "Opening", "Нужен прямоугольный проём строго внутри плиты. Проверьте координаты и касания края.");
+            Require(slab.Openings.Count <= SlabSnapshot.MaxOpenings, "Opening", "Превышен предел числа проёмов.");
+            for(int i=0;i<slab.Openings.Count;i++)
+            {
+                var r=slab.Openings[i];
+                Require(r.X0 > Epsilon && r.Y0 > Epsilon && r.X1 < slab.Length-Epsilon &&
+                    r.Y1 < slab.Width-Epsilon && r.X1-r.X0 > Epsilon && r.Y1-r.Y0 > Epsilon,
+                    "Opening", "Нужен прямоугольный проём строго внутри плиты. Проверьте координаты и касания края.");
+                for(int j=0;j<i;j++)
+                {
+                    var q=slab.Openings[j];
+                    Require(q.X1+Epsilon<r.X0 || q.Y1+Epsilon<r.Y0 || r.Y1+Epsilon<q.Y0,
+                        "Opening", "Проёмы пересекаются или касаются друг друга.");
+                }
+            }
         }
 
         internal static int CheckGrid(GridSpec grid, string field, string label,

@@ -8,7 +8,7 @@ namespace KR.Rebar.Revit2024
     // geometry before sealing the ownership records in the same group.
     internal sealed class AtomicUpdate : IFailuresPreprocessor, ITransactionFinalizer
     {
-        private const string Caption = "KR.Rebar — армирование плиты";
+        private const string Caption = "KR.Rebar — армирование";
         private static AtomicUpdate pending;
         private TransactionGroup group;
         private Transaction step;
@@ -115,7 +115,7 @@ namespace KR.Rebar.Revit2024
             // processor defers completion, only the Revit finalizer can close the group.
             pending = this;
             throw new InvalidOperationException("Revit завершает обработку ошибок. " +
-                "После завершения группа будет отменена. Затем повторно выберите плиту.");
+                "После завершения группа будет отменена. Затем повторно выберите конструкцию.");
         }
 
         private void FinishPending()

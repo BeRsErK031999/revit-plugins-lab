@@ -39,6 +39,15 @@ try {
     }
 
     $bin = Join-Path $PSScriptRoot 'src\KR.Rebar.Revit2024\bin\Release\net48'
+    $pdf = Join-Path $bin 'KR.Rebar.Pdf.exe'
+    Copy-Item -LiteralPath 'src\KR.Rebar.Pdf\bin\Release\net48\KR.Rebar.Pdf.exe' -Destination $pdf -Force
+    $check = Start-Process -FilePath $pdf -ArgumentList '--test' -PassThru -WindowStyle Hidden -Wait
+    if ($check.ExitCode -ne 0) { throw 'PDF replacement test failed.' }
+    if ($TestUI) {
+        $check = Start-Process -FilePath $pdf -ArgumentList '--check-window' -PassThru -WindowStyle Hidden -Wait
+        if ($check.ExitCode -ne 0) { throw 'PDF window test failed.' }
+    }
+    Write-Host "PASS  Standalone PDF page update and original preservation"
     if ($TestInstaller) {
         & '.\deploy\Test-KRRebar.ps1' -PayloadDirectory $bin
     }
@@ -49,6 +58,13 @@ try {
         'docs/geometry.md' = 'docs\geometry.md'
         'docs/storage.md' = 'docs\storage.md'
         'docs/verification.md' = 'docs\verification.md'
+        'docs/sheets.md' = 'docs\sheets.md'
+        'docs/team.md' = 'docs\team.md'
+        'docs/vertical.md' = 'docs\vertical.md'
+        'docs/area.md' = 'docs\area.md'
+        'docs/reference.md' = 'docs\reference.md'
+        'docs/third-party.md' = 'docs\third-party.md'
+        'payload/KR.Rebar.Pdf.exe' = $pdf
         'tests/Integration/README.md' = 'tests\Integration\README.md'
     }
     $guide = @(Get-ChildItem -LiteralPath '.\deploy' -File -Filter '*.md')

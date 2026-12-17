@@ -1,0 +1,159 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows.Interop;
+using Autodesk.Revit.Attributes;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
+using Autodesk.Revit.UI;
+using Autodesk.Revit.UI.Selection;
+using KR.Rebar.UI.Vertical;
+using KR.Rebar.Slabs.Vertical;
+
+namespace KR.Rebar.Revit2024.Vertical
+{
+    [Transaction(TransactionMode.Manual)]
+    public sealed class WallCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
+        {
+            return VerticalCommands.Run(data.Application, false);
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class CageCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
+        {
+            return VerticalCommands.Run(data.Application, true);
+        }
+    }
+
+    internal static class VerticalCommands
+    {
+        sealed class Filter : ISelectionFilter
+        {
+            public bool Cage;
+            public bool AllowElement(Element e) { return VerticalHost.Supports(e, Cage); }
+            public bool AllowReference(Reference r, XYZ p) { return false; }
+        }
+
+        static Result Explain(string text)
+        {
+            TaskDialog.Show("KR.Rebar", text);
+            return Result.Cancelled;
+        }
+
+        static double? Cover(Element e)
+        {
+            Parameter p = e.get_Parameter(BuiltInParameter.CLEAR_COVER_OTHER);
+            if (p == null || !p.HasValue || p.StorageType != StorageType.ElementId) return null;
+            var type = e.Document.GetElement(p.AsElementId()) as RebarCoverType;
+            if (type == null) return null;
+            return UnitUtils.ConvertFromInternalUnits(type.CoverDistance, UnitTypeId.Millimeters);
+        }
+
+        internal static Result Run(UIApplication app, bool cage, CageSet item = null, CageRegister register = null)
+        {
+            string operation = Guid.NewGuid().ToString("N").Substring(0, 12);
+            try
+            {
+                UIDocument ui = app.ActiveUIDocument;
+                if (ui == null || ui.Document.IsFamilyDocument || ui.Document.IsLinked)
+                    return Explain("Откройте проект с несущими железобетонными конструкциями.");
+                if (AtomicUpdate.IsPending) return Explain("Дождитесь завершения операции Revit.");
+                Document doc = ui.Document;
+                var ids = item == null ? ui.Selection.GetElementIds().ToList() :
+                    item.Hosts.Select(id => doc.GetElement(id)).Where(e => e != null).Select(e => e.Id).ToList();
+                if (item != null && item.Hosts.Count != ids.Count)
+                    return Explain("Один или несколько элементов ТЗА отсутствуют. Уточните состав в реестре.");
+                if (ids.Count == 0)
+                    ids.Add(ui.Selection.PickObject(ObjectType.Element, new Filter { Cage = cage },
+                        cage ? "Выберите колонну или пилон. Для группы предварительно выделите элементы." :
+                               "Выберите стену. Для группы предварительно выделите элементы.").ElementId);
+                if (ids.Count > 100) return Explain("Выберите не более 100 однотипных конструкций за один раз.");
+                var group = new List<VerticalHost>();
+                foreach (var id in ids)
+                {
+                    var e = doc.GetElement(id);
+                    if (!VerticalHost.Supports(e, cage))
+                        return Explain(cage ? "Оставьте выделенными только колонны или пилоны." : "Оставьте выделенными только стены.");
+                    var h = new VerticalHost(e, cage);
+                    if (group.Count > 0 && !group[0].Shape.SameAs(h.Shape))
+                        return Explain("Для группы должны совпадать габариты, высота и расположение проёмов. Проверьте элемент " + id.Value + ".");
+                    group.Add(h);
+                }
+                var first = group[0];
+                var states = group.Select(h => RebarWriter.InspectVertical(h.Element)).ToArray();
+                string blocked = doc.IsReadOnly ? "Проект доступен только для чтения." :
+                    states.Select(s => s.BlockReason).FirstOrDefault(reason => !string.IsNullOrEmpty(reason));
+                var types = SlabReader.Types(doc);
+                if (types.Count == 0) return Explain("Загрузите в проект типоразмеры арматуры.");
+                var bends = new Dictionary<string, double>();
+                if (cage)
+                    foreach (var type in types)
+                        bends.Add(type.Key, UnitUtils.ConvertFromInternalUnits(
+                            ((RebarBarType)doc.GetElement(type.Key)).StirrupTieBendDiameter, UnitTypeId.Millimeters));
+                var covers = group.Select(h => Cover(h.Element)).Distinct().ToList();
+                var window = new VerticalWindow(first.Shape, cage, group.Count,
+                    (item == null ? first.Element.Name : item.Name) + " · ID " + first.Element.Id.Value,
+                    types, bends, covers.Count == 1 ? covers[0] : null, states.Sum(s => s.OwnedCount), blocked,
+                    item == null ? null : item.Name);
+                new WindowInteropHelper(window).Owner = app.MainWindowHandle;
+                if (item != null && item.Profile.Length > 0) window.ImportProfile(item.Profile);
+                if (window.ShowDialog() != true || window.Current == null)
+                    return Result.Cancelled;
+                string profile = item == null ? "" : window.ProfileXml();
+                if (item != null && window.SaveOnly)
+                {
+                    RegistryCommand.Record(register, item, profile, item.Profile == profile ? item.Applied : "");
+                    TaskDialog.Show("Реестр ТЗА", "Схема «" + item.Name + "» сохранена. Модель не изменена.");
+                    return Result.Succeeded;
+                }
+                if (!string.IsNullOrEmpty(blocked)) return Result.Cancelled;
+                var changes = group.Select((h, i) => new RebarWriter.VerticalChange(h, states[i], window.Current)).ToArray();
+                int added = changes.Sum(c => c.Added), removed = changes.Sum(c => c.Remove.Count),
+                    kept = changes.Sum(c => c.Kept.Count);
+                if (added + removed == 0)
+                {
+                    if (item != null) RegistryCommand.Record(register, item, profile, RegistryCommand.Describe(doc, item).Stamp);
+                    return Explain("Изменений нет. Сохранены стержни — " + kept + ".");
+                }
+                using (var ask = new TaskDialog("KR.Rebar"))
+                {
+                    ask.MainInstruction = "Применить раскладку к выбранным конструкциям?";
+                    ask.MainContent = string.Format("Элементов {0}. Создать {1}, удалить {2}, сохранить {3}.\n\n",
+                        changes.Length, added, removed, kept) +
+                        "Проверьте проектные параметры. Расчёт несущей способности не выполняется." +
+                        (cage ? " Хомуты и скобы без крюков." : "") +
+                        "\n\nID элементов — " + string.Join(", ", ids.Select(id => id.Value.ToString()));
+                    ask.CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.Cancel;
+                    ask.DefaultButton = TaskDialogResult.Cancel;
+                    if (ask.Show() != TaskDialogResult.Yes) return Result.Cancelled;
+                }
+                RebarWriter.ApplyVertical(doc, changes);
+                if (item != null)
+                {
+                    try { RegistryCommand.Record(register, item, profile, RegistryCommand.Describe(doc, item).Stamp); }
+                    catch (Exception err)
+                    {
+                        Log.Error(operation, err);
+                        TaskDialog.Show("Реестр ТЗА", "Арматура записана. Обновить локальный реестр не удалось. " + err.Message);
+                    }
+                }
+                Log.Write(operation, string.Format("vertical={0} hosts={1} created={2} removed={3} kept={4}",
+                    cage ? "cage" : "wall", group.Count, added, removed, kept));
+                TaskDialog.Show("KR.Rebar", string.Format("Проверено конструкций — {0}. Создано стержней — {1}, " +
+                    "удалено — {2}, сохранено — {3}. Для отмены используйте один шаг Undo.", group.Count, added, removed, kept));
+                return Result.Succeeded;
+            }
+            catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
+            catch (Exception ex)
+            {
+                Log.Error(operation, ex);
+                return Explain("Операция прервана. " + ex.Message + "\nКод операции " + operation);
+            }
+        }
+    }
+}

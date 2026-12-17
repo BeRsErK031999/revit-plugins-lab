@@ -31,11 +31,12 @@ namespace KR.Rebar.Revit2024
             return new XYZ(Internal(w.X), Internal(w.Y), Internal(w.Z));
         }
 
-        private static bool IsSingle(NativeBar bar, Floor floor)
+        private static bool IsManagedLayout(NativeBar bar, Floor floor, int expected)
         {
+            if(expected<1 || expected>1000 || bar.NumberOfBarPositions!=expected || bar.Quantity!=expected ||
+                bar.LayoutRule!=(expected>1?RebarLayoutRule.NumberWithSpacing:RebarLayoutRule.Single))return false;
+            for(int i=0;i<expected;i++) if(!bar.DoesBarExistAtPosition(i))return false;
             return bar.GetHostId() == floor.Id && bar.IsRebarShapeDriven() &&
-                   bar.LayoutRule == RebarLayoutRule.Single && bar.Quantity == 1 &&
-                   bar.NumberOfBarPositions == 1 && bar.DoesBarExistAtPosition(0) &&
                    bar.GetCouplerId(0) == ElementId.InvalidElementId &&
                    bar.GetCouplerId(1) == ElementId.InvalidElementId &&
                    bar.GetHookTypeId(0) == ElementId.InvalidElementId &&
@@ -45,13 +46,14 @@ namespace KR.Rebar.Revit2024
         private static BarTypeSpec ReadType(RebarBarType type)
         {
             return type == null ? null : new BarTypeSpec(type.UniqueId, ((Element)type).Name,
-                Mm(type.BarModelDiameter), Mm(type.StandardBendDiameter), type.VersionGuid);
+                Mm(type.BarModelDiameter), Mm(type.StandardBendDiameter), type.VersionGuid,Mm(type.BarNominalDiameter));
         }
 
         private static void ValidateType(BarTypeSpec type, BarTypeSpec requested)
         {
             if (type == null || type.Key != requested.Key || type.Name != requested.Name ||
                 type.Version != requested.Version ||
+                Math.Abs(type.NominalDiameter - requested.NominalDiameter) > 0.0001 ||
                 Math.Abs(type.Diameter - requested.Diameter) > 0.0001 ||
                 Math.Abs(type.BendDiameter - requested.BendDiameter) > 0.0001)
                 throw new InvalidOperationException("Тип «" + requested.Name +
@@ -64,6 +66,7 @@ namespace KR.Rebar.Revit2024
             XYZ[] points = bar.Points.Select(p => World(slab, p)).ToArray();
             XYZ normal = points.Length == 2 ? XYZ.BasisZ :
                 (points[1] - points[0]).CrossProduct(points[2] - points[1]).Normalize();
+            if(bar.Positions>1)normal=DistributionAxis(slab,bar);
             var curves = new List<Curve>();
             try
             {
@@ -80,6 +83,9 @@ namespace KR.Rebar.Revit2024
                     type, null, null, floor, normal, curves,
                     RebarHookOrientation.Left, RebarHookOrientation.Right, true, false);
                 if (result == null) throw new InvalidOperationException("Подходящая форма не найдена.");
+                if(bar.Positions>1)
+                    using(var layout=result.GetShapeDrivenAccessor())
+                        layout.SetLayoutAsNumberWithSpacing(bar.Positions,Internal(bar.Pitch),true,true,true);
                 return result;
             }
             catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
@@ -93,6 +99,12 @@ namespace KR.Rebar.Revit2024
             {
                 foreach (Curve curve in curves) curve.Dispose();
             }
+        }
+
+        private static XYZ DistributionAxis(SlabSnapshot slab, BarPath bar)
+        {
+            var axis=bar.Group.EndsWith("X",StringComparison.Ordinal)?slab.AxisY:slab.AxisX;
+            return new XYZ(axis.X,axis.Y,0);
         }
 
         private static IList<Curve> Centreline(NativeBar bar, bool sharp)
@@ -124,7 +136,7 @@ namespace KR.Rebar.Revit2024
         private static string VerifyAndReadState(Floor host, NativeBar bar, SlabSnapshot slab, BarPath path,
             Dictionary<long, BarTypeSpec> observed)
         {
-            if (bar == null || !IsSingle(bar, host)) throw Mismatch(path);
+            if (bar == null || !IsManagedLayout(bar,host,path.Positions)) throw Mismatch(path);
             ElementId typeId = bar.GetTypeId();
             BarTypeSpec type;
             if (!observed.TryGetValue(typeId.Value, out type))
@@ -137,6 +149,18 @@ namespace KR.Rebar.Revit2024
             if (shape == null || shape.RebarStyle != RebarStyle.Standard) throw Mismatch(path);
 
             XYZ[] expected = path.Points.Select(p => World(slab, p)).ToArray();
+            if(path.Positions>1)
+            {
+                XYZ step=DistributionAxis(slab,path)*Internal(path.Pitch);
+                for(int i=1;i<path.Positions;i++)
+                {
+                    var target=new[]{expected[0]+step*i,expected[1]+step*i};
+                    var member=bar.GetTransformedCenterlineCurves(false,false,false,
+                        MultiplanarOption.IncludeAllMultiplanarCurves,i);
+                    try {if(!Matches(member,target,false) && !Matches(member,target,true))throw Mismatch(path);}
+                    finally {foreach(var curve in member)curve.Dispose();}
+                }
+            }
             if (expected.Length == 4)
             {
                 IList<Curve> sharp = Centreline(bar, true);
@@ -229,6 +253,22 @@ namespace KR.Rebar.Revit2024
         {
             var text = new StringBuilder();
             text.Append(typeKey).Append('|').Append(shapeKey);
+            if(bar.NumberOfBarPositions>1)
+            {
+                text.Append("|set|").Append(bar.NumberOfBarPositions.ToString(Inv));
+                for(int i=1;i<bar.NumberOfBarPositions;i++)
+                {
+                    var set=bar.GetTransformedCenterlineCurves(false,false,false,
+                        MultiplanarOption.IncludeAllMultiplanarCurves,i);
+                    try
+                    {
+                        if(set.Count!=1 || !(set[0] is Line))throw new InvalidOperationException("Изменена форма массива.");
+                        AppendPoint(text,set[0].GetEndPoint(0));
+                        AppendPoint(text,set[0].GetEndPoint(1));
+                    }
+                    finally {foreach(var curve in set)curve.Dispose();}
+                }
+            }
             text.Append('|').Append(Rounded(diameter)).Append('|').Append(Rounded(bendDiameter));
             if (curves.Count == 0) throw new InvalidOperationException("Не удалось прочитать ось стержня " + bar.Id.Value);
             foreach (Curve c in curves)

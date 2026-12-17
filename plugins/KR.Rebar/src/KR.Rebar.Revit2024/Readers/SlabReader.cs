@@ -67,8 +67,8 @@ namespace KR.Rebar.Revit2024
                 throw Invalid("Плита имеет уклон или неплоскую грань. Выберите горизонтальную плиту.");
 
             var loops = face.GetEdgesAsCurveLoops();
-            if (loops.Count > 2)
-                throw Invalid("В плите несколько отверстий. Поддерживается одно прямоугольное отверстие.");
+            if (loops.Count > SlabSnapshot.MaxOpenings + 1)
+                throw Invalid("Слишком много проёмов. Предел " + SlabSnapshot.MaxOpenings + ".");
             var result = new List<PointMm[]>();
             foreach (var loop in loops)
             {
@@ -142,7 +142,7 @@ namespace KR.Rebar.Revit2024
                     double d = Mm(t.BarModelDiameter);
                     double bend = Mm(t.StandardBendDiameter);
                     if (d > 0 && !double.IsInfinity(d) && bend >= 0 && !double.IsInfinity(bend))
-                        result.Add(new BarTypeSpec(t.UniqueId, ((Element)t).Name, d, bend, t.VersionGuid));
+                        result.Add(new BarTypeSpec(t.UniqueId, ((Element)t).Name, d, bend, t.VersionGuid, Mm(t.BarNominalDiameter)));
                 }
             }
             return result.OrderBy(t => t.Diameter).ThenBy(t => t.Name, StringComparer.CurrentCulture)

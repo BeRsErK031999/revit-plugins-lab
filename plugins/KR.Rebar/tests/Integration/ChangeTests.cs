@@ -73,6 +73,17 @@ public static class ChangeTests
             var moved = new SlabSnapshot("demo", "slab", 6000, 4000, 200, null, b,
                 new PointMm(1, 0, 0), new PointMm(0, 1, 0));
             Check(new Changes(moved, Plan(bar0), occupied).Remove.Count == 1, "world coordinates");
+            var set = new BarPath(bar0, 3, 200);
+            var grouped = new Changes(slab, Plan(set), occupied);
+            Check(grouped.Remove.Single() == "uid0" && grouped.AddCount == 1, "single to set");
+            var array = new WriteState("demo", "",
+                new Dictionary<string, string> { { grouped.Paths.Keys.Single(), "set0" } }, "");
+            var reapply = new Changes(slab, Plan(new BarPath(bar2, 3, 200)), array);
+            Check(reapply.AddCount == 0 && reapply.Kept.Values.Single() == "set0", "preserve set ID");
+            Check(RebarWriter.DescribeChanges(reapply).Contains("стержней — 3"), "physical bar count");
+            Check(new Changes(slab, Plan(new BarPath(bar0, 3, 250)), array).Remove.Single() == "set0", "set pitch");
+            Check(new Changes(slab, Plan(new BarPath(bar0, 4, 200)), array).Remove.Single() == "set0", "set size");
+            Check(new Changes(slab, Plan(bar0), array).Remove.Single() == "set0", "set to single");
             Console.WriteLine("PASS " + passed + " writer change-set checks (no Revit).");
         }
         finally { Thread.CurrentThread.CurrentCulture = old; }

@@ -55,12 +55,15 @@ static class WindowTests
         while(w.Current==null && sw.ElapsedMilliseconds<2500)Pump(2);
         Check(w.Current!=null && w.Current.IsValid,((TextBlock)w.FindName("Notice")).Text);
     }
-    static void Save(SlabWindow w,string file)
+    static void Save(Window w,string file)
     {
         w.UpdateLayout();
         var root=(FrameworkElement)w.Content;
         var image=new RenderTargetBitmap((int)root.ActualWidth,(int)root.ActualHeight,96,96,PixelFormats.Pbgra32);
         image.Render(root);
+        var line=new byte[image.PixelWidth*4];
+        image.CopyPixels(new Int32Rect(0,image.PixelHeight/2,image.PixelWidth,1),line,line.Length,0);
+        Check(line.Any(b=>b!=0),"WPF returned an empty raster for "+Path.GetFileName(file));
         var encoder=new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(image));
         using(var stream=File.Create(file))encoder.Save(stream);
@@ -101,6 +104,8 @@ static class WindowTests
     {
         try
         {
+            // Off-screen regression tests must also draw in a disconnected desktop session.
+            AppContext.SetSwitch("Switch.System.Windows.Media.ShouldRenderEvenWhenNoDisplayDevicesAreAvailable", true);
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             string folder=args.Length>0?args[0]:"artifacts";
@@ -229,6 +234,69 @@ static class WindowTests
             Click(w,"Jump"); Pump(20);
             Check(holePage.IsChecked==true,"Wrong tab for invalid leg");
             Save(w,Path.Combine(folder,"field-error.png"));
+            w.Close();
+            var rc=new ReferenceWindow { ShowActivated=false, WindowStartupLocation=WindowStartupLocation.Manual,
+                Top=-5000, Left=-5000 };
+            rc.Show();Pump(45);
+            ((TextBox)rc.FindName("Steel")).Text="435";
+            ((TextBox)rc.FindName("Concrete")).Text="1";
+            Check(((TextBlock)rc.FindName("Result")).Text.Contains("522"),"Reference");
+            ((CheckBox)rc.FindName("Lap")).IsChecked=true;
+            Check(((TextBlock)rc.FindName("Result")).Text.Contains("627"),"Lap");
+            Save(rc,Path.Combine(folder,"reference.png"));
+            rc.Close();
+            var two=new SlabSnapshot("demo","Плита с двумя проёмами",6000,4000,260,slab.Origin,
+                slab.AxisX,slab.AxisY,new[]{opening.Opening,new RectMm(3600,2400,4600,3200)});
+            w=NewWindow(two); w.Show();
+            var options=State();
+            options["Frame"]="Компенсация";options["Frame.Step"]="45";
+            options["Frame.Type"]=Profile.Describe(steel);
+            options["Edge"]="1";options["Edge.Type"]=Profile.Describe(steel);
+            options["Edge.ZInset"]="60";options["Edge.Offset"]="62";
+            options["Edge.Extension"]="300";options["Edge.Step"]="200";
+            w.SetValues(options); WaitFor(w);
+            ((RadioButton)w.FindName("HolePage")).IsChecked=true;
+            var digestA=SurfaceDigest(w);
+            var originalPlan=w.Current;
+            ((ComboBox)w.FindName("SectionHole")).SelectedIndex=1;
+            Check(SurfaceDigest(w)!=digestA && w.Current==originalPlan,"Section change without rebuilding");
+            Save(w,Path.Combine(folder,"multi.png"));
+            var surface=(PreviewSurface)w.FindName("Surface");
+            const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var paper=typeof(PreviewSurface).GetField("paper",flags).GetValue(surface);
+            var center=paper.GetType().GetMethod("Map",flags).Invoke(paper,new object[]{1500d,1000d});
+            ((RadioButton)w.FindName("MeshPage")).IsChecked=true;
+            typeof(PreviewSurface).GetMethod("Pick",flags).Invoke(surface,new[]{center});
+            Check(((ComboBox)w.FindName("SectionHole")).SelectedIndex==0 &&
+                ((RadioButton)w.FindName("HolePage")).IsChecked==true && w.Current==originalPlan,"Select hole in plan");
+            options["Frame.Side0.Offset"]="45";options["Frame.Side0.Extension"]="180";
+            options["Edge.FollowMesh"]="1";options["Edge.Step"]="";
+            w.SetValues(options); WaitFor(w);
+            Check(w.Current.Bars.Any(p=>p.Key=="Frame:X0:0:T" && p.Points[0].X==1155 && p.Length==760),
+                "Side controls drive preview");
+            Check(!((TextBox)w.FindName("Edge_Step")).IsEnabled,"Ignore inactive manual step");
+            Save(w,Path.Combine(folder,"side-settings.png"));
+            ((Expander)w.FindName("ComparisonPanel")).IsExpanded=true;
+            var threshold=(TextBox)w.FindName("Frame_SkipBelow");
+            threshold.Text="601"; WaitFor(w);
+            Check(!w.Current.Bars.Any(p=>p.Key=="Frame:X0:0:T") &&
+                w.Current.Bars.Any(p=>p.Key=="Frame:1:X0:0:T"),"Threshold applies to both dimensions");
+            threshold.Text="600"; WaitFor(w);
+            Check(w.Current.Bars.Any(p=>p.Key=="Frame:X0:0:T"),"Keep equal threshold");
+            var allowed=(ListBox)w.FindName("AllowedTypes");
+            allowed.SelectedIndex=1;
+            Pump(25);
+            Click(w,"CompareTypes");
+            var use=(Button)w.FindName("UseType");
+            for(int j=0;j<100 && !use.IsEnabled;j++)Pump(10);
+            Check(use.IsEnabled && w.Values()["Frame.Type"]==Profile.Describe(steel),"Explicit preview required");
+            Click(w,"UseType"); WaitFor(w);
+            Check(w.Values()["Frame.Type"]==Profile.Describe(trim),"Allowed type enters preview");
+            Click(w,"CompareTypes");
+            threshold.Text="601"; WaitFor(w);
+            Check(!use.IsEnabled,"Changed inputs cancel comparison");
+            ((RadioButton)w.FindName("EdgePage")).IsChecked=true;Pump(20);
+            Save(w,Path.Combine(folder,"perimeter.png"));
             w.Close();
             for(int i=0;i<5;i++){Cycle(i);Pump(2);}
             long before=ManagedBytes();

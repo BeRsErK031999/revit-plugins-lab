@@ -116,7 +116,13 @@ internal static class GeometryRunner
 
             Reject("missing face", null, new[] { bot }, Complete);
             Reject("empty loop", new[] { new PointMm[0] }, new[] { bot }, Complete);
-            Reject("two holes", new[] { top, hole, hole }, new[] { bot }, Cut);
+            Reject("mismatched loop counts", new[] { top, hole, hole }, new[] { bot }, Cut);
+            var second=Box(3500,800,600,400,Z+H);
+            var secondB=Box(3500,800,600,400,Z);
+            var multi=SlabGeometry.Parse("test","two",new[]{second,top,hole},new[]{holeB,bot,secondB},
+                (6000.0*4000-2*600*400)*H);
+            Check(multi.Openings.Count==2 && Near(multi.Openings[1].X0,3500),"two aligned holes in different order");
+            Reject("duplicate holes",new[]{top,hole,hole},new[]{bot,holeB,holeB},(6000.0*4000-2*600*400)*H);
             Reject("recess", new[] { top, hole }, new[] { bot }, Cut);
             Reject("hidden void", new[] { top }, new[] { bot }, Complete - 1e6);
             Reject("misaligned hole", new[] { top, hole }, new[] { bot, Box(1201, 800, 600, 400, Z) }, Cut);
