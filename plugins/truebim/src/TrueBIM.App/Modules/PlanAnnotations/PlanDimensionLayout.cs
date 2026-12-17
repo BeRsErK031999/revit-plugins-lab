@@ -1,0 +1,156 @@
+using Autodesk.Revit.DB;
+
+namespace TrueBIM.App.Modules.PlanAnnotations;
+
+internal static class PlanDimensionLayout
+{
+    private sealed record Label(XYZ Origin, XYZ Position, double Length, string Text, Action<XYZ> Move);
+
+    private static List<Label> Read(Dimension dimension)
+    {
+        if (dimension.NumberOfSegments == 0)
+            return [new(dimension.Origin, dimension.TextPosition, Math.Abs(dimension.Value ?? 0),
+                dimension.ValueOverride ?? dimension.ValueString ?? "", p => dimension.TextPosition = p)];
+        return dimension.Segments.Cast<DimensionSegment>().Select(s =>
+            new Label(s.Origin, s.TextPosition, Math.Abs(s.Value ?? 0), s.ValueOverride ?? s.ValueString ?? "",
+                p => s.TextPosition = p)).ToList();
+    }
+
+    private static double TextSize(PlanContext plan, Dimension dim) =>
+        Math.Max(1.5, (dim.DimensionType.get_Parameter(BuiltInParameter.TEXT_SIZE)?.AsDouble() ?? 0) * 304.8) * plan.Paper;
+
+    private static double Width(Label label, double size) =>
+        Math.Max(1.6, (label.Text.Length == 0 ? 4 : label.Text.Length) * 0.66 + 0.18) * size;
+
+    public static void ReserveExisting(PlanContext plan, Dimension dim)
+    {
+        try
+        {
+            if (dim.Curve is Line line)
+            {
+                var along = line.Direction;
+                bool horizontal = Math.Abs(along.DotProduct(plan.View.RightDirection)) > 0.999999;
+                if (horizontal || Math.Abs(along.DotProduct(plan.View.UpDirection)) > 0.999999)
+                {
+                    var size = TextSize(plan, dim);
+                    foreach (var label in Read(dim))
+                    {
+                        var bounds = new PlanDimensionText(plan.Project(label.Position), Width(label, size),
+                            size + 1.65 * plan.Paper, horizontal).Bounds;
+                        plan.Layout.Reserve(bounds.Expand(0.35 * plan.Paper));
+                        if (Math.Abs((label.Position - label.Origin).DotProduct(
+                            horizontal ? plan.View.UpDirection : plan.View.RightDirection)) > 0.01 * plan.Paper)
+                            plan.Layout.Dimension(PlanBox.Span(plan.Project(label.Origin), plan.Project(label.Position))
+                                .Expand(0.18 * plan.Paper));
+                        plan.Layout.Dimension(PlanBox.Span(plan.Project(label.Origin - along * (label.Length / 2)),
+                            plan.Project(label.Origin + along * (label.Length / 2))).Expand(0.18 * plan.Paper));
+                    }
+                    return;
+                }
+            }
+        }
+        catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+        catch (Exception) when (dim.IsValidObject)
+        {
+            // Locked, radial or equality dimensions may have no adjustable text point.
+        }
+        if (plan.Bounds(dim) is { } box) plan.Layout.Reserve(box);
+    }
+
+    public static DimensionLane Arrange(PlanContext plan, Dimension dim, IReadOnlyList<double> stations,
+        bool horizontal, double axis, double? wallAxis, bool keepSide, IReadOnlyList<double>? sections)
+    {
+        double paper = plan.Paper;
+        var size = TextSize(plan, dim);
+        double Along(PlanPoint p) => horizontal ? p.X : p.Y;
+        var labels = Read(dim).OrderBy(l => Along(plan.Project(l.Origin))).ToList();
+        var widths = labels.Select(l => Width(l, size)).ToList();
+        DimensionLane? best = null;
+        double cost = double.PositiveInfinity;
+        var candidates = Positions(axis, wallAxis, paper);
+        if (sections != null) candidates = candidates.Concat(sections).Distinct();
+        foreach (var position in candidates)
+        {
+            // A long section must stay inside the range where the walls
+            // actually meet. Otherwise a crowded row can slide onto a facade.
+            if (wallAxis == axis && stations.Count >= 6 && sections is { Count: > 0 } &&
+                (position < sections.Min() - 0.5 * paper || position > sections.Max() + 0.5 * paper)) continue;
+            if (keepSide && wallAxis.HasValue && (position - wallAxis.Value) * (axis - wallAxis.Value) < 0) continue;
+            var lane = new DimensionLane(horizontal, position, paper);
+            var origin = sections?.Contains(position) == true ? position : wallAxis ?? axis;
+            if (!lane.Fit(plan.Layout, stations, origin, widths, size + 1.65 * paper, wallAxis.HasValue,
+                through: wallAxis == axis)) continue;
+            var score = Math.Abs(position - axis) / paper;
+            for (int i = 0; i < labels.Count; i++)
+            {
+                if (plan.Layout.OverGrid(lane.Labels[i].Bounds)) score += 0.5;
+                // A short dimension over a hole can block every route for
+                // its shelf. Prefer a nearby clear section when available.
+                if (wallAxis == axis && plan.Layout.BlocksOpening(lane.Labels[i].Bounds)) score += 8;
+                var text = lane.Labels[i].Anchor;
+                if (Math.Abs((horizontal ? text.Y : text.X) - position) > 0.01 * paper) score += 12;
+                else if (Math.Abs(Along(text) - Along(plan.Project(labels[i].Origin))) > 0.01 * paper) score += 1;
+            }
+            if (score >= cost) continue;
+            cost = score;
+            best = lane;
+            if (cost < 1) break;
+        }
+        if (best == null) throw new InvalidOperationException("Нет свободного ряда для всех чисел размера.");
+        var normal = horizontal ? plan.View.UpDirection : plan.View.RightDirection;
+        var shift = normal * (best.Axis - axis);
+        if (shift.GetLength() > 1e-7)
+        {
+            ElementTransformUtils.MoveElement(plan.Document, dim.Id, shift);
+            plan.Document.Regenerate();
+            labels = Read(dim).OrderBy(l => Along(plan.Project(l.Origin))).ToList();
+        }
+        bool changed = false;
+        for (int i = 0; i < labels.Count; i++)
+        {
+            var target = plan.Point(best.Labels[i].Anchor, labels[i].Position.Z);
+            if (target.DistanceTo(labels[i].Position) < 1e-6) continue;
+            labels[i].Move(target);
+            changed = true;
+        }
+        if (changed) plan.Document.Regenerate();
+        var actual = Read(dim).OrderBy(l => Along(plan.Project(l.Origin))).ToList();
+        for (int i = 0; i < actual.Count; i++)
+        {
+            var p = plan.Project(actual[i].Position);
+            var expected = best.Labels[i].Anchor;
+            var origin = plan.Project(actual[i].Origin);
+            if (Math.Abs(p.X - expected.X) + Math.Abs(p.Y - expected.Y) > 0.1 * paper ||
+                Math.Abs((horizontal ? origin.Y : origin.X) - best.Axis) > 0.1 * paper ||
+                !PlanLayout.Matches(actual[i].Length, stations[i + 1] - stations[i]))
+                throw new InvalidOperationException("Revit изменил положение или длину при разноске чисел.");
+        }
+        return best;
+    }
+
+    private static IEnumerable<double> Positions(double axis, double? wallAxis, double paper)
+    {
+        yield return axis;
+        if (!wallAxis.HasValue)
+        {
+            // A narrow paper step can put the next row over the preceding text.
+            // Expand outwards until it fits instead of losing the entire row.
+            for (int extra = 1; extra <= 8; extra++) yield return axis - extra * paper;
+            yield break;
+        }
+        var offset = axis - wallAxis.Value;
+        if (Math.Abs(offset) < 1e-8)
+        {
+            foreach (var delta in new[] { -2, 2, -4, 4, -6, 6, -8, 8, -1, 1, -3, 3, -5, 5, -7, 7, -9, 9 })
+                yield return axis + delta * paper;
+            yield break;
+        }
+        foreach (var side in new[] { 1, -1 })
+            foreach (var delta in new[] { 0, -2, 2, -4, 4, -5, 6, 8, 10, 12, 14, 16, 18, -1, 1, -3, 3, 5, -6, -7 })
+            {
+                if (side == 1 && delta == 0) continue;
+                var distance = Math.Abs(offset) + delta * paper;
+                if (distance >= 3 * paper) yield return wallAxis.Value + side * Math.Sign(offset) * distance;
+            }
+    }
+}

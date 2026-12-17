@@ -394,6 +394,14 @@ public static class TrueBimRibbon
             "От уровня, по верхней границе помещения или под перекрытием. В Revit 2019–2021 потолки моделируются перекрытиями; с Revit 2022 доступны системные потолки."),
         new(
             ArPanelName,
+            "TrueBIM_PlanAnnotations",
+            "Оформление планов",
+            $"{CommandNamespace}.{nameof(PlanAnnotationsCommand)}",
+            TrueBimIcon.AutoTags,
+            "Ставит марки и размерные цепочки на маркировочном или кладочном плане.",
+            "Выберите типы марок, состав цепочек и область работы. Перед сохранением проверьте результат на активном плане."),
+        new(
+            ArPanelName,
             "TrueBIM_SketchSplit",
             "Разделить контуры",
             $"{CommandNamespace}.{nameof(SketchSplitCommand)}",
@@ -461,6 +469,15 @@ public static class TrueBimRibbon
             "Задайте отступ и шаг пары стержней. Команда учитывает группы отверстий, анкеровку и защитный слой.",
             $"{CommandNamespace}.{nameof(RebarDetailingCommandAvailability)}"),
 #endif
+        new(
+            KrPanelName,
+            "TrueBIM_RepeatSheets",
+            "Листы по образцу",
+            $"{CommandNamespace}.{nameof(RepeatSheetsCommand)}",
+            TrueBimIcon.SheetNumbering,
+            "Собирает листы пилонов и стен по маркам выбранных элементов.",
+            "Выберите лист-образец, марки и состав оформления. Можно разместить готовые виды или создать недостающие разрезы и скопировать спецификации с фильтром по марке.",
+            $"{CommandNamespace}.{nameof(RebarDetailingCommandAvailability)}"),
         new(
             KrPanelName,
             "TrueBIM_RebarDetailing",
@@ -701,12 +718,14 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_CeilingFinishing", prefix: "АР"),
                 MenuItem("TrueBIM_FinishSchedule", prefix: "АР"),
                 MenuItem("TrueBIM_SketchSplit", prefix: "АР"),
+                MenuItem("TrueBIM_PlanAnnotations", prefix: "АР"),
                 MenuItem("TrueBIM_Tep", prefix: "АР"),
                 MenuItem("TrueBIM_IsoFieldRebar", beginsGroup: true, prefix: "КР"),
                 MenuItem("TrueBIM_Lintels", prefix: "КР"),
                 MenuItem("TrueBIM_RebarSplit", prefix: "КР"),
                 MenuItem("TrueBIM_RebarFill", prefix: "КР"),
                 MenuItem("TrueBIM_RebarDetailing", prefix: "КР"),
+                MenuItem("TrueBIM_RepeatSheets", prefix: "КР"),
 #if REVIT2024_OR_GREATER && NET48
                 MenuItem("TrueBIM_SlabReinforcement", prefix: "КР"),
                 MenuItem("TrueBIM_SlabOpenings", prefix: "КР"),
