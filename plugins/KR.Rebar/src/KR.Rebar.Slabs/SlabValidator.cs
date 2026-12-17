@@ -31,15 +31,16 @@ namespace KR.Rebar.Slabs
 
         internal static void CheckDistance(double x, string field, string label, bool allowZero)
         {
-            Require((allowZero ? x >= 0 : x > Epsilon) && x <= MaxDimension, field,
-                label + (allowZero ? " должен быть неотрицательным" : " должен быть положительным") +
+            if ((allowZero ? x >= 0 : x > Epsilon) && x <= MaxDimension) return;
+            throw new LayoutError(field, label +
+                (allowZero ? " должен быть неотрицательным" : " должен быть положительным") +
                 " и не превышать 10 000 000 мм.");
         }
 
         internal static void CheckType(BarTypeSpec type, string field, string label)
         {
-            Require(type != null && !string.IsNullOrWhiteSpace(type.Key)
-                && ValidSize(type.Diameter), field, label + ". Выберите тип арматуры с корректным диаметром.");
+            if (type == null || string.IsNullOrWhiteSpace(type.Key) || !ValidSize(type.Diameter))
+                throw new LayoutError(field, label + ". Выберите тип арматуры с корректным диаметром.");
         }
 
         internal static void CheckSlab(SlabSnapshot slab)
@@ -72,22 +73,26 @@ namespace KR.Rebar.Slabs
             CheckType(grid.Type, field + ".Type", label);
             double min = sideCover + grid.Type.Diameter * 0.5;
             CheckDistance(grid.Step, field + ".Step", label + ". Шаг", false);
-            Require(grid.Step + Epsilon >= grid.Type.Diameter, field + ".Step",
-                label + ". Шаг меньше диаметра. Соседние стержни пересекаются.");
+            if (grid.Step + Epsilon < grid.Type.Diameter)
+                throw new LayoutError(field + ".Step",
+                    label + ". Шаг меньше диаметра. Соседние стержни пересекаются.");
             CheckDistance(grid.First, field + ".First", label + ". Отступ первой оси", true);
-            Require(grid.First + Epsilon >= min, field + ".First",
-                label + ". Отступ первой оси должен учитывать боковой защитный слой и радиус (" +
-                min.ToString("0.###") + " мм).");
+            if (grid.First + Epsilon < min)
+                throw new LayoutError(field + ".First",
+                    label + ". Отступ первой оси должен учитывать боковой защитный слой и радиус (" +
+                    min.ToString("0.###") + " мм).");
             int count = GridLayout.Count(grid.First, width - min, grid.Step);
-            Require(count > 0, field + ".First",
-                label + ". Первая ось выходит за дальний защитный слой. Уменьшите отступ или диаметр.");
+            if (count <= 0)
+                throw new LayoutError(field + ".First",
+                    label + ". Первая ось выходит за дальний защитный слой. Уменьшите отступ или диаметр.");
             return count;
         }
 
         internal static void CheckVolume(int count)
         {
-            Require(count <= MaxBars, "Count", "В плане более " + MaxBars +
-                " стержней. Проверьте шаг, единицы и размеры плиты.");
+            if (count > MaxBars)
+                throw new LayoutError("Count", "В плане более " + MaxBars +
+                    " стержней. Проверьте шаг, единицы и размеры плиты.");
         }
     }
 }

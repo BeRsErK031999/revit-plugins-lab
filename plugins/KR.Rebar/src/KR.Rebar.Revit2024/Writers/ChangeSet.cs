@@ -69,9 +69,12 @@ namespace KR.Rebar.Revit2024
 
         internal sealed class Changes
         {
-            internal readonly Dictionary<string, BarPath> Paths = new Dictionary<string, BarPath>(StringComparer.Ordinal);
-            internal readonly Dictionary<string, string> Kept = new Dictionary<string, string>(StringComparer.Ordinal);
-            internal readonly List<string> Remove = new List<string>();
+            // The confirmation and write refer to this exact immutable plan and baseline.
+            internal readonly SlabSnapshot Snapshot;
+            internal readonly WriteState Original;
+            internal readonly IReadOnlyDictionary<string, BarPath> Paths;
+            internal readonly IReadOnlyDictionary<string, string> Kept;
+            internal readonly IReadOnlyList<string> Remove;
             internal int AddCount { get { return Paths.Count - Kept.Count; } }
 
             internal Changes(SlabSnapshot slab, LayoutPlan plan, WriteState original)
@@ -79,26 +82,38 @@ namespace KR.Rebar.Revit2024
                 if (!string.IsNullOrEmpty(original.BlockReason)) throw new InvalidOperationException(original.BlockReason);
                 if (!plan.IsValid || original.HostKey != slab.Key || plan.HostKey != slab.Key)
                     throw new InvalidOperationException("Выберите плиту и проверьте раскладку заново.");
+                Snapshot = slab;
+                Original = original;
+                var paths = new Dictionary<string, BarPath>(plan.Bars.Count, StringComparer.Ordinal);
+                var kept = new Dictionary<string, string>(StringComparer.Ordinal);
+                var remove = new List<string>();
                 foreach (BarPath bar in plan.Bars)
                 {
                     if (bar.Points.Count != 2 && bar.Points.Count != 4)
                         throw new InvalidOperationException("Недопустимая форма стержня " + bar.Key + ".");
                     string key = PathKey(slab, bar);
-                    if (Paths.ContainsKey(key))
+                    if (paths.ContainsKey(key))
                         throw new InvalidOperationException("Раскладка содержит совпадающие стержни. Проверьте " + bar.Key + ".");
-                    Paths.Add(key, bar);
+                    paths.Add(key, bar);
                 }
                 foreach (var old in original.IdByPath)
                 {
-                    if (Paths.ContainsKey(old.Key)) Kept.Add(old.Key, old.Value);
-                    else Remove.Add(old.Value);
+                    if (paths.ContainsKey(old.Key)) kept.Add(old.Key, old.Value);
+                    else remove.Add(old.Value);
                 }
+                Paths = new ReadOnlyDictionary<string, BarPath>(paths);
+                Kept = new ReadOnlyDictionary<string, string>(kept);
+                Remove = remove.AsReadOnly();
             }
         }
 
         internal static string DescribeChanges(SlabSnapshot snapshot, LayoutPlan plan, WriteState original)
         {
-            var delta = new Changes(snapshot, plan, original);
+            return DescribeChanges(new Changes(snapshot, plan, original));
+        }
+
+        internal static string DescribeChanges(Changes delta)
+        {
             if (delta.AddCount == 0 && delta.Remove.Count == 0)
                 return "Изменений нет. Уже размещено стержней — " + delta.Kept.Count + ".";
             return string.Format(Inv, "Создать {0}, удалить {1}, оставить без изменения {2}. " +

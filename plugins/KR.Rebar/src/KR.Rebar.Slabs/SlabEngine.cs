@@ -1,14 +1,40 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using KR.Rebar.Core;
 
 namespace KR.Rebar.Slabs
 {
-    /// <summary>Создаёт единственный план на заданной редакции снимка. Не хранит состояние.</summary>
+    /// <summary>Создаёт новый план заданной редакции, переиспользуя неизменённые оси сеток.</summary>
     public static class SlabEngine
     {
+        // Срок жизни записи ограничен снимком. Совпадения ключей разных моделей
+        // недостаточно для доступа к кэшу. Ни API, ни ссылки на окна здесь не хранятся.
+        private static readonly ConditionalWeakTable<SlabSnapshot, GridCache> Cache =
+            new ConditionalWeakTable<SlabSnapshot, GridCache>();
+
+        private sealed class GridCache
+        {
+            public volatile CacheEntry Latest;
+        }
+
+        private sealed class CacheEntry
+        {
+            internal readonly List<Direction> Directions;
+            internal readonly IReadOnlyList<BarPath> Bars;
+            internal readonly double EndCover, OpeningCover;
+
+            internal CacheEntry(List<Direction> directions, LayoutPlan plan, SlabSettings settings)
+            {
+                Directions = directions;
+                Bars = plan.Bars;
+                EndCover = settings.EndCover;
+                OpeningCover = settings.OpeningCover;
+            }
+        }
+
         public static LayoutPlan Build(SlabSnapshot slab, SlabSettings settings, CancellationToken token, long revision = 0)
         {
             token.ThrowIfCancellationRequested();
@@ -31,6 +57,8 @@ namespace KR.Rebar.Slabs
             internal double Z;
             internal string Group, Label;
             internal int Count;
+            internal int Start, SegmentCount;
+            internal string[] AxisKeys;
         }
 
         private sealed class Builder
@@ -76,10 +104,10 @@ namespace KR.Rebar.Slabs
 
                 double bottomDepth = AddMesh(false, settings.BottomXOuter, settings.BottomCover);
                 double topDepth = AddMesh(true, settings.TopXOuter, settings.TopCover);
-                SlabValidator.Require(bottomDepth + topDepth <= slab.Thickness + SlabValidator.Epsilon,
-                    "Thickness", "Сетки с заданными диаметрами, слоями и зазорами по высоте занимают " +
-                    (bottomDepth + topDepth).ToString("0.###") + " мм. Толщина плиты " +
-                    slab.Thickness.ToString("0.###") + " мм.");
+                if (bottomDepth + topDepth > slab.Thickness + SlabValidator.Epsilon)
+                    throw new LayoutError("Thickness", "Сетки с заданными диаметрами, слоями и зазорами по высоте занимают " +
+                        (bottomDepth + topDepth).ToString("0.###") + " мм. Толщина плиты " +
+                        slab.Thickness.ToString("0.###") + " мм.");
 
                 OpeningFraming frame = OpeningFraming.Prepare(slab, settings);
                 int estimated = frame == null ? 0 : frame.Count;
@@ -87,11 +115,22 @@ namespace KR.Rebar.Slabs
                 SlabValidator.CheckVolume(estimated);
                 SlabValidator.Require(estimated > 0, "Grids", "Включите направление сетки или обрамление.");
                 bars.Capacity = estimated;
-                foreach (Direction d in directions) Generate(d);
+                GridCache cache = Cache.GetValue(slab, ignored => new GridCache());
+                CacheEntry previous = cache.Latest;
+                foreach (Direction d in directions)
+                {
+                    d.Start = bars.Count;
+                    if (!TryReuse(d, previous)) Generate(d);
+                    d.SegmentCount = bars.Count - d.Start;
+                }
                 SlabValidator.CheckVolume(bars.Count + (frame == null ? 0 : frame.Count));
                 if (frame != null) frame.Append(bars, token);
                 token.ThrowIfCancellationRequested();
-                return new LayoutPlan(bars, new string[0], warnings, slab.Key, revision);
+                var plan = new LayoutPlan(slab.Key, revision, bars, warnings);
+                // Публикуем только готовый набор. Параллельные расчёты читают один
+                // неизменяемый снимок результата, порядок завершения не влияет на геометрию.
+                cache.Latest = new CacheEntry(directions, plan, settings);
+                return plan;
             }
 
             private double AddMesh(bool top, bool xOuter, double cover)
@@ -103,9 +142,8 @@ namespace KR.Rebar.Slabs
                     bool x = (i == 0) == xOuter;
                     GridSpec grid = top ? (x ? settings.TopX : settings.TopY)
                                         : (x ? settings.BottomX : settings.BottomY);
-                    string direction = x ? "X" : "Y";
-                    string group = (top ? "Top" : "Bottom") + direction;
-                    string label = (top ? "Верх " : "Низ ") + direction;
+                    string group = top ? (x ? "TopX" : "TopY") : (x ? "BottomX" : "BottomY");
+                    string label = top ? (x ? "Верх X" : "Верх Y") : (x ? "Низ X" : "Низ Y");
                     int count = SlabValidator.CheckGrid(grid, group, label,
                         x ? slab.Width : slab.Length, settings.SideCover);
                     if (count == 0) continue;
@@ -119,24 +157,58 @@ namespace KR.Rebar.Slabs
                 return depth;
             }
 
+            // Проверки слоя, порядка и допустимого диапазона выполнены в AddMesh.
+            // Дальше геометрию направления определяют итоговые высота, число осей
+            // и параметры генерации. Обрамление и его конфликты проверяем заново.
+            private bool TryReuse(Direction d, CacheEntry previous)
+            {
+                if (previous == null) return false;
+                foreach (Direction old in previous.Directions)
+                {
+                    if (old.Group != d.Group || old.Count != d.Count) continue;
+                    d.AxisKeys = old.AxisKeys;
+                    if (old.Z != d.Z || old.Grid.Type != d.Grid.Type ||
+                        old.Grid.Step != d.Grid.Step || old.Grid.First != d.Grid.First ||
+                        previous.EndCover != settings.EndCover ||
+                        previous.OpeningCover != settings.OpeningCover) return false;
+
+                    SlabValidator.CheckVolume(bars.Count + old.SegmentCount);
+                    for (int i = 0; i < old.SegmentCount; i++)
+                    {
+                        if ((i & 63) == 0) token.ThrowIfCancellationRequested();
+                        bars.Add(previous.Bars[old.Start + i]);
+                    }
+                    return true;
+                }
+                return false;
+            }
+
             private void Generate(Direction d)
             {
                 GridSpec spec = d.Grid;
                 double start = settings.EndCover;
                 double end = (d.AlongX ? slab.Length : slab.Width) - start;
+                RectMm opening = slab.Opening;
+                double gap = settings.OpeningCover + spec.Type.Diameter * 0.5;
+                bool createKeys = d.AxisKeys == null;
+                if (createKeys) d.AxisKeys = new string[d.Count];
                 for (int i = 0; i < d.Count; i++)
                 {
                     if ((i & 63) == 0) token.ThrowIfCancellationRequested();
                     double p = spec.First + i * spec.Step;
-                    GridLayout.Cut cut = GridLayout.Clip(d.AlongX, p, slab.Opening,
-                        settings.OpeningCover, settings.OpeningCover + spec.Type.Diameter * 0.5);
-                    string key = d.Group + ":" + i.ToString(CultureInfo.InvariantCulture);
-                    if (cut.Split)
+                    if (createKeys) d.AxisKeys[i] = d.Group + ":" + i.ToString(CultureInfo.InvariantCulture);
+                    string key = d.AxisKeys[i];
+                    if (opening != null)
                     {
-                        AddSegment(d, key + ":A", p, start, cut.FirstEnd);
-                        AddSegment(d, key + ":B", p, cut.SecondStart, end);
+                        GridLayout.Cut cut = GridLayout.Clip(d.AlongX, p, opening, settings.OpeningCover, gap);
+                        if (cut.Split)
+                        {
+                            AddSegment(d, key + ":A", p, start, cut.FirstEnd);
+                            AddSegment(d, key + ":B", p, cut.SecondStart, end);
+                            continue;
+                        }
                     }
-                    else AddSegment(d, key, p, start, end);
+                    AddSegment(d, key, p, start, end);
                 }
             }
 
@@ -149,7 +221,7 @@ namespace KR.Rebar.Slabs
                 SlabValidator.CheckVolume(bars.Count + 1);
                 PointMm a = d.AlongX ? new PointMm(start, p, d.Z) : new PointMm(p, start, d.Z);
                 PointMm b = d.AlongX ? new PointMm(end, p, d.Z) : new PointMm(p, end, d.Z);
-                bars.Add(new BarPath(key, d.Group, d.Grid.Type, new[] { a, b }, end - start));
+                bars.Add(new BarPath(key, d.Group, d.Grid.Type, end - start, new[] { a, b }));
             }
         }
     }

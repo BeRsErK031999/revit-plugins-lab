@@ -26,6 +26,22 @@ static class WindowTests
         { ShowActivated=false, WindowStartupLocation=WindowStartupLocation.Manual, Top=-5000, Left=-5000 };
     }
     static void Check(bool test,string message) { if(!test)throw new Exception(message); }
+    static void Click(SlabWindow w,string name)
+    {
+        var b=(Button)w.FindName(name);
+        Check(b.IsEnabled && b.IsVisible,"Unavailable command "+name);
+        b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
+    static string SurfaceDigest(SlabWindow w)
+    {
+        var view=(PreviewSurface)w.FindName("Surface");
+        Pump(25);
+        view.UpdateLayout();
+        var bmp=new RenderTargetBitmap((int)view.ActualWidth,(int)view.ActualHeight,96,96,PixelFormats.Pbgra32);
+        bmp.Render(view);
+        return FrameDigest(bmp);
+    }
     static void Pump(int milliseconds)
     {
         var frame=new DispatcherFrame();
@@ -92,6 +108,9 @@ static class WindowTests
             var w=NewWindow(slab);
             w.Show();
             Check(w.Current==null,"Engineering values cannot be implicit");
+            Check(!((RadioButton)w.FindName("HolePage")).IsVisible,"Tab for missing void");
+            Save(w,Path.Combine(folder,"start.png"));
+            Click(w,"Jump");
             var v=State();
             w.SetValues(v); WaitFor(w);
             Check(w.Current.Bars.Count==100 && Math.Abs(w.Current.Bars.Sum(b=>b.Length)-460000)<.001,"Wrong plan");
@@ -100,6 +119,28 @@ static class WindowTests
             Profile.Save(path,w.Values());
             w.SetValues(Profile.Read(path)); WaitFor(w);
             Check(w.Current.Bars.Count==100,"Profile roundtrip");
+            var xType=(ComboBox)w.FindName("TopX_Type");
+            xType.IsDropDownOpen=true; Pump(60);
+            Check(xType.IsDropDownOpen && xType.ItemContainerGenerator.ContainerFromIndex(1)!=null,"Empty type dropdown");
+            xType.IsDropDownOpen=false;
+            var topStep=(TextBox)w.FindName("TopX_Step");
+            topStep.Text="250"; WaitFor(w);
+            Click(w,"TopRepeat"); WaitFor(w);
+            Check(w.Values()["TopY.Step"]=="250" && w.Values()["BottomX.Step"]=="200","X to Y");
+            Click(w,"TopRepeat"); WaitFor(w);
+            Check(w.Values()["TopY.Step"]=="200","Undo X to Y");
+            var topAxis=(ChoiceBar)w.FindName("TopOuter");
+            topAxis.SelectedIndex=1; WaitFor(w);
+            Check(w.Values()["TopOuter"]=="Вдоль Y","Outside row change");
+            w.SetValues(State()); WaitFor(w);
+            v["BottomX.Step"]="250";
+            w.SetValues(v); WaitFor(w);
+            Check(w.Current.Bars.Count==96,"Lower mesh before copy");
+            Click(w,"CopyMesh"); WaitFor(w);
+            Check(w.Current.Bars.Count==100 && w.Values()["BottomX.Step"]=="200","Copy mesh");
+            Click(w,"CopyMesh"); WaitFor(w);
+            Check(w.Current.Bars.Count==96 && w.Values()["BottomX.Step"]=="250","Undo mesh copy");
+            w.SetValues(State()); WaitFor(w);
             Check(w.Title.Contains("2048") && w.Current.HostKey==slab.Key,"Wrong host");
             foreach(string value in new[]{null,"true",""})
             {
@@ -157,17 +198,55 @@ static class WindowTests
             Check(w.Current.Bars.Count==110,"Opening not clipped");
             v["Frame"]="П-образные скобы";w.SetValues(v);WaitFor(w);
             Check(w.Current.Bars.Any(b=>b.Points.Count==4),"No U bars");
-            Save(w,Path.Combine(folder,"opening.png")); w.Close();
+            Save(w,Path.Combine(folder,"opening.png"));
+            var old=w.Current;
+            var normal=SurfaceDigest(w);
+            Click(w,"ZoomIn");
+            Check(normal!=SurfaceDigest(w),"Zoom did not change plan");
+            Click(w,"FitButton");
+            Check(normal==SurfaceDigest(w),"Fit did not restore plan");
+            var bottom=(CheckBox)w.FindName("SeeBottom");
+            bottom.IsChecked=false; bottom.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            Check(normal!=SurfaceDigest(w),"Hidden layer still visible");
+            bottom.IsChecked=true; bottom.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            Check(normal==SurfaceDigest(w),"Layer not restored");
+            var holePage=(RadioButton)w.FindName("HolePage");
+            holePage.IsChecked=true;
+            Pump(75);
+            Check(w.Current==old && ((ScrollViewer)w.FindName("HoleScroll")).IsVisible,"View change rebuilt layout");
+            Save(w,Path.Combine(folder,"framing.png"));
+            var mode=(ChoiceBar)w.FindName("Frame");
+            mode.SelectedIndex=1; WaitFor(w); w.UpdateLayout();
+            Check(!((TextBox)w.FindName("Frame_Step")).IsVisible && w.Current.Bars.Count==118,"Straight frame fields");
+            mode.SelectedIndex=0; WaitFor(w); w.UpdateLayout();
+            Check(!((TextBox)w.FindName("Frame_Offset")).IsVisible && w.Current.Bars.Count==110,"Disabled frame fields");
+            mode.SelectedIndex=2; WaitFor(w);
+            w.Width=960; w.Height=620; Pump(60);
+            Save(w,Path.Combine(folder,"compact.png"));
+            ((RadioButton)w.FindName("MeshPage")).IsChecked=true;
+            v["Frame.Extension"]="5"; w.SetValues(v); Pump(200);
+            Check(w.Current!=null && !w.Current.IsValid && !((Button)w.FindName("ApplyButton")).IsEnabled,"Impossible U leg");
+            Click(w,"Jump"); Pump(20);
+            Check(holePage.IsChecked==true,"Wrong tab for invalid leg");
+            Save(w,Path.Combine(folder,"field-error.png"));
+            w.Close();
             for(int i=0;i<5;i++){Cycle(i);Pump(2);}
             long before=ManagedBytes();
             var weak=new List<WeakReference>();
             for(int i=0;i<100;i++){weak.Add(Cycle(i));Pump(2);}
             long after=ManagedBytes();
+            // A cancelled dispatcher continuation may still be unwinding on a busy desktop.
+            if(weak.Any(r=>r.IsAlive))
+            {
+                Console.WriteLine("Retained cycles before dispatcher drain: "+string.Join(",",weak.Select((r,i)=>r.IsAlive?i+1:0).Where(i=>i>0)));
+                Pump(1200);
+                after=ManagedBytes();
+            }
             Console.WriteLine("Managed bytes before={0}, after={1}, open WPF windows={2}",before,after,app.Windows.Count);
             Check(app.Windows.Count==0,"Windows remain open");
             int retained=weak.Count(r=>r.IsAlive);
             Console.WriteLine("WPF 100 open/edit/cancel/close cycles, live windows after GC: {0}",retained);
-            Check(retained<=1,"Window retention");
+            Check(retained==0,"Window retention");
             app.Shutdown();
             Console.WriteLine("PASS WPF (without Revit)");
             return 0;

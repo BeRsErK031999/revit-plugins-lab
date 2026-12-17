@@ -37,15 +37,15 @@ namespace KR.Rebar.UI
 
         public async Task Rebuild(SlabSettings input, Action<LayoutPlan> show)
         {
-            Invalidate();
             if (closed) return;
+            if (pending!=null || Current!=null) Invalidate();
             long mine = revision;
             var job = pending = new CancellationTokenSource();
             var token = job.Token;
             var timer = Stopwatch.StartNew();
             try
             {
-                await Task.Delay(85, token);
+                await Task.Delay(40, token);
                 var start = timer.Elapsed.TotalMilliseconds;
                 LayoutPlan plan = await Task.Run(() => SlabEngine.Build(slab, input, token, mine),token);
                 if (closed || plan.Revision != revision || plan.HostKey != slab.Key || token.IsCancellationRequested) return;

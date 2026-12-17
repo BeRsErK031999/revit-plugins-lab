@@ -21,26 +21,29 @@ namespace KR.Rebar.Revit2024
 
         internal static string Apply(Floor floor, SlabSnapshot snapshot, LayoutPlan plan, WriteState original)
         {
+            return Apply(floor, new Changes(snapshot, plan, original));
+        }
+
+        internal static string Apply(Floor floor, Changes delta)
+        {
             LastCommitMilliseconds = 0;
+            SlabSnapshot snapshot = delta.Snapshot;
+            WriteState original = delta.Original;
             WriteState current = Inspect(floor);
             if (!string.IsNullOrEmpty(current.BlockReason)) throw new InvalidOperationException(current.BlockReason);
             if (current.HostKey != original.HostKey || current.Fingerprint != original.Fingerprint ||
-                current.ShapeCatalog != original.ShapeCatalog)
+                current.ShapeCatalog != original.ShapeCatalog || current.OwnedCount != original.OwnedCount)
                 throw new InvalidOperationException("Состав арматуры или формы изменились. Откройте настройки заново.");
-
-            var delta = new Changes(snapshot, plan, current);
-            Document doc = floor.Document;
-            var types = new Dictionary<string, RebarBarType>(StringComparer.Ordinal);
-            foreach (BarPath bar in plan.Bars)
+            // Reuse the confirmed changes only if every path still belongs to the same bar.
+            foreach (var old in original.IdByPath)
             {
-                RebarBarType type;
-                if (!types.TryGetValue(bar.Type.Key, out type))
-                {
-                    type = doc.GetElement(bar.Type.Key) as RebarBarType;
-                    types.Add(bar.Type.Key, type);
-                }
-                ValidateType(type, bar.Type);
+                string uid;
+                if (!current.IdByPath.TryGetValue(old.Key, out uid) || uid != old.Value)
+                    throw new InvalidOperationException("Привязка стержней изменилась. Откройте настройки заново.");
             }
+
+            Document doc = floor.Document;
+            var types = ValidatePlanTypes(doc, delta.Paths.Values);
             if (delta.AddCount == 0 && delta.Remove.Count == 0)
                 return "Изменений нет. Сохранены все стержни (" + delta.Kept.Count + ").";
 
@@ -73,14 +76,15 @@ namespace KR.Rebar.Revit2024
                 {
                     Schema schema = GetSchema(true);
                     var records = new List<string>(delta.Paths.Count);
+                    // This is a new transaction. Re-read all observed types after the build commit.
+                    var observed = new Dictionary<long, BarTypeSpec>();
                     foreach (var item in delta.Paths)
                     {
                         string id;
                         bool added = created.TryGetValue(item.Key, out id);
                         if (!added) id = delta.Kept[item.Key];
                         var bar = doc.GetElement(id) as NativeBar;
-                        VerifyBar(floor, bar, snapshot, item.Value);
-                        string actual = BarState(bar);
+                        string actual = VerifyAndReadState(floor, bar, snapshot, item.Value, observed);
                         if (added) Stamp(schema, bar, snapshot.Key, item.Key, actual, 1);
                         // Kept bars must retain their original tag. The final Inspect
                         // rejects any unplanned changes resulting from Revit constraints.
@@ -101,6 +105,26 @@ namespace KR.Rebar.Revit2024
             return string.Format(Inv, "Создано {0}, удалено {1}, оставлено без изменения {2}, пропущено 0. " +
                 "Проверено стержней — {3}. Для отмены используйте одну команду Undo.",
                 created.Count, delta.Remove.Count, delta.Kept.Count, delta.Paths.Count);
+        }
+
+        private static Dictionary<string, RebarBarType> ValidatePlanTypes(Document doc, IEnumerable<BarPath> paths)
+        {
+            var types = new Dictionary<string, RebarBarType>(StringComparer.Ordinal);
+            var observed = new Dictionary<string, BarTypeSpec>(StringComparer.Ordinal);
+            foreach (BarPath bar in paths)
+            {
+                BarTypeSpec actual;
+                if (!observed.TryGetValue(bar.Type.Key, out actual))
+                {
+                    var type = doc.GetElement(bar.Type.Key) as RebarBarType;
+                    types.Add(bar.Type.Key, type);
+                    actual = ReadType(type);
+                    observed.Add(bar.Type.Key, actual);
+                }
+                // Different specs may share a key. Check each against the actual Revit values.
+                ValidateType(actual, bar.Type);
+            }
+            return types;
         }
 
         private static void ValidateShapes(Document doc, IDictionary<string, RebarBarType> types, Changes delta)
@@ -130,7 +154,7 @@ namespace KR.Rebar.Revit2024
                 " стандартную форму арматуры без крюков и откройте команду заново.");
         }
 
-        private static void DeleteReplaced(Floor floor, IList<string> uids)
+        private static void DeleteReplaced(Floor floor, IReadOnlyList<string> uids)
         {
             if (uids.Count == 0) return;
             Document doc = floor.Document;

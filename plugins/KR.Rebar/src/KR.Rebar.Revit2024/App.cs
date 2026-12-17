@@ -40,18 +40,18 @@ namespace KR.Rebar.Revit2024
         static DrawingImage Icon()
         {
             var art=new DrawingGroup();
-            var teal=new SolidColorBrush(System.Windows.Media.Color.FromRgb(0,123,128));
+            var primary=new SolidColorBrush(System.Windows.Media.Color.FromRgb(30,69,148));
             using(var g=art.Open())
             {
-                var outline=new Pen(teal,1.8);
-                g.DrawRoundedRectangle(new SolidColorBrush(System.Windows.Media.Color.FromRgb(224,242,242)),outline,
+                var outline=new Pen(primary,1.8);
+                g.DrawRoundedRectangle(new SolidColorBrush(System.Windows.Media.Color.FromRgb(228,238,252)),outline,
                     new System.Windows.Rect(2,2,28,28),3,3);
                 for(int pos=7;pos<=25;pos+=6)
                 {
                     g.DrawLine(outline,new System.Windows.Point(4,pos),new System.Windows.Point(28,pos));
                     g.DrawLine(outline,new System.Windows.Point(pos,4),new System.Windows.Point(pos,28));
                 }
-                g.DrawRectangle(Brushes.White,new Pen(Brushes.DarkOrange,1.8),new System.Windows.Rect(11,12,10,8));
+                g.DrawRectangle(Brushes.White,new Pen(Brushes.SteelBlue,1.8),new System.Windows.Rect(11,12,10,8));
             }
             var image=new DrawingImage(art); image.Freeze(); return image;
         }

@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
+
+[assembly: InternalsVisibleTo("KR.Rebar.Slabs")]
 
 namespace KR.Rebar.Core
 {
@@ -101,13 +104,19 @@ namespace KR.Rebar.Core
         public readonly IReadOnlyList<PointMm> Points;
         public readonly double Length;
         public BarPath(string key, string group, BarTypeSpec type, IEnumerable<PointMm> points, double length)
+            : this(key, group, type, length, points.ToArray()) { }
+
+        // Only the geometry builder can transfer ownership of a fresh point array.
+        // The public constructor always snapshots its input, including a caller's array.
+        internal BarPath(string key, string group, BarTypeSpec type, double length, PointMm[] ownedPoints)
         {
-            Key = key; Group = group; Type = type; Points = Array.AsReadOnly(points.ToArray()); Length = length;
+            Key = key; Group = group; Type = type; Points = Array.AsReadOnly(ownedPoints); Length = length;
         }
     }
 
     public sealed class LayoutPlan
     {
+        private static readonly IReadOnlyList<string> NoMessages = Array.AsReadOnly(new string[0]);
         public readonly string HostKey;
         public readonly long Revision;
         public readonly IReadOnlyList<BarPath> Bars;
@@ -121,6 +130,17 @@ namespace KR.Rebar.Core
             Bars = Array.AsReadOnly(bars.ToArray());
             Errors = Array.AsReadOnly(errors.ToArray());
             Warnings = Array.AsReadOnly(warnings.ToArray());
+        }
+
+        // A completed builder relinquishes both lists. No second large array of
+        // references is needed for plans repeatedly rebuilt by the preview.
+        internal LayoutPlan(string hostKey, long revision, List<BarPath> ownedBars, List<string> ownedWarnings)
+        {
+            HostKey = hostKey;
+            Revision = revision;
+            Bars = ownedBars.AsReadOnly();
+            Errors = NoMessages;
+            Warnings = ownedWarnings.Count == 0 ? NoMessages : ownedWarnings.AsReadOnly();
         }
     }
 }

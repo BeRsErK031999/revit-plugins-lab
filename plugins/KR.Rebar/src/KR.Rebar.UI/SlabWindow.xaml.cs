@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using KR.Rebar.Core;
 
@@ -14,18 +15,15 @@ namespace KR.Rebar.UI
 {
     public partial class SlabWindow : Window
     {
-        const string Hint = "Колесо — масштаб, перетаскивание — сдвиг, щелчок — выбрать стержень. Высота сечений увеличена.";
-        readonly Dictionary<string,Control> fields = new Dictionary<string,Control>();
-        readonly HashSet<string> typing = new HashSet<string>();
+        const string Hint="Колесо меняет масштаб. Перетащите план или щёлкните стержень для просмотра размеров.";
         readonly SlabSnapshot slab;
         readonly SlabViewModel vm;
         readonly Action<string> trace;
         readonly IList<BarTypeSpec> types;
-        readonly string[] labels = { "Верх X", "Верх Y", "Низ X", "Низ Y", "Обрамление" };
-        readonly string[] groups = { "TopX", "TopY", "BottomX", "BottomY", "Frame" };
-        readonly Brush accent = Paint("#007F81"), blue = Paint("#395DC1"), muted = Paint("#536E82"),
-                       warning = Paint("#904900"), error = Paint("#A33425");
-        bool pause = true, busy, closed;
+        readonly Brush accent, muted, warning, error, success;
+        Control problem;
+        readonly DispatcherTimer progress=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(125) };
+        bool pause=true, busy, closed, stale, first=true;
         public event Action<LayoutPlan> ApplyRequested;
         public event Action<LayoutPlan> PlanShown;
         public bool IsBusy { get {return busy;} }
@@ -34,172 +32,127 @@ namespace KR.Rebar.UI
         public SlabWindow(SlabSnapshot slab, IList<BarTypeSpec> types, double?[] cover,
                           string blockReason, int owned, Action<string> trace, long? hostId=null)
         {
-            this.slab=slab; this.types=types; this.trace=trace;
-            vm = new SlabViewModel(slab,blockReason,trace);
+            this.slab=slab;
+            this.types=types;
+            this.trace=trace;
+            vm=new SlabViewModel(slab,blockReason,trace);
+            typeNames=types.Select(Profile.Describe).ToArray();
+            typeIndices=new Dictionary<string,int>(StringComparer.Ordinal);
+            for(int i=0;i<typeNames.Length;i++)
+                typeIndices[typeNames[i]]=typeIndices.ContainsKey(typeNames[i])?-1:i;
             InitializeComponent();
+            accent=Ink("Primary"); muted=Ink("Muted"); error=Ink("Danger");
+            success=Ink("Success"); warning=Ink("Caution");
             var screen=SystemParameters.WorkArea;
             MinHeight=Math.Min(MinHeight,screen.Height-12);
             MinWidth=Math.Min(MinWidth,screen.Width-12);
             Width=Math.Min(Width,screen.Width-12); Height=Math.Min(Height,screen.Height-12);
-            Subtitle.Text=string.Format("{0}    /    {1:0.##} × {2:0.##} × {3:0.##} мм    /    Низ {4:0.##} мм    /    Верх {5:0.##} мм    /    {6}",
-                slab.Name,slab.Length,slab.Width,slab.Thickness,slab.Origin.Z,slab.Origin.Z+slab.Thickness,
-                slab.Opening==null?"Без проёмов":"1 проём");
+            Subtitle.Text=string.Format("{0}  ·  {1:0.##} × {2:0.##} × {3:0.##} мм  ·  Низ {4:0.##} мм  ·  Верх {5:0.##} мм",
+                slab.Name,slab.Length,slab.Width,slab.Thickness,slab.Origin.Z,slab.Origin.Z+slab.Thickness);
             if(hostId.HasValue)
             {
                 Title+="  ·  ID "+hostId;
-                Subtitle.Text="ID "+hostId+"    /    "+Subtitle.Text;
+                Subtitle.Text="ID "+hostId+"  ·  "+Subtitle.Text;
             }
             Subtitle.ToolTip=Subtitle.Text;
             ApplyButton.Content=owned>0?"Обновить":"Разместить";
             BuildForm(cover);
+            MeshPage.Checked+=delegate { DisplayPage(false); };
+            HolePage.Checked+=delegate { DisplayPage(true); };
             SeeFrame.Visibility=slab.Opening==null?Visibility.Collapsed:Visibility.Visible;
             FitButton.Click+=delegate { Surface.Fit(); };
+            ZoomOut.Click+=delegate { Surface.ZoomBy(.8); };
+            ZoomIn.Click+=delegate { Surface.ZoomBy(1.25); };
             SeeTop.Click+=Toggle; SeeBottom.Click+=Toggle; SeeFrame.Click+=Toggle;
             Surface.Picked+=s=>PickInfo.Text=string.IsNullOrEmpty(s)?Hint:s;
             Dismiss.Click+=delegate { Close(); };
+            Jump.Click+=delegate { JumpToField(); };
             Save.Click+=delegate { ProfileAction(true); };
             LoadProfile.Click+=delegate { ProfileAction(false); };
-            ApplyButton.Click+=delegate
-            {
-                if (!vm.CanWrite || busy || ApplyRequested==null) return;
-                busy=true;
-                Inputs.IsEnabled=Dismiss.IsEnabled=ApplyButton.IsEnabled=false;
-                Message("Ожидание Revit. Перед записью будут показаны изменения.",muted);
-                try { ApplyRequested(vm.Current); }
-                catch(Exception e) { Report(e); EndWrite("Запрос не выполнен. Проверьте состояние модели.",false); }
-            };
-            PreviewKeyDown+=delegate(object sender,KeyEventArgs e)
-            {
-                if(e.Key==Key.Escape && !busy && !fields.Values.OfType<ComboBox>().Any(c=>c.IsDropDownOpen))
-                { e.Handled=true; Close(); }
-            };
+            ApplyButton.Click+=delegate { Submit(); };
+            PreviewKeyDown+=OnShortcut;
             Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs e){if(busy)e.Cancel=true;};
-            Closed+=delegate { closed=true; vm.Dispose(); ApplyRequested=null; PlanShown=null; };
-            Surface.ShowPlan(slab,null);
+            progress.Tick+=ShowProgress;
+            Closed+=delegate
+            {
+                closed=true;
+                progress.Stop();
+                progress.Tick-=ShowProgress;
+                vm.Dispose();
+                ApplyRequested=null;
+                PlanShown=null;
+            };
             pause=false;
+            ActivateFields();
             Refresh();
+            first=false;
         }
 
-        static Brush Paint(string hex)
+        void Submit()
         {
-            var b = (SolidColorBrush)new BrushConverter().ConvertFromString(hex);
-            b.Freeze(); return b;
+            if(!vm.CanWrite || busy || stale || ApplyRequested==null)return;
+            busy=true;
+            Inputs.IsEnabled=Profiles.IsEnabled=Dismiss.IsEnabled=ApplyButton.IsEnabled=false;
+            Message("Ожидание Revit. Перед записью будут показаны изменения.",muted);
+            try { ApplyRequested(vm.Current); }
+            catch(Exception e) { Report(e); EndWrite("Запрос не выполнен. Проверьте состояние модели.",false); }
+        }
+        void OnShortcut(object sender,KeyEventArgs e)
+        {
+            if(busy || fields.Values.OfType<ComboBox>().Any(c=>c.IsDropDownOpen))return;
+            if(e.Key==Key.Escape) { e.Handled=true; Close(); }
+            else if(!stale && Keyboard.Modifiers==ModifierKeys.Control && (e.Key==Key.O || e.Key==Key.S))
+            { e.Handled=true; ProfileAction(e.Key==Key.S); }
         }
         void Toggle(object sender,RoutedEventArgs e)
-        { Surface.SetVisible(SeeTop.IsChecked==true,SeeBottom.IsChecked==true,SeeFrame.IsChecked==true); }
+        {
+            Surface.SetVisible(SeeTop.IsChecked==true,SeeBottom.IsChecked==true,SeeFrame.IsChecked==true);
+            UpdateHint();
+        }
+        void UpdateHint()
+        {
+            PickInfo.Text=SeeTop.IsChecked==true && SeeBottom.IsChecked==true && SeeFrame.IsChecked==true
+                ? Hint : "Часть слоёв скрыта. В запись войдут все стержни, включённые в параметрах.";
+        }
+        void DisplayPage(bool hole)
+        {
+            MeshScroll.Visibility=hole?Visibility.Collapsed:Visibility.Visible;
+            HoleScroll.Visibility=hole?Visibility.Visible:Visibility.Collapsed;
+            if(problem!=null)Jump.Content=OpeningFields.IsAncestorOf(problem)==hole?"Перейти к полю":hole?"К сеткам":"К проёму";
+        }
+        void JumpToField()
+        {
+            if(problem==null || busy || stale)return;
+            if(OpeningFields.IsAncestorOf(problem))HolePage.IsChecked=true;
+            else MeshPage.IsChecked=true;
+            Inputs.UpdateLayout();
+            problem.BringIntoView();
+            if(problem is ChoiceBar)((ChoiceBar)problem).FocusOption();
+            else problem.Focus();
+        }
 
-        void Section(string title, Brush ink)
+        int Index(string k)
         {
-            Fields.Children.Add(new TextBlock{Text=title,FontSize=14,FontWeight=FontWeights.SemiBold,
-                Foreground=ink,Margin=new Thickness(0,Fields.Children.Count==0?0:14,0,6)});
+            var c=fields[k];
+            return c is ChoiceBar?((ChoiceBar)c).SelectedIndex:((ComboBox)c).SelectedIndex;
         }
-        TextBlock Text(string text)
-        {
-            return new TextBlock{Text=text,Foreground=muted,FontSize=12,TextWrapping=TextWrapping.Wrap,
-                                 VerticalAlignment=VerticalAlignment.Center};
-        }
-        void Row(double[] sizes,params FrameworkElement[] items)
-        {
-            var row=new Grid{Margin=new Thickness(0,2,0,2)};
-            for(int i=0;i<items.Length;i++)
-            {
-                row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(sizes[i],GridUnitType.Star)});
-                if(i!=0) items[i].Margin=new Thickness(5,0,0,0);
-                Grid.SetColumn(items[i],i); row.Children.Add(items[i]);
-            }
-            Fields.Children.Add(row);
-        }
-        void Pair(string label, Control field)
-        { Row(new[]{1.13,1.0},Text(label),field); }
-        T Register<T>(string name,T c,string help) where T:Control
-        {
-            fields.Add(name,c); c.ToolTip = help;
-            System.Windows.Automation.AutomationProperties.SetName(c,help);
-            return c;
-        }
-        TextBox Number(string field,string help,double? value=null)
-        {
-            var box=Register(field,new TextBox(),help);
-            if(value.HasValue) box.Text=value.Value.ToString("0.######");
-            box.TextChanged+=delegate{ Refresh(); };
-            box.GotKeyboardFocus+=delegate{box.SelectAll();};
-            return box;
-        }
-        ComboBox Pick(string field,string help,string[] choices,int index)
-        {
-            var c=Register(field,new ComboBox{ItemsSource=choices,SelectedIndex=index},help);
-            c.SelectionChanged+=delegate {Refresh();};
-            return c;
-        }
-        ComboBox TypeChoice(string field)
-        {
-            typing.Add(field);
-            const string help="Тип стержня, диаметр и диаметр загиба, мм";
-            var choice=Pick(field,help, types.Select(Profile.Describe).ToArray(),-1);
-            choice.SelectionChanged+=delegate {choice.ToolTip=choice.SelectedItem==null ? help : choice.SelectedItem+"\n"+help;};
-            return choice;
-        }
-        void Mesh(string key,string heading,Brush color)
-        {
-            Section(heading,color);
-            var col=new[]{.61,2.26,.94,1.07};
-            Row(col, Text("Ось"),Text("Тип арматуры"),Text("Шаг"),Text("1-я ось"));
-            foreach(string axis in new[]{"X","Y"})
-            {
-                var k=key+axis;
-                var c=Register(k,new CheckBox{Content=axis,IsChecked=true},"Включить стержни "+axis);
-                c.Checked+=delegate{Refresh();}; c.Unchecked+=delegate{Refresh();};
-                Row(col,c,TypeChoice(k+".Type"),Number(k+".Step","Шаг осей в мм"),
-                    Number(k+".First","До первой оси от начала перпендикулярной координаты, мм"));
-            }
-            Pair("Ближе к поверхности",Pick(key+"Outer","Наружный ряд",new[]{"Вдоль X","Вдоль Y"},-1));
-        }
-        void BuildForm(double?[] cover)
-        {
-            Section("Отступы и слои, мм",Foreground);
-            var col=new[]{1.0,1.0,1.0};
-            Row(col,Text("Сверху"),Text("Снизу"),Text("Сбоку"));
-            Row(col,Number("TopCover","Верхний защитный слой до поверхности стержня",cover[0]),
-                Number("BottomCover","Нижний защитный слой до поверхности стержня",cover[1]),
-                Number("SideCover","Боковой защитный слой до поверхности стержня",cover[2]));
-            Pair("До торца стержня",Number("EndCover","От наружного края плиты до торца фоновых стержней",cover[2]));
-            Pair("Зазор между рядами",Number("LayerGap","В свету между X и Y одной сетки, мм"));
-            Mesh("Top","Верхняя сетка",accent); Mesh("Bottom","Нижняя сетка",blue);
-            var copy=new Button {Content="Скопировать верхнюю сетку вниз",Margin=new Thickness(0,6,0,8)};
-            copy.Click+=delegate
-            {
-                var state=Values();
-                foreach(var k in fields.Keys.Where(k=>k.StartsWith("Top") && k!="TopCover"))
-                    state["Bottom"+k.Substring(3)]=state[k];
-                SetValues(state);
-            };
-            Fields.Children.Add(copy);
-            Fields.Children.Add(Text("Шаг идёт от первой оси. Остаток остаётся у дальнего края без добавления стержня."));
-            if (slab.Opening!=null)
-            {
-                Section("Проём и обрамление",warning);
-                Pair("Слой у проёма",Number("OpeningCover","Отступ до металла по границе проёма, мм"));
-                Pair("Схема",Pick("Frame","Выберите способ обрамления",new[]{"Без обрамления","Прямые стержни","П-образные скобы"},-1));
-                Pair("Тип",TypeChoice("Frame.Type"));
-                Pair("От проёма до оси",Number("Frame.Offset","До оси от края выреза, мм"));
-                Pair("Выпуск / полка",Number("Frame.Extension","Выпуск за угол или длина полки скобы, мм"));
-                Pair("Шаг скоб",Number("Frame.Step","Шаг вдоль края проёма, мм"));
-                Pair("До оси по высоте",Number("Frame.ZInset","От верха и низа плиты до оси обрамления, мм"));
-            }
-        }
-        int Index(string k) {return ((ComboBox)fields[k]).SelectedIndex;}
         bool On(string k) {return ((CheckBox)fields[k]).IsChecked==true;}
         double Num(string k)
         {
             double n;
             if(!double.TryParse(((TextBox)fields[k]).Text.Trim().Replace(',','.'),NumberStyles.AllowDecimalPoint|NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out n)
                || double.IsNaN(n) || double.IsInfinity(n))
-                throw new FormatException("["+k+"] Укажите число. "+fields[k].ToolTip);
+                throw new FormatException("["+k+"] "+fields[k].ToolTip+". Введите число.");
             return n;
         }
         BarTypeSpec Bar(string key)
         {
-            if(Index(key)<0) throw new FormatException("["+key+"] Выберите тип арматуры в отмеченной строке.");
+            if(Index(key)<0)
+            {
+                int group=Array.IndexOf(groups,key.Split('.')[0]);
+                string name=group<0?"Обрамление":gridLabels[group];
+                throw new FormatException("["+key+"] "+name+". Выберите тип арматуры.");
+            }
             return types[Index(key)];
         }
         GridSpec MeshLine(string k)
@@ -207,14 +160,19 @@ namespace KR.Rebar.UI
             if(!On(k))return new GridSpec(false,null,0,0);
             return new GridSpec(true,Bar(k+".Type"),Num(k+".Step"),Num(k+".First"));
         }
+        void CheckOuter(string key,string name)
+        {
+            if(On(key+"X")&&On(key+"Y")&&Index(key+"Outer")<0)
+                throw new FormatException("["+key+"Outer] Укажите, какой ряд "+name+" сетки расположен ближе к поверхности.");
+        }
         SlabSettings ReadSettings()
         {
             if(types.Count==0) throw new FormatException("В проекте нет подходящих типов арматуры. Загрузите их и выберите плиту заново.");
-            foreach(var k in new[]{"Top","Bottom"})
-                if(On(k+"X")&&On(k+"Y")&&Index(k+"Outer")<0)
-                    throw new FormatException("["+k+"Outer] Выберите наружный ряд "+(k=="Top"?"верхней":"нижней")+" сетки.");
             double top=Num("TopCover"), bottom=Num("BottomCover"), side=Num("SideCover"), end=Num("EndCover"), gap=Num("LayerGap");
-            var tx=MeshLine("TopX"); var ty=MeshLine("TopY"); var bx=MeshLine("BottomX"); var by=MeshLine("BottomY");
+            CheckOuter("Top","верхней");
+            var tx=MeshLine("TopX"); var ty=MeshLine("TopY");
+            CheckOuter("Bottom","нижней");
+            var bx=MeshLine("BottomX"); var by=MeshLine("BottomY");
             double openingCover=0;
             FrameSpec frame=null;
             if(slab.Opening!=null)
@@ -236,13 +194,15 @@ namespace KR.Rebar.UI
                 var control=pair.Value;
                 if(control is TextBox) map[pair.Key]=((TextBox)control).Text;
                 else if(control is CheckBox) map[pair.Key]=On(pair.Key)?"1":"0";
-                else map[pair.Key]=((ComboBox)control).SelectedItem as string ?? "";
+                else if(control is ChoiceBar) map[pair.Key]=((ChoiceBar)control).SelectedValue;
+                else map[pair.Key]=((Selector)control).SelectedItem as string ?? "";
             }
             return map;
         }
 
         public void SetValues(IDictionary<string,string> map)
         {
+            if(stale || busy || closed)return;
             // Validate before the first change. A missing flag must never disable a row.
             foreach(var group in groups.Take(4))
             {
@@ -261,16 +221,18 @@ namespace KR.Rebar.UI
                     var control=pair.Value;
                     if(control is TextBox)((TextBox)control).Text=value;
                     else if(control is CheckBox)((CheckBox)control).IsChecked=value=="1";
+                    else if(control is ChoiceBar)((ChoiceBar)control).SelectedValue=value;
                     else
                     {
                         var c=(ComboBox)control;
-                        var options=(string[])c.ItemsSource;
-                        c.SelectedIndex=options.Count(x=>x==value)==1 ? Array.IndexOf(options,value) : -1;
-                        if(typing.Contains(pair.Key) && c.SelectedIndex<0 && value!="") missing.Add(value);
+                        int index;
+                        if(!typeIndices.TryGetValue(value??"",out index))index=-1;
+                        c.SelectedIndex=index;
+                        if(c.SelectedIndex<0 && !string.IsNullOrEmpty(value)) missing.Add(value);
                     }
                 }
             }
-            finally { pause=false; Refresh(); }
+            finally { pause=false; Changed(true); }
             if(missing.Count>0) Message("Выберите заново отсутствующие или неоднозначные типы — "+string.Join(", ",missing.Distinct()),error);
         }
 
@@ -286,70 +248,132 @@ namespace KR.Rebar.UI
             }
             catch(Exception e) { Report(e); Message("Не удалось обработать профиль. "+e.Message,error); }
         }
-        void Mark(string reason)
+        void ClearProblem()
+        {
+            if(problem!=null)problem.ClearValue(Control.BorderBrushProperty);
+            problem=null;
+            Jump.Visibility=Visibility.Collapsed;
+        }
+        void Mark(string reason,bool incomplete=false)
         {
             int p=reason.IndexOf(']');
-            Control control;
             if(reason.StartsWith("[") && p>0)
             {
-                if(fields.TryGetValue(reason.Substring(1,p-1),out control))
-                    control.BorderBrush=error;
+                string key=reason.Substring(1,p-1);
+                if(key=="Frame.Mode")key="Frame";
+                if(fields.TryGetValue(key,out problem))
+                {
+                    bool opening=OpeningFields.IsAncestorOf(problem);
+                    if(!first || !incomplete)problem.BorderBrush=incomplete?accent:error;
+                    Jump.Content=opening==(HolePage.IsChecked==true)?"Перейти к полю":opening?"К проёму":"К сеткам";
+                    Jump.Visibility=Visibility.Visible;
+                }
                 reason=reason.Substring(p+1).Trim();
             }
-            Message(reason,error);
+            Message(reason,incomplete && problem!=null?muted:error);
         }
         void Report(Exception e){if(trace!=null)trace("ui_error "+e.GetType().Name);}
         void Message(string message,Brush color)
-        { Notice.Text=message; Notice.Foreground=color; }
-        void ActivateFields()
         {
-            foreach(var c in fields.Values)c.ClearValue(Control.BorderBrushProperty);
-            foreach(string k in groups.Take(4))
-                foreach(string suffix in new[]{".Type",".Step",".First"})fields[k+suffix].IsEnabled=On(k);
-            foreach(string k in new[]{"Top","Bottom"})fields[k+"Outer"].IsEnabled=On(k+"X")&&On(k+"Y");
-            if(slab.Opening!=null)
-                foreach(var k in new[]{"Frame.Type","Frame.Offset","Frame.Extension","Frame.Step","Frame.ZInset"})
-                    fields[k].IsEnabled=Index("Frame")>0 && (k!="Frame.Step"||Index("Frame")==2);
+            Notice.Text=message;
+            Notice.Foreground=color;
+            StatusIcon.Background=color==muted?accent:color;
+            StatusMark.Foreground=Brushes.White;
+            StatusMark.Text=color==success?"✓":color==error || color==warning?"!":"i";
+        }
+        void Changed(bool structure)
+        {
+            if(pause || closed || busy || stale)return;
+            ForgetCopy();
+            if(structure)ActivateFields();
+            Refresh();
+        }
+        void ClearTotals()
+        {
+            Total.Text=LengthTotal.Text=TopTotal.Text=BottomTotal.Text=FrameTotal.Text="—";
+        }
+        void ShowProgress(object sender,EventArgs args)
+        {
+            progress.Stop();
+            if(closed || busy || stale || vm.Current!=null)return;
+            Surface.Opacity=.6;
+            Message("Пересчёт раскладки…",muted);
+            ClearTotals();
         }
         async void Refresh()
         {
-            if(pause||closed||busy)return;
-            vm.Invalidate(); ApplyButton.IsEnabled=false;
+            vm.Invalidate();
+            ApplyButton.IsEnabled=false;
+            ClearProblem();
             try
             {
-                ActivateFields();
-                PickInfo.Text=Hint;
-                Total.Text="Параметры раскладки";
-                Details.Text="Размеры приведены в миллиметрах. Значения проверяет конструктор.";
+                UpdateHint();
                 var input=ReadSettings();
-                Message("Пересчёт раскладки…",muted);
-                Surface.Opacity=.5;
+                // Keep the last complete drawing steady for short edits. Apply is already disabled.
+                if(!progress.IsEnabled)progress.Start();
                 await vm.Rebuild(input,Present);
             }
-            catch(FormatException e) { Surface.Opacity=1; Surface.ShowPlan(slab,null); Mark(e.Message); }
+            catch(FormatException e)
+            {
+                progress.Stop();
+                Surface.Opacity=1;
+                Surface.ShowPlan(slab,null);
+                ClearTotals();
+                Mark(e.Message,true);
+            }
             catch(Exception e)
             {
-                vm.Invalidate(); ApplyButton.IsEnabled=false; Report(e);
+                progress.Stop();
+                vm.Invalidate();
+                ApplyButton.IsEnabled=false;
+                Report(e);
+                ClearTotals();
                 Message("Ошибка предпросмотра. Измените настройки или заново откройте плиту.",error);
             }
         }
         void Present(LayoutPlan plan)
         {
+            progress.Stop();
             Surface.Opacity=1;
             Surface.ShowPlan(slab,plan);
-            if(!plan.IsValid){Mark(plan.Errors.FirstOrDefault()??"Нет стержней для размещения."); return;}
-            Total.Text=string.Format("Стержней   {0:N0}     /     Длина по осям   {1:N2} м",plan.Bars.Count,plan.Bars.Sum(b=>b.Length)/1000);
-            Details.Text=string.Join("     ",groups.Select((g,i)=>labels[i]+"  "+plan.Bars.Count(b=>b.Group==g)));
+            if(!plan.IsValid)
+            {
+                ClearTotals();
+                Mark(plan.Errors.FirstOrDefault()??"Нет стержней для размещения.");
+                return;
+            }
+            double length=0;
+            int tx=0,ty=0,bx=0,by=0,frame=0;
+            foreach(var bar in plan.Bars)
+            {
+                length+=bar.Length;
+                switch(bar.Group)
+                {
+                    case "TopX":tx++;break;
+                    case "TopY":ty++;break;
+                    case "BottomX":bx++;break;
+                    case "BottomY":by++;break;
+                    case "Frame":frame++;break;
+                }
+            }
+            Total.Text=plan.Bars.Count.ToString("N0");
+            LengthTotal.Text=(length/1000).ToString("N2")+" м";
+            TopTotal.Text="X "+tx+"   Y "+ty;
+            BottomTotal.Text="X "+bx+"   Y "+by;
+            FrameTotal.Text=frame.ToString("N0");
             ApplyButton.IsEnabled=vm.CanWrite;
             if(!vm.CanWrite) Message(vm.Blocked,error);
             else if(plan.Warnings.Count>0) Message(string.Join(" ",plan.Warnings),warning);
-            else Message("Раскладка готова к проверке. Видимость слоёв не влияет на запись.",accent);
+            else Message("Раскладка готова. Перед записью проверьте параметры и подтвердите изменения.",success);
             var handler=PlanShown;
             if(handler!=null)handler(plan);
         }
         public void EndWrite(string text,bool stale)
         {
-            busy=false; Dismiss.IsEnabled=true; Inputs.IsEnabled=!stale;
+            this.stale=stale;
+            busy=false;
+            Dismiss.IsEnabled=true;
+            Inputs.IsEnabled=Profiles.IsEnabled=!stale;
             if(stale) vm.Invalidate();
             ApplyButton.IsEnabled=vm.CanWrite;
             Message(text,stale?error:muted);

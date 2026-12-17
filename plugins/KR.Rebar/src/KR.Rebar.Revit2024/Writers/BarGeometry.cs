@@ -42,12 +42,18 @@ namespace KR.Rebar.Revit2024
                    bar.GetHookTypeId(1) == ElementId.InvalidElementId;
         }
 
-        private static void ValidateType(RebarBarType type, BarTypeSpec requested)
+        private static BarTypeSpec ReadType(RebarBarType type)
         {
-            if (type == null || type.UniqueId != requested.Key || ((Element)type).Name != requested.Name ||
-                type.VersionGuid != requested.Version ||
-                Math.Abs(Mm(type.BarModelDiameter) - requested.Diameter) > 0.0001 ||
-                Math.Abs(Mm(type.StandardBendDiameter) - requested.BendDiameter) > 0.0001)
+            return type == null ? null : new BarTypeSpec(type.UniqueId, ((Element)type).Name,
+                Mm(type.BarModelDiameter), Mm(type.StandardBendDiameter), type.VersionGuid);
+        }
+
+        private static void ValidateType(BarTypeSpec type, BarTypeSpec requested)
+        {
+            if (type == null || type.Key != requested.Key || type.Name != requested.Name ||
+                type.Version != requested.Version ||
+                Math.Abs(type.Diameter - requested.Diameter) > 0.0001 ||
+                Math.Abs(type.BendDiameter - requested.BendDiameter) > 0.0001)
                 throw new InvalidOperationException("Тип «" + requested.Name +
                     "» изменён или отсутствует. Откройте настройки заново.");
         }
@@ -109,46 +115,82 @@ namespace KR.Rebar.Revit2024
             return true;
         }
 
-        private static void VerifyBar(Floor host, NativeBar bar, SlabSnapshot slab, BarPath path)
+        private static InvalidOperationException Mismatch(BarPath path)
         {
-            var mismatch = new InvalidOperationException("Результат Revit отличается от эскиза стержня " +
+            return new InvalidOperationException("Результат Revit отличается от эскиза стержня " +
                 path.Key + ". Проверьте привязки, форму, диаметр и длины.");
-            if (bar == null || !IsSingle(bar, host)) throw mismatch;
-            ValidateType(host.Document.GetElement(bar.GetTypeId()) as RebarBarType, path.Type);
+        }
+
+        private static string VerifyAndReadState(Floor host, NativeBar bar, SlabSnapshot slab, BarPath path,
+            Dictionary<long, BarTypeSpec> observed)
+        {
+            if (bar == null || !IsSingle(bar, host)) throw Mismatch(path);
+            ElementId typeId = bar.GetTypeId();
+            BarTypeSpec type;
+            if (!observed.TryGetValue(typeId.Value, out type))
+            {
+                type = ReadType(host.Document.GetElement(typeId) as RebarBarType);
+                observed.Add(typeId.Value, type);
+            }
+            ValidateType(type, path.Type);
             var shape = host.Document.GetElement(bar.GetShapeId()) as RebarShape;
-            if (shape == null || shape.RebarStyle != RebarStyle.Standard) throw mismatch;
+            if (shape == null || shape.RebarStyle != RebarStyle.Standard) throw Mismatch(path);
 
             XYZ[] expected = path.Points.Select(p => World(slab, p)).ToArray();
-            IList<Curve> sharp = Centreline(bar, true);
-            try
+            if (expected.Length == 4)
             {
-                if (!Matches(sharp, expected, false) && !Matches(sharp, expected, true)) throw mismatch;
+                IList<Curve> sharp = Centreline(bar, true);
+                try
+                {
+                    if (!Matches(sharp, expected, false) && !Matches(sharp, expected, true)) throw Mismatch(path);
+                }
+                finally { foreach (Curve curve in sharp) curve.Dispose(); }
             }
-            finally { foreach (Curve curve in sharp) curve.Dispose(); }
 
+            // Use one physical centreline for both the geometry check and the saved fingerprint.
             IList<Curve> actual = Centreline(bar, false);
             try
             {
-                int count = expected.Length == 2 ? 1 : 5;
-                if (actual.Count != count || Math.Abs(Mm(actual.Sum(c => c.Length)) - path.Length) > CheckMm)
-                    throw mismatch;
-                for (int i = 0; i < count; i++)
+                if (expected.Length == 2)
                 {
-                    if (i % 2 == 0)
-                    {
-                        if (!(actual[i] is Line)) throw mismatch;
-                    }
-                    else
-                    {
-                        Arc bend = actual[i] as Arc;
-                        double radius = (path.Type.BendDiameter + path.Type.Diameter) / 2;
-                        if (bend == null || Math.Abs(Mm(bend.Radius) - radius) > CheckMm) throw mismatch;
-                    }
+                    // Matches requires exactly one Line, including both actual endpoints.
+                    if (!Matches(actual, expected, false) && !Matches(actual, expected, true)) throw Mismatch(path);
                 }
+                else if (expected.Length != 4 || !MatchesBent(actual, expected, path.Type)) throw Mismatch(path);
+                if (Math.Abs(Mm(actual.Sum(c => c.Length)) - path.Length) > CheckMm) throw Mismatch(path);
+                return BarState(bar, type.Key, type.Diameter, type.BendDiameter, shape.UniqueId, actual);
             }
             finally { foreach (Curve curve in actual) curve.Dispose(); }
         }
 
+        private static bool MatchesBent(IList<Curve> actual, XYZ[] target, BarTypeSpec type)
+        {
+            if (actual.Count != 5 || !(actual[0] is Line) || !(actual[2] is Line) || !(actual[4] is Line))
+                return false;
+            // Revit may orient the whole chain in reverse. The two corners are right angles.
+            if (Mm(actual[0].GetEndPoint(0).DistanceTo(target[0])) > CheckMm) Array.Reverse(target);
+            if (Mm(actual[0].GetEndPoint(0).DistanceTo(target[0])) > CheckMm ||
+                Mm(actual[4].GetEndPoint(1).DistanceTo(target[3])) > CheckMm) return false;
+            double radius = (type.BendDiameter + type.Diameter) / 2;
+            double r = Internal(radius);
+            for (int i = 1; i <= 2; i++)
+            {
+                int j = i * 2 - 1;
+                Arc bend = actual[j] as Arc;
+                if (bend == null || Math.Abs(Mm(bend.Radius) - radius) > CheckMm) return false;
+                XYZ corner = target[i];
+                XYZ before = (target[i - 1] - corner).Normalize() * r;
+                XYZ after = (target[i + 1] - corner).Normalize() * r;
+                XYZ start = corner + before, end = corner + after;
+                XYZ middle = corner + (before + after) * (1 - 1 / Math.Sqrt(2));
+                if (Mm(actual[j - 1].GetEndPoint(1).DistanceTo(start)) > CheckMm ||
+                    Mm(bend.GetEndPoint(0).DistanceTo(start)) > CheckMm ||
+                    Mm(bend.Evaluate(0.5, true).DistanceTo(middle)) > CheckMm ||
+                    Mm(bend.GetEndPoint(1).DistanceTo(end)) > CheckMm ||
+                    Mm(actual[j + 1].GetEndPoint(0).DistanceTo(end)) > CheckMm) return false;
+            }
+            return true;
+        }
 
         private static void AppendPoint(StringBuilder text, XYZ p)
         {
@@ -172,25 +214,30 @@ namespace KR.Rebar.Revit2024
         private static string BarState(NativeBar bar)
         {
             Document doc = bar.Document;
-            var text = new StringBuilder();
             var type = (RebarBarType)doc.GetElement(bar.GetTypeId());
-            text.Append(type.UniqueId).Append('|').Append(doc.GetElement(bar.GetShapeId()).UniqueId);
-            text.Append('|').Append(Rounded(Mm(type.BarModelDiameter))).Append('|')
-                .Append(Rounded(Mm(type.StandardBendDiameter)));
             IList<Curve> curves = Centreline(bar, false);
             try
             {
-                if (curves.Count == 0) throw new InvalidOperationException("Не удалось прочитать ось стержня " + bar.Id.Value);
-                foreach (Curve c in curves)
-                {
-                    text.Append('|').Append(c.GetType().Name).Append('|').Append(Rounded(Mm(c.Length)));
-                    AppendPoint(text, c.GetEndPoint(0));
-                    AppendPoint(text, c.Evaluate(0.5, true));
-                    AppendPoint(text, c.GetEndPoint(1));
-                }
+                return BarState(bar, type.UniqueId, Mm(type.BarModelDiameter), Mm(type.StandardBendDiameter),
+                    doc.GetElement(bar.GetShapeId()).UniqueId, curves);
             }
             finally { foreach (Curve curve in curves) curve.Dispose(); }
+        }
 
+        private static string BarState(NativeBar bar, string typeKey, double diameter, double bendDiameter,
+            string shapeKey, IList<Curve> curves)
+        {
+            var text = new StringBuilder();
+            text.Append(typeKey).Append('|').Append(shapeKey);
+            text.Append('|').Append(Rounded(diameter)).Append('|').Append(Rounded(bendDiameter));
+            if (curves.Count == 0) throw new InvalidOperationException("Не удалось прочитать ось стержня " + bar.Id.Value);
+            foreach (Curve c in curves)
+            {
+                text.Append('|').Append(c.GetType().Name).Append('|').Append(Rounded(Mm(c.Length)));
+                AppendPoint(text, c.GetEndPoint(0));
+                AppendPoint(text, c.Evaluate(0.5, true));
+                AppendPoint(text, c.GetEndPoint(1));
+            }
             // Track writes to marks, partition, comments and project parameters
             // even when geometry is unchanged. Generated read-only fields are volatile.
             var values = new List<string>();

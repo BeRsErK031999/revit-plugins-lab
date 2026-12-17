@@ -187,7 +187,7 @@ namespace KR.Rebar.Slabs
                     var corners = new[] { edge.At(t, extension, z0), edge.At(t, 0, z0),
                         edge.At(t, 0, z1), edge.At(t, extension, z1) };
                     bars.Add(new BarPath(edge.Key + ":" + i.ToString(CultureInfo.InvariantCulture),
-                        "Frame", frame.Type, corners, length));
+                        "Frame", frame.Type, length, corners));
                 }
             }
         }
@@ -197,7 +197,7 @@ namespace KR.Rebar.Slabs
             double from = edge.From - frame.Extension;
             double to = edge.To + frame.Extension;
             var ends = new[] { edge.At(from, 0, height), edge.At(to, 0, height) };
-            bars.Add(new BarPath(edge.Key + key, "Frame", frame.Type, ends, to - from));
+            bars.Add(new BarPath(edge.Key + key, "Frame", frame.Type, to - from, ends));
         }
 
         // Для каждой оси сетки проверяется всё семейство одного края за O(1).

@@ -111,7 +111,8 @@ namespace KR.Rebar.Revit2024
             try
             {
                 var floor=Verify(app,plan);
-                var changes=RebarWriter.DescribeChanges(slab,plan,state);
+                var delta=new RebarWriter.Changes(slab,plan,state);
+                var changes=RebarWriter.DescribeChanges(delta);
                 var hint=string.Join("\n",plan.Warnings);
                 using(var dialog=new TaskDialog("KR.Rebar"))
                 {
@@ -125,7 +126,7 @@ namespace KR.Rebar.Revit2024
                     {window.EndWrite("Размещение отменено. Модель не изменена.",false);return;}
                 }
                 var sw=Stopwatch.StartNew();
-                result=RebarWriter.Apply(floor,slab,plan,state);
+                result=RebarWriter.Apply(floor,delta);
                 Log.Write(op,"apply_ms="+sw.ElapsedMilliseconds+" commit_ms="+RebarWriter.LastCommitMilliseconds.ToString("F2")+
                     " bars="+plan.Bars.Count);
             }

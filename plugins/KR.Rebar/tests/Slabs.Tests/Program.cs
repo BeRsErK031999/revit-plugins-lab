@@ -74,6 +74,9 @@ namespace KR.Rebar.Slabs.Tests
             Verify("Invalid host, edge contact, clipped sliver and bad basis", RejectGeometry);
             Verify("Cancellation is propagated to caller", Cancellation);
             Verify("Repeated inputs and immutable results", Repeat);
+            Verify("Cached and fresh grids agree across edits, input revisions and hosts", Reuse);
+            Verify("Parallel revisions cannot contaminate one another", ParallelEdits);
+            Verify("Public constructors snapshot caller-owned arrays", DefensiveCopies);
             Console.WriteLine("PASS  {0} test groups", passed);
         }
 
@@ -369,6 +372,82 @@ namespace KR.Rebar.Slabs.Tests
                 Assert(((IList<PointMm>)a.Points).IsReadOnly, "Points mutable");
             }
             Assert(((IList<BarPath>)p.Bars).IsReadOnly, "Plan mutable");
+        }
+
+        private static void SamePlan(LayoutPlan expected, LayoutPlan actual)
+        {
+            Assert(actual.HostKey == expected.HostKey && actual.Revision == expected.Revision,
+                "Stale host or revision");
+            Assert(actual.IsValid && expected.IsValid && actual.Bars.Count == expected.Bars.Count &&
+                actual.Warnings.SequenceEqual(expected.Warnings), "Different layout status");
+            for (int i = 0; i < actual.Bars.Count; i++)
+            {
+                BarPath a = actual.Bars[i], e = expected.Bars[i];
+                Assert(a.Key == e.Key && a.Type == e.Type && a.Group == e.Group &&
+                    a.Length == e.Length && a.Points.SequenceEqual(e.Points), "Different path: " + e.Key);
+            }
+        }
+
+        private static void Reuse()
+        {
+            var slab = Samples.Slab(Samples.Hole);
+            var config = Samples.Config();
+            var original = SlabEngine.Build(slab, config, CancellationToken.None, 1);
+            var changed = new SlabSettings(Samples.Grid(198), config.TopY, config.BottomX, config.BottomY,
+                20, 20, 50, true, true, 2, 25, Samples.None, 100);
+            var edited = SlabEngine.Build(slab, changed, CancellationToken.None, 2);
+            Assert(ReferenceEquals(original.Bars[0], edited.Bars[0]), "Unchanged lower grid rebuilt");
+            SamePlan(SlabEngine.Build(Samples.Slab(Samples.Hole), changed, CancellationToken.None, 2), edited);
+            var revisedType = new BarTypeSpec("d12", "d12", 12, 48, Guid.NewGuid());
+            var g = new GridSpec(true, revisedType, 200, 100);
+            var edits = new[]
+            {
+                Samples.Config(opening: 35), Samples.Config(end: 101), Samples.Config(Samples.Grid(first: 101)),
+                Samples.Config(g), new SlabSettings(g, g, g, g, 25, 30, 50, false, false, 1, 25, Samples.None, 100),
+                Samples.Config(frame: Samples.Frame(FrameMode.Straight)),
+                Samples.Config(frame: Samples.Frame(FrameMode.U)), Samples.Config(), config
+            };
+            for (int i = 0; i < edits.Length; i++)
+            {
+                var previous = SlabEngine.Build(slab, edits[i], CancellationToken.None, i + 3);
+                var fresh = SlabEngine.Build(Samples.Slab(Samples.Hole), edits[i], CancellationToken.None, i + 3);
+                SamePlan(fresh, previous);
+            }
+            // Same key, different snapshot. Both the hole and overall length have changed.
+            var other = Samples.Slab(length: 6200);
+            SamePlan(SlabEngine.Build(Samples.Slab(length: 6200), config, CancellationToken.None, 42),
+                SlabEngine.Build(other, config, CancellationToken.None, 42));
+            var blocked = SlabEngine.Build(slab, Samples.Config(frame: Samples.Frame(FrameMode.U, z: 30)),
+                CancellationToken.None, 43);
+            Assert(!blocked.IsValid && blocked.Bars.Count == 0 && blocked.HostKey == slab.Key && blocked.Revision == 43,
+                "Prior successful placement masked a conflict");
+            SamePlan(SlabEngine.Build(Samples.Slab(Samples.Hole), config, CancellationToken.None, 1), original);
+        }
+
+        private static void ParallelEdits()
+        {
+            var slab = Samples.Slab(Samples.Hole);
+            System.Threading.Tasks.Parallel.For(0, 60, i =>
+            {
+                var s = Samples.Config(Samples.Grid(step: 120 + i % 7), opening: 20 + i % 5, end: 100 + i % 3);
+                var plan = SlabEngine.Build(slab, s, CancellationToken.None, i);
+                var fresh = SlabEngine.Build(Samples.Slab(Samples.Hole), s, CancellationToken.None, i);
+                SamePlan(fresh, plan);
+            });
+        }
+
+        private static void DefensiveCopies()
+        {
+            var points = new[] { new PointMm(1, 2, 3), new PointMm(101, 2, 3) };
+            var bar = new BarPath("k", "g", Samples.Steel, points, 100);
+            var entries = new[] { bar };
+            var messages = new[] { "Warning" };
+            var plan = new LayoutPlan(entries, new string[0], messages, "host", 45);
+            points[0] = new PointMm();
+            entries[0] = null;
+            messages[0] = "";
+            Assert(plan.Bars[0] == bar && plan.Warnings[0] == "Warning" && plan.Bars[0].Points[0].X == 1,
+                "External mutation reached a published layout");
         }
     }
 }
