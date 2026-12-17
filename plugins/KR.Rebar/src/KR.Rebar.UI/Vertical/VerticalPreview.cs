@@ -1,0 +1,263 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using KR.Rebar.Core;
+using KR.Rebar.Slabs.Vertical;
+
+namespace KR.Rebar.UI.Vertical
+{
+    internal sealed class VerticalPreview : FrameworkElement
+    {
+        readonly VerticalSection shape;
+        readonly bool cage;
+        readonly HashSet<string> hidden = new HashSet<string>();
+        static readonly Pen Outline = Stroke("#96AAC1", 1.1);
+        static readonly Pen Hint = Stroke("#C7D3E5", 1);
+        static readonly Pen Vertical = Stroke("#235FB8", 1.7);
+        static readonly Pen Horizontal = Stroke("#128370", 1.5);
+        static readonly Pen Border = Stroke("#BE6B13", 2);
+        static readonly Pen Extra = Stroke("#7A4BC4", 2);
+        static readonly Pen ZoneEdge = Stroke("#8969B4", 1);
+        static readonly Brush ZoneWash = Fill("#1F7245DB");
+        static readonly Pen Pin = Stroke("#B94676", 1.6);
+        static readonly Pen Selected = Stroke("#1D4B98", 2);
+        static readonly Brush Concrete = Fill("#F1F5FB");
+        static readonly Brush Caption = Fill("#48596F");
+        static readonly Typeface Font = new Typeface("Segoe UI");
+        IReadOnlyList<BarPath> bars;
+        int view;
+        double zoom = 1;
+        double extension;
+        Point anchor;
+        Vector pan;
+        readonly Dictionary<string, Point> targets = new Dictionary<string, Point>();
+        Point start;
+        bool moved;
+        internal readonly HashSet<string> Marked = new HashSet<string>();
+        internal IReadOnlyDictionary<string, double> Changed;
+        internal event Action SelectionChanged;
+        internal event Action<int> ZoneSelected;
+        internal IReadOnlyList<WallZone> Zones;
+        internal int ActiveZone;
+        readonly Dictionary<int, Rect> zoneTargets = new Dictionary<int, Rect>();
+
+        internal VerticalPreview(VerticalSection shape, bool cage)
+        {
+            this.shape = shape;
+            this.cage = cage;
+            ClipToBounds = true;
+            Cursor = Cursors.Hand;
+            MouseWheel += delegate(object sender, MouseWheelEventArgs e)
+            {
+                Zoom(e.Delta > 0 ? 1.25 : 0.8, e.GetPosition(this));
+                e.Handled = true;
+            };
+            MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
+            {
+                if (e.ClickCount == 2) { SelectView(view); return; }
+                start = anchor = e.GetPosition(this);
+                moved = false;
+                CaptureMouse();
+            };
+            MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e)
+            {
+                if (!IsMouseCaptured) return;
+                ReleaseMouseCapture();
+                if (moved) return;
+                Point p = e.GetPosition(this);
+                if (view == 0 || view == 2)
+                {
+                    if (Zones != null && ZoneSelected != null)
+                        foreach (var target in zoneTargets)
+                            if (target.Value.Contains(p))
+                            {
+                                ZoneSelected(target.Key);
+                                break;
+                            }
+                    return;
+                }
+                if (view != 1 || bars == null) return;
+                string nearest = null;
+                double distance = 10;
+                foreach (var target in targets)
+                {
+                    double d = (target.Value - p).Length;
+                    if (d < distance) { distance = d; nearest = target.Key; }
+                }
+                if (nearest == null) return;
+                if (!Marked.Add(nearest)) Marked.Remove(nearest);
+                if (SelectionChanged != null) SelectionChanged();
+                InvalidateVisual();
+            };
+            MouseMove += delegate(object sender, MouseEventArgs e)
+            {
+                if (!IsMouseCaptured) return;
+                Point p = e.GetPosition(this);
+                if (!moved && (p - start).Length < 4) return;
+                moved = true;
+                pan += p - anchor;
+                anchor = p;
+                InvalidateVisual();
+            };
+        }
+
+        internal void SelectView(int index)
+        {
+            zoom = 1;
+            pan = new Vector();
+            view = index;
+            InvalidateVisual();
+        }
+
+        internal void Update(IReadOnlyList<BarPath> paths, double top)
+        {
+            bars = paths;
+            extension = top;
+            InvalidateVisual();
+        }
+
+        internal void Toggle(string group, bool visible)
+        {
+            if (visible) hidden.Remove(group);
+            else hidden.Add(group);
+            InvalidateVisual();
+        }
+
+        void Zoom(double factor, Point focus)
+        {
+            double next = Math.Max(1, Math.Min(30, zoom * factor));
+            Vector delta = focus - new Point(ActualWidth / 2, ActualHeight / 2);
+            pan = next == 1 ? new Vector() : delta + (pan - delta) * (next / zoom);
+            zoom = next;
+            InvalidateVisual();
+        }
+
+        static Brush Fill(string color)
+        {
+            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
+            brush.Freeze();
+            return brush;
+        }
+
+        static Pen Stroke(string color, double width)
+        {
+            var pen = new Pen(Fill(color), width);
+            pen.Freeze();
+            return pen;
+        }
+
+        void Label(DrawingContext dc, string text, double x, double y)
+        {
+            var formatted = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                Font, 12, Caption, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            dc.DrawText(formatted, new Point(x - formatted.Width / 2, y));
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            targets.Clear();
+            zoneTargets.Clear();
+            double w = ActualWidth, h = ActualHeight;
+            dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, w, h));
+            if (w < 100 || h < 90) return;
+            if (view == 0 && zoom == 1 && pan.Length == 0 && w >= 390 && h >= 250)
+            {
+                if (cage)
+                {
+                    double split = w * 0.52;
+                    Draw(dc, new Rect(0, 0, split, h), 1);
+                    Draw(dc, new Rect(split, 0, (w - split) / 2, h), 2);
+                    Draw(dc, new Rect((w + split) / 2, 0, (w - split) / 2, h), 3);
+                }
+                else
+                {
+                    double split = h * 0.72;
+                    Draw(dc, new Rect(0, 0, w, split), 2);
+                    Draw(dc, new Rect(0, split, w, h - split), 1);
+                }
+            }
+            else Draw(dc, new Rect(0, 0, w, h), view != 0 ? view : cage ? 1 : 2);
+        }
+
+        void Draw(DrawingContext dc, Rect box, int projection)
+        {
+            bool plan = projection == 1, end = projection == 3;
+            double width = end ? shape.Depth : shape.Length;
+            double height = plan ? shape.Depth : shape.Height + extension;
+            double scale = Math.Min((box.Width - 24) / width, (box.Height - 54) / height) * zoom;
+            if (scale <= 0) return;
+            double x0 = box.Left + box.Width / 2 + pan.X - width * scale / 2;
+            double z0 = box.Top + box.Height / 2 + pan.Y + height * scale / 2;
+            dc.PushClip(new RectangleGeometry(new Rect(box.Left, box.Top + 20, box.Width, box.Height - 42)));
+            double body = (plan ? shape.Depth : shape.Height) * scale;
+            dc.DrawRectangle(Concrete, Outline, new Rect(x0, z0 - body, width * scale, body));
+            if (!plan && !end)
+            foreach (var hole in shape.Openings)
+                dc.DrawRectangle(Brushes.White, Hint, new Rect(x0 + hole.X0 * scale, z0 - hole.Y1 * scale,
+                    (hole.X1 - hole.X0) * scale, (hole.Y1 - hole.Y0) * scale));
+            if (bars != null)
+            foreach (var bar in bars)
+            {
+                if (hidden.Contains(bar.Group)) continue;
+                Pen stroke = bar.Group == "Main" ? Vertical : bar.Group == "Border" ? Border :
+                    bar.Group == "Extra" ? Extra : bar.Group == "Pin" ? Pin : Horizontal;
+                if (bar.Group == "Main" && Changed != null && Changed.ContainsKey(VerticalLayout.PositionKey(bar.Points[0])))
+                    stroke = Border;
+                Point a = new Point();
+                for (int i = 0; i < bar.Points.Count; i++)
+                {
+                    PointMm p = bar.Points[i];
+                    var b = new Point(x0 + scale * (end ? p.Y : p.X), z0 - scale * (plan ? p.Y : p.Z));
+                    if (plan && bar.Group == "Main" && i == 0) targets[VerticalLayout.PositionKey(p)] = b;
+                    if (i > 0)
+                    {
+                        if ((a - b).Length < 0.01)
+                        {
+                            double radius = Math.Max(1.7, Math.Min(12, bar.Type.Diameter * scale / 2));
+                            dc.DrawEllipse(stroke.Brush, null, b, radius, radius);
+                        }
+                        else dc.DrawLine(stroke, a, b);
+                    }
+                    a = b;
+                }
+            }
+            if (!plan && !end && Zones != null && !hidden.Contains("Extra"))
+            {
+                for (int i = 0; i < Zones.Count; ++i)
+                {
+                    var a = Zones[i].Bounds;
+                    if (a.X0 >= a.X1 || a.Y0 >= a.Y1 || a.X1 > shape.Length || a.Y1 > shape.Height) continue;
+                    var area = new Rect(x0 + a.X0 * scale, z0 - a.Y1 * scale,
+                        (a.X1 - a.X0) * scale, (a.Y1 - a.Y0) * scale);
+                    area.Intersect(new Rect(box.Left, box.Top + 20, box.Width, box.Height - 42));
+                    if (area.IsEmpty || area.Width < 1 || area.Height < 1) continue;
+                    zoneTargets[i] = area;
+                    dc.DrawRectangle(i == ActiveZone ? ZoneWash : null, i == ActiveZone ? Extra : ZoneEdge, area);
+                    if (area.Width >= 24 && area.Height >= 22)
+                    {
+                        var tag = new Rect(area.X + 1, area.Y + 1, 21, 18);
+                        dc.DrawRoundedRectangle(Brushes.White, ZoneEdge, tag, 3, 3);
+                        Label(dc, (i + 1).ToString(CultureInfo.CurrentCulture), tag.X + 10, tag.Y + 1);
+                    }
+                }
+            }
+            if (plan && view == 1)
+            foreach (var pair in targets)
+            {
+                bool selected = Marked.Contains(pair.Key);
+                bool changed = Changed != null && Changed.ContainsKey(pair.Key);
+                if (selected || changed)
+                    dc.DrawEllipse(changed ? Border.Brush : Vertical.Brush, selected ? Selected : null,
+                        pair.Value, selected ? 6 : 3.5, selected ? 6 : 3.5);
+            }
+            dc.Pop();
+            double cx = box.Left + box.Width / 2;
+            Label(dc, plan ? "План · XY" : end ? "Торец · YZ" : "Фасад · XZ", cx, box.Top + 2);
+            Label(dc, string.Format(CultureInfo.CurrentCulture, "{0:0.#} × {1:0.#}", width,
+                plan ? shape.Depth : shape.Height), cx, box.Bottom - 19);
+        }
+    }
+}

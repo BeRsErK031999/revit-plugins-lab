@@ -1,0 +1,335 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
+using KR.Rebar.Core;
+using NativeBar = Autodesk.Revit.DB.Structure.Rebar;
+
+namespace KR.Rebar.Revit2024
+{
+    internal static partial class RebarWriter
+    {
+        // Numerical tolerance for comparing the planned and returned centreline.
+        // This is not a structural design or construction tolerance.
+        private const double CheckMm = 0.01;
+
+        private static double Mm(double feet)
+        {
+            return UnitUtils.ConvertFromInternalUnits(feet, UnitTypeId.Millimeters);
+        }
+
+        private static double Internal(double mm)
+        {
+            return UnitUtils.ConvertToInternalUnits(mm, UnitTypeId.Millimeters);
+        }
+
+        private static XYZ World(SlabSnapshot slab, PointMm p)
+        {
+            PointMm w = slab.ToWorld(p);
+            return new XYZ(Internal(w.X), Internal(w.Y), Internal(w.Z));
+        }
+
+        private static bool IsManagedLayout(NativeBar bar, Floor floor, int expected)
+        {
+            if(expected<1 || expected>1000 || bar.NumberOfBarPositions!=expected || bar.Quantity!=expected ||
+                bar.LayoutRule!=(expected>1?RebarLayoutRule.NumberWithSpacing:RebarLayoutRule.Single))return false;
+            for(int i=0;i<expected;i++) if(!bar.DoesBarExistAtPosition(i))return false;
+            return bar.GetHostId() == floor.Id && bar.IsRebarShapeDriven() &&
+                   bar.GetCouplerId(0) == ElementId.InvalidElementId &&
+                   bar.GetCouplerId(1) == ElementId.InvalidElementId &&
+                   bar.GetHookTypeId(0) == ElementId.InvalidElementId &&
+                   bar.GetHookTypeId(1) == ElementId.InvalidElementId;
+        }
+
+        private static BarTypeSpec ReadType(RebarBarType type)
+        {
+            return type == null ? null : new BarTypeSpec(type.UniqueId, ((Element)type).Name,
+                Mm(type.BarModelDiameter), Mm(type.StandardBendDiameter), type.VersionGuid,Mm(type.BarNominalDiameter));
+        }
+
+        private static void ValidateType(BarTypeSpec type, BarTypeSpec requested)
+        {
+            if (type == null || type.Key != requested.Key || type.Name != requested.Name ||
+                type.Version != requested.Version ||
+                Math.Abs(type.NominalDiameter - requested.NominalDiameter) > 0.0001 ||
+                Math.Abs(type.Diameter - requested.Diameter) > 0.0001 ||
+                Math.Abs(type.BendDiameter - requested.BendDiameter) > 0.0001)
+                throw new InvalidOperationException("Тип «" + requested.Name +
+                    "» изменён или отсутствует. Откройте настройки заново.");
+        }
+
+        private static NativeBar CreateBar(Floor floor, SlabSnapshot slab, BarPath bar, RebarBarType type)
+        {
+            Document doc = floor.Document;
+            XYZ[] points = bar.Points.Select(p => World(slab, p)).ToArray();
+            XYZ normal = points.Length == 2 ? XYZ.BasisZ :
+                (points[1] - points[0]).CrossProduct(points[2] - points[1]).Normalize();
+            if(bar.Positions>1)normal=DistributionAxis(slab,bar);
+            var curves = new List<Curve>();
+            try
+            {
+                for (int i = 1; i < points.Length; i++)
+                {
+                    if (points[i].DistanceTo(points[i - 1]) <= doc.Application.ShortCurveTolerance)
+                        throw new InvalidOperationException("Участок " + bar.Key +
+                            " короче минимума Revit. Измените отступ или расположение стержня.");
+                    curves.Add(Line.CreateBound(points[i - 1], points[i]));
+                }
+                // API takes the path BEFORE filleting. A matching loaded standard
+                // shape is mandatory. Never invent shapes or switch to free-form.
+                NativeBar result = NativeBar.CreateFromCurves(doc, RebarStyle.Standard,
+                    type, null, null, floor, normal, curves,
+                    RebarHookOrientation.Left, RebarHookOrientation.Right, true, false);
+                if (result == null) throw new InvalidOperationException("Подходящая форма не найдена.");
+                if(bar.Positions>1)
+                    using(var layout=result.GetShapeDrivenAccessor())
+                        layout.SetLayoutAsNumberWithSpacing(bar.Positions,Internal(bar.Pitch),true,true,true);
+                return result;
+            }
+            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException("Стержень " + bar.Key + ". Для типа «" + bar.Type.Name +
+                    "» требуется подходящая загруженная " + (points.Length == 2 ? "прямая" : "П-образная") +
+                    " форма без крюков. Проверьте форму и размеры. " + ex.Message, ex);
+            }
+            finally
+            {
+                foreach (Curve curve in curves) curve.Dispose();
+            }
+        }
+
+        private static XYZ DistributionAxis(SlabSnapshot slab, BarPath bar)
+        {
+            var axis=bar.Group.EndsWith("X",StringComparison.Ordinal)?slab.AxisY:slab.AxisX;
+            return new XYZ(axis.X,axis.Y,0);
+        }
+
+        private static IList<Curve> Centreline(NativeBar bar, bool sharp)
+        {
+            return bar.GetTransformedCenterlineCurves(false, false, sharp,
+                MultiplanarOption.IncludeAllMultiplanarCurves, 0);
+        }
+
+        private static bool Matches(IList<Curve> actual, XYZ[] target, bool reverse)
+        {
+            if (actual.Count != target.Length - 1) return false;
+            for (int i = 0; i < actual.Count; i++)
+            {
+                if (!(actual[i] is Line)) return false;
+                int a = reverse ? target.Length - 1 - i : i;
+                int b = reverse ? a - 1 : a + 1;
+                if (Mm(actual[i].GetEndPoint(0).DistanceTo(target[a])) > CheckMm ||
+                    Mm(actual[i].GetEndPoint(1).DistanceTo(target[b])) > CheckMm) return false;
+            }
+            return true;
+        }
+
+        private static InvalidOperationException Mismatch(BarPath path)
+        {
+            return new InvalidOperationException("Результат Revit отличается от эскиза стержня " +
+                path.Key + ". Проверьте привязки, форму, диаметр и длины.");
+        }
+
+        private static string VerifyAndReadState(Floor host, NativeBar bar, SlabSnapshot slab, BarPath path,
+            Dictionary<long, BarTypeSpec> observed)
+        {
+            if (bar == null || !IsManagedLayout(bar,host,path.Positions)) throw Mismatch(path);
+            ElementId typeId = bar.GetTypeId();
+            BarTypeSpec type;
+            if (!observed.TryGetValue(typeId.Value, out type))
+            {
+                type = ReadType(host.Document.GetElement(typeId) as RebarBarType);
+                observed.Add(typeId.Value, type);
+            }
+            ValidateType(type, path.Type);
+            var shape = host.Document.GetElement(bar.GetShapeId()) as RebarShape;
+            if (shape == null || shape.RebarStyle != RebarStyle.Standard) throw Mismatch(path);
+
+            XYZ[] expected = path.Points.Select(p => World(slab, p)).ToArray();
+            if(path.Positions>1)
+            {
+                XYZ step=DistributionAxis(slab,path)*Internal(path.Pitch);
+                for(int i=1;i<path.Positions;i++)
+                {
+                    var target=new[]{expected[0]+step*i,expected[1]+step*i};
+                    var member=bar.GetTransformedCenterlineCurves(false,false,false,
+                        MultiplanarOption.IncludeAllMultiplanarCurves,i);
+                    try {if(!Matches(member,target,false) && !Matches(member,target,true))throw Mismatch(path);}
+                    finally {foreach(var curve in member)curve.Dispose();}
+                }
+            }
+            if (expected.Length == 4)
+            {
+                IList<Curve> sharp = Centreline(bar, true);
+                try
+                {
+                    if (!Matches(sharp, expected, false) && !Matches(sharp, expected, true)) throw Mismatch(path);
+                }
+                finally { foreach (Curve curve in sharp) curve.Dispose(); }
+            }
+
+            // Use one physical centreline for both the geometry check and the saved fingerprint.
+            IList<Curve> actual = Centreline(bar, false);
+            try
+            {
+                if (expected.Length == 2)
+                {
+                    // Matches requires exactly one Line, including both actual endpoints.
+                    if (!Matches(actual, expected, false) && !Matches(actual, expected, true)) throw Mismatch(path);
+                }
+                else if (expected.Length != 4 || !MatchesBent(actual, expected, path.Type)) throw Mismatch(path);
+                if (Math.Abs(Mm(actual.Sum(c => c.Length)) - path.Length) > CheckMm) throw Mismatch(path);
+                return BarState(bar, type.Key, type.Diameter, type.BendDiameter, shape.UniqueId, actual);
+            }
+            finally { foreach (Curve curve in actual) curve.Dispose(); }
+        }
+
+        private static bool MatchesBent(IList<Curve> actual, XYZ[] target, BarTypeSpec type)
+        {
+            if (actual.Count != 5 || !(actual[0] is Line) || !(actual[2] is Line) || !(actual[4] is Line))
+                return false;
+            // Revit may orient the whole chain in reverse. The two corners are right angles.
+            if (Mm(actual[0].GetEndPoint(0).DistanceTo(target[0])) > CheckMm) Array.Reverse(target);
+            if (Mm(actual[0].GetEndPoint(0).DistanceTo(target[0])) > CheckMm ||
+                Mm(actual[4].GetEndPoint(1).DistanceTo(target[3])) > CheckMm) return false;
+            double radius = (type.BendDiameter + type.Diameter) / 2;
+            double r = Internal(radius);
+            for (int i = 1; i <= 2; i++)
+            {
+                int j = i * 2 - 1;
+                Arc bend = actual[j] as Arc;
+                if (bend == null || Math.Abs(Mm(bend.Radius) - radius) > CheckMm) return false;
+                XYZ corner = target[i];
+                XYZ before = (target[i - 1] - corner).Normalize() * r;
+                XYZ after = (target[i + 1] - corner).Normalize() * r;
+                XYZ start = corner + before, end = corner + after;
+                XYZ middle = corner + (before + after) * (1 - 1 / Math.Sqrt(2));
+                if (Mm(actual[j - 1].GetEndPoint(1).DistanceTo(start)) > CheckMm ||
+                    Mm(bend.GetEndPoint(0).DistanceTo(start)) > CheckMm ||
+                    Mm(bend.Evaluate(0.5, true).DistanceTo(middle)) > CheckMm ||
+                    Mm(bend.GetEndPoint(1).DistanceTo(end)) > CheckMm ||
+                    Mm(actual[j + 1].GetEndPoint(0).DistanceTo(end)) > CheckMm) return false;
+            }
+            return true;
+        }
+
+        private static void AppendPoint(StringBuilder text, XYZ p)
+        {
+            text.Append('|').Append(Rounded(Mm(p.X))).Append(',').Append(Rounded(Mm(p.Y)))
+                .Append(',').Append(Rounded(Mm(p.Z)));
+        }
+
+        private static string ValueOf(Parameter p)
+        {
+            if (!p.HasValue) return "-";
+            switch (p.StorageType)
+            {
+                case StorageType.String: return "s:" + p.AsString();
+                case StorageType.Integer: return "i:" + p.AsInteger().ToString(Inv);
+                case StorageType.Double: return "d:" + p.AsDouble().ToString("G14", Inv);
+                case StorageType.ElementId: return "e:" + p.AsElementId().Value.ToString(Inv);
+                default: return "?";
+            }
+        }
+
+        private static string BarState(NativeBar bar)
+        {
+            Document doc = bar.Document;
+            var type = (RebarBarType)doc.GetElement(bar.GetTypeId());
+            IList<Curve> curves = Centreline(bar, false);
+            try
+            {
+                return BarState(bar, type.UniqueId, Mm(type.BarModelDiameter), Mm(type.StandardBendDiameter),
+                    doc.GetElement(bar.GetShapeId()).UniqueId, curves);
+            }
+            finally { foreach (Curve curve in curves) curve.Dispose(); }
+        }
+
+        private static string BarState(NativeBar bar, string typeKey, double diameter, double bendDiameter,
+            string shapeKey, IList<Curve> curves)
+        {
+            var text = new StringBuilder();
+            text.Append(typeKey).Append('|').Append(shapeKey);
+            if(bar.NumberOfBarPositions>1)
+            {
+                text.Append("|set|").Append(bar.NumberOfBarPositions.ToString(Inv));
+                for(int i=1;i<bar.NumberOfBarPositions;i++)
+                {
+                    var set=bar.GetTransformedCenterlineCurves(false,false,false,
+                        MultiplanarOption.IncludeAllMultiplanarCurves,i);
+                    try
+                    {
+                        if(set.Count!=1 || !(set[0] is Line))throw new InvalidOperationException("Изменена форма массива.");
+                        AppendPoint(text,set[0].GetEndPoint(0));
+                        AppendPoint(text,set[0].GetEndPoint(1));
+                    }
+                    finally {foreach(var curve in set)curve.Dispose();}
+                }
+            }
+            text.Append('|').Append(Rounded(diameter)).Append('|').Append(Rounded(bendDiameter));
+            if (curves.Count == 0) throw new InvalidOperationException("Не удалось прочитать ось стержня " + bar.Id.Value);
+            foreach (Curve c in curves)
+            {
+                text.Append('|').Append(c.GetType().Name).Append('|').Append(Rounded(Mm(c.Length)));
+                AppendPoint(text, c.GetEndPoint(0));
+                AppendPoint(text, c.Evaluate(0.5, true));
+                AppendPoint(text, c.GetEndPoint(1));
+            }
+            // Track writes to marks, partition, comments and project parameters
+            // even when geometry is unchanged. Generated read-only fields are volatile.
+            var values = new List<string>();
+            foreach (Parameter p in bar.Parameters)
+            {
+                if (p.IsReadOnly || p.StorageType == StorageType.None) continue;
+                string value = ValueOf(p);
+                values.Add(p.Id.Value.ToString(Inv) + ":" + value.Length.ToString(Inv) + ":" + value);
+            }
+            text.Append('|').Append(Digest(values));
+            text.Append('|').Append(Digest(bar.GetEntitySchemaGuids()
+                .Where(id => id != StorageId).Select(id => id.ToString("D"))));
+            text.Append('|').Append(PreferredConstraints(bar));
+            return Hash(text.ToString());
+        }
+
+        private static string PreferredConstraints(NativeBar bar)
+        {
+            var values = new List<string>();
+            RebarConstraintsManager constraints;
+            try { constraints = bar.GetRebarConstraintsManager(); }
+            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+            catch (Autodesk.Revit.Exceptions.InvalidOperationException)
+            {
+                // Revit explicitly signals bars without editable external constraints this way.
+                return "no-editable-constraints";
+            }
+            using (var manager = constraints)
+            {
+                if (manager == null) return "";
+                foreach (RebarConstrainedHandle handle in manager.GetAllHandles())
+                using (handle)
+                using (var c = manager.GetPreferredConstraintOnHandle(handle))
+                {
+                    if (c == null) continue;
+                    var value = new StringBuilder();
+                    value.Append(handle.GetHandleType());
+                    if (handle.IsEdgeHandle()) value.Append(':').Append(handle.GetEdgeNumber());
+                    value.Append(':').Append(c.GetConstraintType());
+                    for (int j = 0; j < c.NumberOfTargets; j++)
+                    {
+                        value.Append('|').Append(c.GetTargetElement(j).UniqueId);
+                        if (c.IsToHostFaceOrCover())
+                            value.Append(':').Append(c.GetTargetHostFaceReference(j).ConvertToStableRepresentation(bar.Document));
+                    }
+                    if (c.IsFixedDistanceToHostFace()) value.Append(':').Append(Rounded(Mm(c.GetDistanceToTargetHostFace())));
+                    else if (c.IsToCover()) value.Append(':').Append(Rounded(Mm(c.GetDistanceToTargetCover())));
+                    else if (c.IsToOtherRebar()) value.Append(':').Append(c.GetTargetRebarConstraintType());
+                    values.Add(value.ToString());
+                }
+            }
+            return Digest(values);
+        }
+    }
+}

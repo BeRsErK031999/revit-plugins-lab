@@ -1,0 +1,154 @@
+using System;
+using System.Linq;
+using KR.Rebar.Core;
+using KR.Rebar.Revit2024;
+
+internal static class GeometryRunner
+{
+    const double Z = -153.25;
+    const double H = 200;
+    const double Complete = 6000 * 4000 * H;
+    const double Cut = Complete - 600 * 400 * H;
+    static int checks;
+    static int rejected;
+
+    static PointMm[] Box(double x, double y, double length, double width, double elevation)
+    {
+        return new[] { new PointMm(x, y, elevation), new PointMm(x + length, y, elevation),
+                       new PointMm(x + length, y + width, elevation), new PointMm(x, y + width, elevation) };
+    }
+
+    static PointMm Pose(PointMm p, double degrees)
+    {
+        double angle = degrees * Math.PI / 180;
+        return new PointMm(132547.375 + p.X * Math.Cos(angle) - p.Y * Math.Sin(angle),
+                          -723881.125 + p.X * Math.Sin(angle) + p.Y * Math.Cos(angle), p.Z);
+    }
+
+    static PointMm[] Permute(PointMm[] loop, int index, double angle)
+    {
+        return Enumerable.Range(0, 4)
+            .Select(i => Pose(loop[(index + (index < 4 ? i : 4 - i)) % 4], angle)).ToArray();
+    }
+
+    static void Check(bool ok, string description)
+    {
+        if (!ok) throw new Exception("FAILED: " + description);
+        checks++;
+    }
+
+    static bool Near(double a, double b) { return Math.Abs(a - b) <= 1e-6; }
+
+    static bool Same(PointMm a, PointMm b)
+    {
+        return Near(a.X, b.X) && Near(a.Y, b.Y) && Near(a.Z, b.Z);
+    }
+
+    static void Reject(string scenario, PointMm[][] upper, PointMm[][] lower, double volume)
+    {
+        try { SlabGeometry.Parse("test", "test", upper, lower, volume); }
+        catch (InvalidOperationException ex)
+        {
+            Check(!String.IsNullOrWhiteSpace(ex.Message), "diagnostic " + scenario);
+            ++rejected;
+            return;
+        }
+        throw new Exception("Expected rejection: " + scenario);
+    }
+
+    static void Permutations(double angle, bool square)
+    {
+        int length = square ? 4000 : 6000;
+        var upper = Box(0, 0, length, 4000, Z + H);
+        var lower = Box(0, 0, length, 4000, Z);
+        var upperHole = Box(1200, 800, 600, 400, Z + H);
+        var lowerHole = Box(1200, 800, 600, 400, Z);
+        SlabSnapshot previous = null;
+        for (int seed = 0; seed < 8; ++seed)
+        {
+            var hi = new[] { Permute(upper, seed, angle), Permute(upperHole, (seed + 1) % 8, angle) };
+            var lo = new[] { Permute(lower, 7 - seed, angle), Permute(lowerHole, (seed + 4) % 8, angle) };
+            if (seed % 2 == 0) Array.Reverse(hi);
+            else Array.Reverse(lo);
+            double volume = ((double)length * 4000 - 600 * 400) * H;
+            var slab = SlabGeometry.Parse("abc", "slab", hi, lo, volume);
+            Check(slab.Key == "abc" && slab.Name == "slab", "identity");
+            Check(Near(slab.Length, length) && Near(slab.Width, 4000), "dimensions");
+            Check(Near(slab.Thickness, H) && Near(slab.Origin.Z, Z), "elevation");
+            Check(Near(slab.AxisX.X * slab.AxisY.Y - slab.AxisX.Y * slab.AxisY.X, 1), "right-handed");
+            if (previous != null)
+            {
+                Check(Same(previous.AxisX, slab.AxisX) && Same(previous.AxisY, slab.AxisY), "stable axes");
+                Check(Same(previous.Origin, slab.Origin), "stable origin");
+            }
+            previous = slab;
+            var o = slab.Opening;
+            Check(o != null && Near((o.X1 - o.X0) * (o.Y1 - o.Y0), 240000), "opening area");
+            if (!square && angle == 30)
+            {
+                Check(Near(o.X0, 1200) && Near(o.X1, 1800) && Near(o.Y0, 800) && Near(o.Y1, 1200),
+                    "no mirrored hole");
+            }
+            foreach (var corner in Box(o.X0, o.Y0, o.X1 - o.X0, o.Y1 - o.Y0, H))
+                Check(upperHole.Any(p => Same(Pose(p, angle), slab.ToWorld(corner))), "hole round trip");
+            foreach (var corner in Box(0, 0, slab.Length, slab.Width, 0))
+                Check(lower.Any(p => Same(Pose(p, angle), slab.ToWorld(corner))), "outer round trip");
+        }
+    }
+
+    static int Main()
+    {
+        try
+        {
+            foreach (double a in new double[] { 0, 30, 45, 70, 90, 135, 180, 208, 270, 333 })
+            {
+                Permutations(a, false);
+                Permutations(a, true);
+            }
+
+            var top = Box(0, 0, 6000, 4000, Z + H);
+            var bot = Box(0, 0, 6000, 4000, Z);
+            var hole = Box(1200, 800, 600, 400, Z + H);
+            var holeB = Box(1200, 800, 600, 400, Z);
+            var split = new[] { top[0], new PointMm(300, 0, Z + H), top[1], top[2], top[3] };
+            var slab = SlabGeometry.Parse("simple", "simple", new[] { split }, new[] { bot }, Complete);
+            Check(slab.Opening == null && Near(slab.Length, 6000) && Near(slab.Width, 4000), "split edge");
+
+            Reject("missing face", null, new[] { bot }, Complete);
+            Reject("empty loop", new[] { new PointMm[0] }, new[] { bot }, Complete);
+            Reject("mismatched loop counts", new[] { top, hole, hole }, new[] { bot }, Cut);
+            var second=Box(3500,800,600,400,Z+H);
+            var secondB=Box(3500,800,600,400,Z);
+            var multi=SlabGeometry.Parse("test","two",new[]{second,top,hole},new[]{holeB,bot,secondB},
+                (6000.0*4000-2*600*400)*H);
+            Check(multi.Openings.Count==2 && Near(multi.Openings[1].X0,3500),"two aligned holes in different order");
+            Reject("duplicate holes",new[]{top,hole,hole},new[]{bot,holeB,holeB},(6000.0*4000-2*600*400)*H);
+            Reject("recess", new[] { top, hole }, new[] { bot }, Cut);
+            Reject("hidden void", new[] { top }, new[] { bot }, Complete - 1e6);
+            Reject("misaligned hole", new[] { top, hole }, new[] { bot, Box(1201, 800, 600, 400, Z) }, Cut);
+            Reject("edge contact", new[] { top, Box(0, 800, 600, 400, Z + H) },
+                                  new[] { bot, Box(0, 800, 600, 400, Z) }, Cut);
+            Reject("external contour", new[] { top, Box(6100, 800, 600, 400, Z + H) },
+                                        new[] { bot, Box(6100, 800, 600, 400, Z) }, Cut);
+            Reject("volume NaN", new[] { top }, new[] { bot }, double.NaN);
+            Reject("coordinate NaN", new[] { Box(0, 0, double.NaN, 4000, Z + H) }, new[] { bot }, Complete);
+            Reject("zero thickness", new[] { top }, new[] { top }, Complete);
+            Reject("reversed height", new[] { bot }, new[] { top }, Complete);
+            Reject("self intersection", new[] { new[] { top[0], top[2], top[1], top[3] } }, new[] { bot }, Complete);
+            Reject("duplicate", new[] { new[] { top[0], top[1], top[1], top[2], top[3] } }, new[] { bot }, Complete);
+            Reject("slope", new[] { new[] { top[0], top[1], top[2], new PointMm(0, 4000, Z + H + 1) } },
+                   new[] { bot }, Complete);
+            Reject("trapezoid", new[] { new[] { top[0], top[1], top[2], new PointMm(50, 4000, Z + H) } },
+                   new[] { bot }, Complete);
+            Reject("non-parallel jamb", new[] { top, new[] { hole[0], hole[1], hole[2], new PointMm(1300, 1200, Z + H) } },
+                   new[] { bot, holeB }, Cut);
+            Console.WriteLine("Geometry PASS: {0} assertions, 160 transformed cases, {1} expected rejections.", checks, rejected);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex);
+            return 1;
+        }
+    }
+}
