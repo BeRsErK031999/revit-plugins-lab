@@ -1,0 +1,111 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace KR.Rebar.Core
+{
+    // All coordinates and lengths are expressed in millimetres. Axes are unit vectors.
+    public struct PointMm
+    {
+        public readonly double X, Y, Z;
+        public PointMm(double x, double y, double z) { X = x; Y = y; Z = z; }
+    }
+
+    public sealed class RectMm
+    {
+        public readonly double X0, Y0, X1, Y1;
+        public RectMm(double x0, double y0, double x1, double y1)
+        { X0 = x0; Y0 = y0; X1 = x1; Y1 = y1; }
+    }
+
+    public sealed class SlabSnapshot
+    {
+        public readonly string Key, Name;
+        public readonly double Length, Width, Thickness;
+        public readonly RectMm Opening;
+        public readonly PointMm Origin, AxisX, AxisY;
+        public SlabSnapshot(string key, string name, double length, double width, double thickness,
+                            RectMm opening, PointMm origin, PointMm axisX, PointMm axisY)
+        {
+            Key = key; Name = name; Length = length; Width = width; Thickness = thickness;
+            Opening = opening; Origin = origin; AxisX = axisX; AxisY = axisY;
+        }
+        public PointMm ToWorld(PointMm p)
+        {
+            return new PointMm(Origin.X + AxisX.X * p.X + AxisY.X * p.Y,
+                               Origin.Y + AxisX.Y * p.X + AxisY.Y * p.Y,
+                               Origin.Z + p.Z);
+        }
+    }
+
+    public sealed class BarTypeSpec
+    {
+        public readonly string Key, Name;
+        public readonly double Diameter, BendDiameter;
+        public BarTypeSpec(string key, string name, double diameter, double bendDiameter)
+        { Key = key; Name = name; Diameter = diameter; BendDiameter = bendDiameter; }
+        public override string ToString() { return Name; }
+    }
+
+    public sealed class GridSpec
+    {
+        public readonly bool Enabled;
+        public readonly BarTypeSpec Type;
+        public readonly double Step, First;
+        public GridSpec(bool enabled, BarTypeSpec type, double step, double first)
+        { Enabled = enabled; Type = type; Step = step; First = first; }
+    }
+
+    public enum FrameMode { None, Straight, U }
+
+    public sealed class FrameSpec
+    {
+        public readonly FrameMode Mode;
+        public readonly BarTypeSpec Type;
+        public readonly double Offset, Extension, Step, ZInset;
+        public FrameSpec(FrameMode mode, BarTypeSpec type, double offset, double extension, double step, double zInset)
+        { Mode = mode; Type = type; Offset = offset; Extension = extension; Step = step; ZInset = zInset; }
+    }
+
+    public sealed class SlabSettings
+    {
+        public readonly GridSpec TopX, TopY, BottomX, BottomY;
+        public readonly double TopCover, BottomCover, SideCover, LayerGap, OpeningCover;
+        public readonly bool TopXOuter, BottomXOuter;
+        public readonly FrameSpec Frame;
+        public SlabSettings(GridSpec topX, GridSpec topY, GridSpec bottomX, GridSpec bottomY,
+            double topCover, double bottomCover, double sideCover, bool topXOuter, bool bottomXOuter,
+            double layerGap, double openingCover, FrameSpec frame)
+        {
+            TopX = topX; TopY = topY; BottomX = bottomX; BottomY = bottomY;
+            TopCover = topCover; BottomCover = bottomCover; SideCover = sideCover;
+            TopXOuter = topXOuter; BottomXOuter = bottomXOuter;
+            LayerGap = layerGap; OpeningCover = openingCover; Frame = frame;
+        }
+    }
+
+    public sealed class BarPath
+    {
+        public readonly string Key, Group;
+        public readonly BarTypeSpec Type;
+        public readonly IReadOnlyList<PointMm> Points;
+        public readonly double Length;
+        public BarPath(string key, string group, BarTypeSpec type, IEnumerable<PointMm> points, double length)
+        {
+            Key = key; Group = group; Type = type; Points = Array.AsReadOnly(points.ToArray()); Length = length;
+        }
+    }
+
+    public sealed class LayoutPlan
+    {
+        public readonly IReadOnlyList<BarPath> Bars;
+        public readonly IReadOnlyList<string> Errors, Warnings;
+        public bool IsValid { get { return Errors.Count == 0 && Bars.Count > 0; } }
+        public LayoutPlan(IEnumerable<BarPath> bars, IEnumerable<string> errors, IEnumerable<string> warnings)
+        {
+            Bars = Array.AsReadOnly(bars.ToArray());
+            Errors = Array.AsReadOnly(errors.ToArray());
+            Warnings = Array.AsReadOnly(warnings.ToArray());
+        }
+    }
+}
