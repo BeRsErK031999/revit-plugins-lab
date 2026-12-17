@@ -1,0 +1,87 @@
+#Requires -Version 5.1
+[CmdletBinding()]
+param(
+    [string]$RevitDir = "$env:ProgramW6432\Autodesk\Revit 2024",
+    [string]$OfflinePackages,
+    [switch]$TestUI,
+    [switch]$TestInstaller
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+Push-Location -LiteralPath $PSScriptRoot
+try {
+    $versions = foreach ($dll in @('RevitAPI.dll', 'RevitAPIUI.dll')) {
+        $file = Get-Item -LiteralPath (Join-Path $RevitDir $dll)
+        if ($file.VersionInfo.FileMajorPart -ne 24) { throw "Expected Revit 2024 API: $dll" }
+        $file.VersionInfo.FileVersion
+    }
+    if ($versions[0] -ne $versions[1]) { throw 'Revit API versions differ.' }
+    Write-Host "Revit API $($versions[0])"
+    $options = @('build', 'KR.Rebar.sln', '-c', 'Release', '-t:Rebuild', '-m:1',
+        '--disable-build-servers', '-v:minimal', "-p:RevitDir=$RevitDir",
+        '-p:IntegrationProbe=false', '-p:TestRollback=false')
+    if ($OfflinePackages) {
+        $source = (Resolve-Path -LiteralPath $OfflinePackages).Path
+        $options += @("-p:RestoreSources=$source", '-p:NuGetAudit=false')
+    }
+    & dotnet @options
+    if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
+
+    & '.\tests\Geometry\bin\Release\net48\Geometry.exe'
+    if ($LASTEXITCODE -ne 0) { throw 'Geometry tests failed.' }
+    & '.\tests\Slabs.Tests\bin\Release\net48\Slabs.Tests.exe'
+    if ($LASTEXITCODE -ne 0) { throw 'Slab tests failed.' }
+    & '.\tests\Integration\Test-Changes.ps1'
+    if ($TestUI) {
+        & '.\tests\Preview.Tests\bin\Release\net48\Preview.Tests.exe' 'artifacts'
+        if ($LASTEXITCODE -ne 0) { throw 'WPF checks failed.' }
+    }
+
+    $bin = Join-Path $PSScriptRoot 'src\KR.Rebar.Revit2024\bin\Release\net48'
+    if ($TestInstaller) {
+        & '.\deploy\Test-KRRebar.ps1' -PayloadDirectory $bin
+    }
+    $files = [ordered]@{
+        'Manage-KRRebar.ps1' = 'deploy\Manage-KRRebar.ps1'
+        'README.md' = 'README.md'
+        'docs/core-tests.md' = 'docs\core-tests.md'
+        'docs/geometry.md' = 'docs\geometry.md'
+        'docs/storage.md' = 'docs\storage.md'
+        'docs/verification.md' = 'docs\verification.md'
+        'tests/Integration/README.md' = 'tests\Integration\README.md'
+    }
+    $guide = @(Get-ChildItem -LiteralPath '.\deploy' -File -Filter '*.md')
+    if ($guide.Count -ne 1) { throw 'Expected one installation guide.' }
+    $files['deploy/' + $guide[0].Name] = $guide[0].FullName
+    foreach ($name in @('Core','Slabs','UI','Revit2024')) {
+        $dll = "KR.Rebar.$name.dll"
+        $path = Join-Path $bin $dll
+        $assembly = [Reflection.AssemblyName]::GetAssemblyName($path)
+        if ($assembly.Name + '.dll' -ne $dll) { throw "Wrong assembly: $dll" }
+        $files["payload/$dll"] = $path
+    }
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Add-Type -AssemblyName System.IO.Compression
+    $artifacts = Join-Path $PSScriptRoot 'artifacts'
+    [void][IO.Directory]::CreateDirectory($artifacts)
+    $target = Join-Path $artifacts 'KR.Rebar-Revit2024.zip'
+    foreach ($path in $files.Values) {
+        if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing file: $path" }
+    }
+    $temp = Join-Path $artifacts ([Guid]::NewGuid().ToString('N') + '.tmp')
+    $archive = [IO.Compression.ZipFile]::Open($temp, [IO.Compression.ZipArchiveMode]::Create, [Text.Encoding]::UTF8)
+    try {
+        foreach ($pair in $files.GetEnumerator()) {
+            $source = (Resolve-Path -LiteralPath $pair.Value).Path
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $source, $pair.Key)
+        }
+    } finally { $archive.Dispose() }
+    if ([IO.File]::Exists($target)) { [IO.File]::Replace($temp, $target, [System.Management.Automation.Language.NullString]::Value) }
+    else { [IO.File]::Move($temp, $target) }
+    $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+    [IO.File]::WriteAllText("$target.sha256", "$hash  KR.Rebar-Revit2024.zip", [Text.Encoding]::ASCII)
+    Write-Host "Package $target"
+    Write-Host "SHA256 $hash"
+} finally { Pop-Location }

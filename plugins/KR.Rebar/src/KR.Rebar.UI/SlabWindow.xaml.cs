@@ -32,7 +32,7 @@ namespace KR.Rebar.UI
         public LayoutPlan Current { get {return vm.Current;} }
 
         public SlabWindow(SlabSnapshot slab, IList<BarTypeSpec> types, double?[] cover,
-                          string blockReason, int owned, Action<string> trace)
+                          string blockReason, int owned, Action<string> trace, long? hostId=null)
         {
             this.slab=slab; this.types=types; this.trace=trace;
             vm = new SlabViewModel(slab,blockReason,trace);
@@ -44,6 +44,11 @@ namespace KR.Rebar.UI
             Subtitle.Text=string.Format("{0}    /    {1:0.##} × {2:0.##} × {3:0.##} мм    /    Низ {4:0.##} мм    /    Верх {5:0.##} мм    /    {6}",
                 slab.Name,slab.Length,slab.Width,slab.Thickness,slab.Origin.Z,slab.Origin.Z+slab.Thickness,
                 slab.Opening==null?"Без проёмов":"1 проём");
+            if(hostId.HasValue)
+            {
+                Title+="  ·  ID "+hostId;
+                Subtitle.Text="ID "+hostId+"    /    "+Subtitle.Text;
+            }
             Subtitle.ToolTip=Subtitle.Text;
             ApplyButton.Content=owned>0?"Обновить":"Разместить";
             BuildForm(cover);
@@ -238,6 +243,13 @@ namespace KR.Rebar.UI
 
         public void SetValues(IDictionary<string,string> map)
         {
+            // Validate before the first change. A missing flag must never disable a row.
+            foreach(var group in groups.Take(4))
+            {
+                string flag;
+                if(!map.TryGetValue(group,out flag) || (flag!="0" && flag!="1"))
+                    throw new System.IO.InvalidDataException("Профиль повреждён. Проверьте флажки направлений сеток.");
+            }
             pause=true;
             var missing=new List<string>();
             try

@@ -32,6 +32,7 @@ namespace KR.Rebar.Revit2024
         }
 
         internal bool Owns(Document doc) {return document.IsValidObject && document.Equals(doc);}
+        internal bool Matches(Element element) {return element is Floor && element.UniqueId==slab.Key;}
         internal void Focus()
         {
             if(window.WindowState==WindowState.Minimized) window.WindowState=WindowState.Normal;

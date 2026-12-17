@@ -87,13 +87,19 @@ namespace KR.Rebar.Revit2024
                 if(ui==null || ui.Document.IsFamilyDocument || ui.Document.IsLinked)
                     return Explain("Откройте проект с несущим перекрытием или фундаментной плитой.");
                 if(AtomicUpdate.IsPending) return Explain("Дождитесь завершения предыдущей операции в Revit.");
-                if(App.Active!=null)
-                {
-                    if(App.Active.Owns(ui.Document)) { App.Active.Focus();return Result.Cancelled; }
-                    App.Active.Stop();
-                }
                 var ids=ui.Selection.GetElementIds();
                 if(ids.Count>1)return Explain("Оставьте выделенной только одну плиту или снимите выделение.");
+                if(App.Active!=null)
+                {
+                    if(App.Active.Owns(ui.Document))
+                    {
+                        if(ids.Count==1 && !App.Active.Matches(ui.Document.GetElement(ids.First())))
+                            return Explain("Уже открыта другая плита. Сохраните нужные настройки, закройте окно и повторите выбор.");
+                        App.Active.Focus();
+                        return Result.Cancelled;
+                    }
+                    App.Active.Stop();
+                }
                 var id=ids.Count==1?ids.First():ui.Selection.PickObject(ObjectType.Element,new OnlyFloor(),
                     "Выберите плиту текущей модели. Esc — отмена.").ElementId;
                 var floor=ui.Document.GetElement(id) as Floor;
@@ -106,7 +112,7 @@ namespace KR.Rebar.Revit2024
                 string blocked=ui.Document.IsReadOnly?"Проект открыт только для чтения.":state.BlockReason;
                 Action<string> trace=s=>Log.Write(operation,s);
                 trace("read_ms="+sw.ElapsedMilliseconds+" host="+app.Application.VersionBuild);
-                var window=new SlabWindow(snapshot,types,covers,blocked,state.OwnedCount,trace);
+                var window=new SlabWindow(snapshot,types,covers,blocked,state.OwnedCount,trace,floor.Id.Value);
                 new WindowInteropHelper(window).Owner=app.MainWindowHandle;
                 var session=new EditSession(ui.Document,snapshot,covers,state,window,operation);
                 App.Active=session;

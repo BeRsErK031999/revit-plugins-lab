@@ -22,7 +22,7 @@ static class WindowTests
         new PointMm(0,0,3200),new PointMm(1,0,0),new PointMm(0,1,0));
     static SlabWindow NewWindow(SlabSnapshot data)
     {
-        return new SlabWindow(data,new[]{steel,trim},new double?[]{20,20,50},null,0,null)
+        return new SlabWindow(data,new[]{steel,trim},new double?[]{20,20,50},null,0,null,2048)
         { ShowActivated=false, WindowStartupLocation=WindowStartupLocation.Manual, Top=-5000, Left=-5000 };
     }
     static void Check(bool test,string message) { if(!test)throw new Exception(message); }
@@ -100,6 +100,17 @@ static class WindowTests
             Profile.Save(path,w.Values());
             w.SetValues(Profile.Read(path)); WaitFor(w);
             Check(w.Current.Bars.Count==100,"Profile roundtrip");
+            Check(w.Title.Contains("2048") && w.Current.HostKey==slab.Key,"Wrong host");
+            foreach(string value in new[]{null,"true",""})
+            {
+                var damaged=State();
+                if(value==null)damaged.Remove("TopX");else damaged["TopX"]=value;
+                var beforeLoad=w.Current;
+                bool rejected=false;
+                try { w.SetValues(damaged); }
+                catch(InvalidDataException) { rejected=true; }
+                Check(rejected && w.Current==beforeLoad && w.Values()["TopX"]=="1","Damaged profile changed a row");
+            }
             v["TopX.Type"]="Missing type";w.SetValues(v);Check(w.Current==null,"Missing type silently remapped");
             v=State();
             v["TopX.Step"]="100";w.SetValues(v);
@@ -108,12 +119,15 @@ static class WindowTests
             v["TopX.Step"]="200";w.SetValues(v);WaitFor(w);
             var samples=new List<double>();
             var expected=new string[2];
+            long last=w.Current.Revision;
             for(int i=0;i<100;i++)
             {
                 var timer=Stopwatch.StartNew();
                 v["TopX.Step"]=i%2==0?"100":"200";
                 w.SetValues(v); WaitFor(w);
                 Check(w.Current.Bars.Count==(i%2==0?119:100),"Outdated plan count");
+                Check(w.Current.Revision>last,"Outdated plan revision");
+                last=w.Current.Revision;
                 var visual=(PreviewSurface)w.FindName("Surface");
                 visual.UpdateLayout();
                 var bmp=new RenderTargetBitmap((int)visual.ActualWidth,(int)visual.ActualHeight,96,96,PixelFormats.Pbgra32);
