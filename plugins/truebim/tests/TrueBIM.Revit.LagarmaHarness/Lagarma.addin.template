@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Command">
+    <Assembly>__DLL__</Assembly>
+    <AddInId>8e363e64-0a91-476e-a169-ab98d05e9051</AddInId>
+    <FullClassName>TrueBIM.App.Commands.LagarmaCommand</FullClassName>
+    <Text>ЛАГАРМА — Нарезать трубы</Text>
+    <Description>Проверочная команда для системных труб Revit 2021</Description>
+    <VendorId>TRBM</VendorId>
+    <VendorDescription>TrueBIM</VendorDescription>
+  </AddIn>
+  <AddIn Type="Command">
+    <Assembly>__DLL__</Assembly>
+    <AddInId>716c9112-883a-4db4-b0ba-b7b51fddb6b1</AddInId>
+    <FullClassName>TrueBIM.LocalTests.CheckR11</FullClassName>
+    <Text>ЛАГАРМА — Проверить на копии</Text>
+    <Description>Создаёт семейство и выполняет проверки на копии каталога</Description>
+    <VendorId>TRBM</VendorId>
+    <VendorDescription>TrueBIM</VendorDescription>
+  </AddIn>
+</RevitAddIns>

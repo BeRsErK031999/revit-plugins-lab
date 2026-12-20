@@ -648,6 +648,15 @@ public static class TrueBimRibbon
             $"{CommandNamespace}.{nameof(EngineeringParametersCommand)}",
             TrueBimIcon.CopyParameters,
             "Заполняет размер, габариты, массу и площадь элементов инженерных систем."),
+#if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
+        new(
+            IosPanelName,
+            "TrueBIM_LagarmaCut",
+            "ЛАГАРМА — Нарезать трубы",
+            $"{CommandNamespace}.{nameof(LagarmaCommand)}",
+            TrueBimIcon.CopyParameters,
+            "Делит системные трубы ЛАГАРМА по каталогу Р11 и ставит раструбы. Показывает раскладку до применения."),
+#endif
         new(
             EomPanelName,
             "TrueBIM_VoltageDropCalculation",
@@ -733,6 +742,9 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_CollapseScheduleColumns", prefix: "КР"),
                 MenuItem("TrueBIM_SystemDesignation", beginsGroup: true, prefix: IosPanelName),
                 MenuItem("TrueBIM_EngineeringParameters", prefix: IosPanelName),
+#if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
+                MenuItem("TrueBIM_LagarmaCut", prefix: IosPanelName),
+#endif
                 MenuItem("TrueBIM_VoltageDropCalculation", beginsGroup: true, prefix: "ЭОМ"),
                 MenuItem("TrueBIM_ElectricalSchematic", prefix: "ЭОМ")
             ])

@@ -108,4 +108,8 @@
     <PackageReference Include="PdfPig" Version="0.1.15" />
     <PackageReference Include="System.Text.Encoding.CodePages" Version="8.0.0" />
   </ItemGroup>
+  <ItemGroup Condition="'$(RevitVersion)' == '2021'">
+    <EmbeddedResource Include="Modules/Lagarma/LG_P11.csv" LogicalName="Lagarma.LG_P11.csv" />
+    <EmbeddedResource Include="Modules/Lagarma/Shared.txt" LogicalName="Lagarma.Shared.txt" />
+  </ItemGroup>
 </Project>
