@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>ЛАГАРМА</Name>
+    <Assembly>__DLL__</Assembly>
+    <AddInId>CBB04221-E998-4E34-AB8F-FB7A54B22B70</AddInId>
+    <FullClassName>Lagarma.Revit2021.Application</FullClassName>
+    <VendorId>TRBM</VendorId>
+    <VendorDescription>ЛАГАРМА Р11 и Р20</VendorDescription>
+    <AllowLoadingIntoExistingSession>No</AllowLoadingIntoExistingSession>
+  </AddIn>
+</RevitAddIns>

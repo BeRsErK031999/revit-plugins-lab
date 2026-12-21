@@ -19,14 +19,18 @@ internal sealed class CutSettings
     internal bool Preview;
 
     private static string FileName => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+#if LAGARMA_STANDALONE
+        "Lagarma", "Revit2021.xml");
+#else
         "TrueBIM", "Lagarma", "Revit2021.xml");
+#endif
 
     internal void Apply(Section s)
     {
         s.Mode = Mode;
         s.Minimum = Minimum;
         s.Reverse = Reverse;
-        // A connected R20 or a known flow always has priority over the fallback.
+        // Conflicting fitting hints alone do not block a straight segment.
         s.OpeningAtB = s.RequiredOpening ?? (Math.Abs(s.B.Z - s.A.Z) * 304.8 > .001 ? s.B.Z > s.A.Z : !OpenAtStart);
         s.Recalculate();
     }
@@ -124,7 +128,7 @@ internal sealed class LagarmaDialog : Window
         Sync();
         var reverse = Choice("Откуда откладывать целые трубы", s.Reverse ? 1 : 0, "От начала оси (A)", "От конца оси (B)");
         var opening = Choice("Куда направить раструб на горизонтали", s.OpenAtStart ? 1 : 0, "К концу оси (B)", "К началу оси (A)");
-        Label("В первую очередь учитываются отводы Р20 и поток. Если направление неизвестно, на уклоне раструб обращён вверх, на горизонтали действует выбранное правило.", true);
+        Label("Сначала учитывается поток Revit, затем согласованные направления фитингов. Если направление неизвестно, на уклоне раструб обращён вверх, на горизонтали действует выбранное правило.", true);
         var preview = new CheckBox { Content = "Показывать расчёт перед нарезкой", IsChecked = s.Preview, Margin = new Thickness(0, 10, 0, 8) };
         form.Children.Add(preview);
         submit.Click += (_, _) =>

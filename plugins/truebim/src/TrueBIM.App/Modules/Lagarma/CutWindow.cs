@@ -171,8 +171,10 @@ internal sealed class CutWindow : Window
             s.Problem.Length > 0 ? s.Problem :
             plan?.Stations.Length == 0 ? "Без внутренних стыков. Будут записаны данные заготовки." :
             "Раструбы открыты к " + (s.OpeningAtB == true ? "B. Поток B → A." : "A. Поток A → B.") +
-            (s.RequiredOpening.HasValue ? " " + s.Evidence : " Направление выбрано вручную.");
-        hint.Foreground = s.Problem.Length > 0 ? Brushes.DarkRed : Brushes.DarkGreen;
+            " " + s.Evidence;
+        if (s.Problem.Length == 0 && s.Advisory.Length > 0) hint.Text += "\n" + s.Advisory;
+        hint.Foreground = s.Problem.Length > 0 ? Brushes.DarkRed :
+            s.Advisory.Length > 0 ? Brushes.DarkGoldenrod : Brushes.DarkGreen;
         stats.Text = plan == null ? "" : $"Заготовок {plan.Parts.Length}     •     Стыков {plan.Stations.Length}     •     Остаток {Number(plan.Parts.Sum(x => x.Waste))} мм     •     Заказ {plan.Parts.Sum(x => x.Stock.Grams) / 1000.0:0.00} кг";
         grid.ItemsSource = plan?.Parts.Select((x, i) => new
         {

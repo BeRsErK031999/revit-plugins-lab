@@ -19,5 +19,6 @@ Start products here while they are experimental. Move mature products to separat
 
 ## Active products
 
+- [lagarma/](lagarma/README.md) - standalone Revit 2021 pipe cutting, fittings and schedules with a 3D practice model.
 - `truebim/` - modular Revit add-in platform. First module: sheet numbering.
 - `vernadskogo/` - standalone Revit 2024 facade panel marking add-in with its own installer.

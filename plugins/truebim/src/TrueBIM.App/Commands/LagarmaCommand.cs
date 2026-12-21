@@ -14,7 +14,7 @@ using Microsoft.Win32;
 
 namespace TrueBIM.App.Commands;
 
-internal enum LagarmaAction { Cut, Frame, Pipes, Elbows, Install, Settings }
+internal enum LagarmaAction { Cut, Frame, Pipes, Elbows, Install, Settings, Project }
 
 [Transaction(TransactionMode.Manual)]
 public sealed class LagarmaCommand : IExternalCommand
@@ -62,7 +62,7 @@ internal static class LagarmaActions
 {
     private sealed class PipeFilter : ISelectionFilter
     {
-        public bool AllowElement(Element element) => element is Pipe pipe &&
+        public bool AllowElement(Element element) => element is Pipe pipe && !Schedules.IsSample(pipe) &&
             pipe.PipeType.Name.IndexOf("ЛАГАРМА", StringComparison.OrdinalIgnoreCase) >= 0;
         public bool AllowReference(Reference reference, XYZ position) => false;
     }
@@ -92,7 +92,7 @@ internal static class LagarmaActions
                 LagarmaAction.Pipes => Schedule(app, ui, ScheduleKind.Pipes, Schedules.Pipes),
                 LagarmaAction.Elbows => Schedule(app, ui, ScheduleKind.Elbows, Schedules.Elbows),
                 LagarmaAction.Install => Schedule(app, ui, ScheduleKind.Installation, Schedules.Install),
-                _ => Cut(app, ui, action == LagarmaAction.Frame)
+                _ => Cut(app, ui, action)
             };
         }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
@@ -103,16 +103,29 @@ internal static class LagarmaActions
         }
     }
 
-    private static Result Cut(UIApplication app, UIDocument ui, bool rectangle)
+    internal static List<ElementId> ProjectPipes(Document doc)
+    {
+        var filter = new PipeFilter();
+        return new FilteredElementCollector(doc).OfClass(typeof(Pipe))
+            .Where(filter.AllowElement).Select(p => p.Id).ToList();
+    }
+
+    private static Result Cut(UIApplication app, UIDocument ui, LagarmaAction action)
     {
         var doc = ui.Document;
         var filter = new PipeFilter();
         var selection = ui.Selection;
-        var ids = rectangle
+        bool project = action == LagarmaAction.Project;
+        var ids = project ? ProjectPipes(doc) : action == LagarmaAction.Frame
             ? selection.PickElementsByRectangle(filter, "Обведите рамкой трубы ЛАГАРМА для нарезки. Esc — отмена.")
                 .Select(p => p.Id).ToList()
             : selection.GetElementIds().Where(id => filter.AllowElement(doc.GetElement(id))).ToList();
-        if (!rectangle && ids.Count == 0)
+        if (project && ids.Count == 0)
+        {
+            TaskDialog.Show("ЛАГАРМА", "В проекте нет рабочих труб ЛАГАРМА. Образцы каталога пропускаются.");
+            return Result.Cancelled;
+        }
+        if (action == LagarmaAction.Cut && ids.Count == 0)
             ids = selection.PickObjects(ObjectType.Element, filter,
                 "Выберите одну или несколько труб ЛАГАРМА. «Готово» — нарезать, Esc — отменить.")
                 .Select(r => r.ElementId).ToList();
@@ -131,13 +144,16 @@ internal static class LagarmaActions
         }
         var ready = sections.Where(s => s.Problem.Length == 0).ToArray();
         var skipped = sections.Except(ready).ToArray();
-        if (skipped.Length != 0)
+        if (project || skipped.Length != 0)
         {
+            var details = skipped.Select(s => s.Id + " • " + s.Problem).ToArray();
+            string scope = project ? "Все системные трубы ЛАГАРМА в текущем проекте, включая скрытые на виде. Образцы каталога и связи пропускаются.\n\n" : "";
+            string totals = ready.Length == 0 ? "" : $"Отрезков — {ready.Sum(s => s.Layout!.Parts.Length)}, новых раструбов — {ready.Sum(s => s.Layout!.Stations.Length)}.\n";
             var confirm = new TaskDialog("ЛАГАРМА Р11")
             {
                 MainInstruction = ready.Length == 0 ? "Нет участков для нарезки" : $"Обработать {ready.Length} из {sections.Count} участков?",
-                MainContent = string.Join("\n", skipped.Take(8).Select(s => s.Id + " • " + s.Problem)),
-                ExpandedContent = skipped.Length > 8 ? string.Join("\n", skipped.Skip(8).Select(s => s.Id + " • " + s.Problem)) : "",
+                MainContent = scope + totals + string.Join("\n", details.Take(8)),
+                ExpandedContent = string.Join("\n", details.Skip(8)),
                 CommonButtons = ready.Length == 0 ? TaskDialogCommonButtons.Close : TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.Cancel,
                 DefaultButton = ready.Length == 0 ? TaskDialogResult.Close : TaskDialogResult.Cancel
             };
@@ -145,6 +161,18 @@ internal static class LagarmaActions
         }
         var result = CutEngine.Apply(doc, ready);
         selection.SetElementIds(result.SelectMany(r => r.Segments).ToList());
+        var notes = ready.Where(s => s.Advisory.Length > 0).Select(s => s.Id + " • " + s.Advisory).ToArray();
+        if (notes.Length > 0)
+        {
+            new TaskDialog("ЛАГАРМА Р11")
+            {
+                MainInstruction = $"Обработано участков — {result.Count}. Подключения сохранены.",
+                MainContent = "Проверьте соседние фитинги. Их положение и параметры не менялись.\n" +
+                    string.Join("\n", notes.Take(5)),
+                ExpandedContent = string.Join("\n", notes.Skip(5)),
+                CommonButtons = TaskDialogCommonButtons.Close
+            }.Show();
+        }
         return Result.Succeeded;
     }
 

@@ -7,6 +7,7 @@ using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Plumbing;
 using Autodesk.Revit.UI;
+using TrueBIM.App.Commands;
 using TrueBIM.App.Modules.Lagarma;
 using RvtApp = Autodesk.Revit.ApplicationServices.Application;
 
@@ -100,8 +101,10 @@ public sealed class CheckR11 : IExternalCommand
             File.Copy(source, copy);
             var d = app.OpenDocumentFile(copy);
             List<CutEngine.ResultRow> result;
+            int demoBends;
             try
             {
+                demoBends = CheckDemo(d);
                 level = All<Level>(d).First(v => Math.Abs(v.Elevation) < 1e-8).Id;
                 system = All<PipingSystemType>(d).First(v => v.Name.StartsWith("ЛАГАРМА")).Id;
                 Pipe sample = null!;
@@ -148,6 +151,7 @@ public sealed class CheckR11 : IExternalCommand
                 finally { CutEngine.FailSecond = false; }
                 Log("Ошибка второго стыка", input.Id, "Прерывание", caught.ToString(), caught);
                 CheckUnchanged(d, input, "Полный откат");
+                CheckConnectedRuns(d);
                 var list = new List<Section> { input };
                 Matrix(d, list);
                 Edit(d, () => Views(d));
@@ -197,7 +201,7 @@ public sealed class CheckR11 : IExternalCommand
                         lines.Any(l => l.Contains(test)) && lines.Any(l => l.Contains("Количество")));
                     if (schedule.Name != Schedules.Install)
                     {
-                        int expected = schedule.Name == Schedules.Pipes ? result.Sum(r => r.Segments.Count) : 1;
+                        int expected = schedule.Name == Schedules.Pipes ? result.Sum(r => r.Segments.Count) : demoBends + 1;
                         int amount = lines.Where(l => l.StartsWith("Р11.") || l.StartsWith("Р20."))
                             .Sum(l => int.Parse(l.Split(';')[4]));
                         Log("Количество • " + schedule.Name, schedule.Id, expected.ToString(), amount.ToString(), expected == amount);
@@ -231,6 +235,84 @@ public sealed class CheckR11 : IExternalCommand
         s.Recalculate();
         if (s.Problem.Length > 0) throw new InvalidOperationException(p.Id + " • " + s.Problem);
         return s;
+    }
+
+    private int CheckDemo(Document d)
+    {
+        // The earlier catalog has samples only. The new one also has six orderable elbows.
+        var view = All<View3D>(d).SingleOrDefault(v => v.Name.EndsWith("Попробуйте нарезку", StringComparison.Ordinal));
+        if (view == null) return 0;
+        var visible = new FilteredElementCollector(d, view.Id).WhereElementIsNotElementType().ToElements();
+        var pipes = new HashSet<ElementId>(visible.OfType<Pipe>().Select(p => p.Id));
+        int bends = visible.OfType<FamilyInstance>().Count(f => f.Symbol.Family.Name == "ЛАГАРМА Р20 — Отвод");
+        var ids = LagarmaActions.ProjectPipes(d);
+        Log("Все трубы проекта", view.Id, "7 труб на стартовом виде, 6 отводов", $"{ids.Count} / {bends}",
+            ids.Count == 7 && bends == 6 && pipes.SetEquals(ids));
+        using var trial = new TransactionGroup(d, "Проверка примера ЛАГАРМА");
+        trial.Start();
+        try
+        {
+            var settings = new CutSettings();
+            var sections = ids.Select(id => Section.Inspect(d, id)).ToList();
+            foreach (var section in sections) settings.Apply(section);
+            var results = CutEngine.Apply(d, sections);
+            int parts = results.Sum(r => r.Segments.Count);
+            int sockets = results.Sum(r => r.Sockets.Count);
+            Log("Нарезка примера", view.Id, "12 отрезков, 5 раструбов", $"{parts} / {sockets}",
+                parts == 12 && sockets == 5 && d.GetWarnings().Count == 0);
+            var repeated = LagarmaActions.ProjectPipes(d);
+            Log("Повторная обработка примера", view.Id, "Все отрезки уже учтены", repeated.Count.ToString(),
+                repeated.Count == parts && repeated.All(id => Section.Inspect(d, id).Issue.Length > 0));
+        }
+        finally { trial.RollBack(); }
+        return bends;
+    }
+
+    private void CheckConnectedRuns(Document d)
+    {
+        // A 90° turn is not in the order catalog. Its attached pipes still have to be cut.
+        var routes = new[]
+        {
+            new[] { P(0, 0), P(6200, 0), P(6200, 5030), P(6200, 5030, 4565) },
+            new[] { P(0, 0), P(6120, 0), P(10500, 4380), P(10500, 9820), P(14500, 13820) }
+        };
+        foreach (var route in routes)
+        {
+            using var trial = new TransactionGroup(d, "Проверка собранной трассы");
+            trial.Start();
+            try
+            {
+                var pipes = new List<Pipe>();
+                var elbows = new List<FamilyInstance>();
+                Edit(d, () =>
+                {
+                    var path = route.Select(p => p + P(0, -19500, 1025)).ToArray();
+                    for (int i = 1; i < path.Length; ++i)
+                        pipes.Add(Make(d, 110, 316, path[i - 1], path[i]));
+                    d.Regenerate();
+                    for (int i = 1; i < pipes.Count; ++i)
+                    {
+                        Connector Near(Pipe pipe) => CutEngine.Ends(pipe).OrderBy(c => c.Origin.DistanceTo(path[i])).First();
+                        elbows.Add(d.Create.NewElbowFitting(Near(pipes[i - 1]), Near(pipes[i])));
+                        d.Regenerate();
+                    }
+                });
+                var ids = TrueBIM.App.Commands.LagarmaActions.ProjectPipes(d);
+                var input = pipes.Select(p => Plan(d, p)).ToArray();
+                var transforms = elbows.ToDictionary(f => f.Id, f => f.GetTransform());
+                Log("Выбор трассы", pipes.Count, "Все трубы", ids.Count.ToString(), pipes.All(p => ids.Contains(p.Id)));
+                var rows = CutEngine.Apply(d, input);
+                bool intact = elbows.All(f => transforms[f.Id].AlmostEqual(f.GetTransform()) &&
+                    f.MEPModel.ConnectorManager.Connectors.Cast<Connector>().Count(c => c.IsConnected) == 2);
+                Log("Стояк и повороты", pipes.Count, "Все участки, неподвижные отводы", rows.Count.ToString(),
+                    rows.Count == pipes.Count && intact && rows.All(row => row.Sockets.Count > 0));
+                if (route.Length == 4)
+                    Log("Угол 90°", elbows.Count, "Нет артикула, сохранено предупреждение", input[0].Advisory,
+                        input.All(s => s.Advisory.Contains("вне каталога")) &&
+                        elbows.All(f => f.LookupParameter("Каталожное исполнение").AsInteger() == 0));
+            }
+            finally { trial.RollBack(); }
+        }
     }
 
     private void Probe(Document d)

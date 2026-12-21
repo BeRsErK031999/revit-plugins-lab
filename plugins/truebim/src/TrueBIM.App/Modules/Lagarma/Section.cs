@@ -25,6 +25,7 @@ internal sealed class Section
     internal bool Reverse { get; set; }
     internal bool? OpeningAtB { get; set; }
     internal bool? RequiredOpening { get; private set; }
+    internal string Advisory { get; private set; } = "";
     internal string Evidence { get; private set; } = "Направление потока неизвестно. Укажите открытый торец раструба.";
     internal bool MouthAlongCount => OpeningAtB!.Value != Reverse;
     internal XYZ Start => Reverse ? B : A;
@@ -64,6 +65,7 @@ internal sealed class Section
         if (element is RevitLinkInstance) throw new InvalidOperationException("Элемент связи. Откройте исходную модель.");
         if (!(element is Pipe p) || !(p.Location is LocationCurve loc) || !(loc.Curve is Line axis))
             throw new InvalidOperationException("Требуется прямая системная труба.");
+        Require(!Schedules.IsSample(p), "Образец каталога не входит в заказ.");
         Require(!p.IsPlaceholder, "Труба-заполнитель не поддерживается.");
         A = axis.GetEndPoint(0);
         B = axis.GetEndPoint(1);
@@ -114,6 +116,8 @@ internal sealed class Section
             object? value = ReadValue(v);
             if (value != null) Values.Add((v.Id, v.StorageType, value));
         }
+        var directionHints = new MouthDirection();
+        var notices = new List<string>();
         var ends = CutEngine.Ends(p);
         Require(ends.Length == 2 && !p.ConnectorManager.Connectors.Cast<Connector>().Any(c =>
             c.ConnectorType != ConnectorType.End && c.ConnectorType != ConnectorType.Logical),
@@ -127,22 +131,34 @@ internal sealed class Section
             OutsidePorts.Add(new Outside(end.Origin, refs.FirstOrDefault()));
             if (refs.Length == 1 && refs[0].Owner is FamilyInstance fi)
             {
-                Require(forOrder || fi.Symbol.Family.Name != SocketFactory.Name, "Рядом уже установлен раструб " + fi.Id + ". Проверьте участок.");
                 if (fi.Symbol.Family.Name == "ЛАГАРМА Р20 — Отвод")
                 {
-                    Require(fi.LookupParameter("Каталожное исполнение")?.AsInteger() == 1, "Отвод Р20 вне каталога • " + fi.Id);
-                    Require(Kind(fi.Symbol.Name) == Steel, "Другая сталь Р20 • " + fi.Id);
-                    // In P20 local -X is the spigot. The second connector is at the socket base.
+                    if (fi.LookupParameter("Каталожное исполнение")?.AsInteger() != 1)
+                        notices.Add($"Отвод {fi.Id} вне каталога. В заказ Р20 он не входит.");
+                    if (Kind(fi.Symbol.Name) != Steel)
+                        notices.Add($"Проверьте сталь отвода {fi.Id}.");
+                    // Keep the existing connector even for a non-catalog angle.
                     bool spigot = refs[0].CoordinateSystem.BasisZ.DotProduct(fi.GetTransform().BasisX) < -.99999;
-                    Suggest(spigot == atB, "По порту Р20 • " + fi.Id);
+                    directionHints.ObserveFitting(spigot == atB);
+                }
+                else if (fi.Symbol.Family.Name == SocketFactory.Name)
+                {
+                    var x = fi.GetTransform().BasisX.DotProduct((B - A).Normalize());
+                    if (Math.Abs(x) > .99999) directionHints.ObserveFitting(x > 0);
                 }
             }
             FlowDirectionType direction;
             try { direction = end.Direction; }
             catch (Autodesk.Revit.Exceptions.InvalidOperationException) { direction = FlowDirectionType.Bidirectional; }
             if (direction == FlowDirectionType.In || direction == FlowDirectionType.Out)
-                Suggest((direction == FlowDirectionType.In) == atB, "По потоку Revit");
+                directionHints.ObserveFlow((direction == FlowDirectionType.In) == atB);
         }
+        RequiredOpening = directionHints.Opening;
+        Evidence = directionHints.FromFlow.HasValue ? "По потоку Revit." :
+            directionHints.FromFittings.HasValue ? "По соседним фитингам." : "По высоте или настройке направления.";
+        if (directionHints.Conflict)
+            notices.Add("Направления у торцов расходятся. Проверьте ориентацию новых раструбов. " + Evidence);
+        Advisory = string.Join(" ", notices);
         OpeningAtB = RequiredOpening;
         var symbols = new FilteredElementCollector(d).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>()
             .Where(x => x.Family.Name == SocketFactory.Name && x.Name == SocketFactory.TypeName(Steel)
@@ -158,13 +174,6 @@ internal sealed class Section
         StorageType.ElementId => v.AsElementId(),
         _ => null
     };
-
-    private void Suggest(bool atB, string evidence)
-    {
-        Require(RequiredOpening == null || RequiredOpening == atB, "Конфликт направления. " + Evidence + " / " + evidence);
-        RequiredOpening = atB;
-        Evidence = evidence;
-    }
 
     internal string Problem { get; private set; } = "";
     internal void Recalculate()

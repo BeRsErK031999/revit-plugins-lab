@@ -14,6 +14,9 @@ internal static class Schedules
     internal const string Pipes = "ЛАГАРМА Р11", Elbows = "ЛАГАРМА Р20", Install = "ЛАГАРМА Р11 • Монтаж";
     internal const string Sample = "ЛАГАРМА • Образец каталога";
 
+    internal static bool IsSample(Pipe pipe) =>
+        pipe.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() == Sample;
+
     // Recording a manual split is explicit. Never mark other pipes in the project.
     internal static void RecordManual(Document doc, IReadOnlyList<Pipe> input)
     {
