@@ -14,6 +14,7 @@ namespace TrueBIM.App;
 public sealed class App : IExternalApplication
 {
     private const string TabName = "TrueBIM";
+    private static readonly RibbonTabLogo TabLogo = new(TabName);
 
     public Result OnStartup(UIControlledApplication application)
     {
@@ -46,13 +47,22 @@ public sealed class App : IExternalApplication
         }
 
         RegisterFamilyManagerPane(application);
+        // Revit can still replace the tab headers during startup, including on the home screen.
+        application.Idling += OnFirstIdle;
         return Result.Succeeded;
+
+        void OnFirstIdle(object? sender, IdlingEventArgs args)
+        {
+            application.Idling -= OnFirstIdle;
+            TabLogo.EnsureVisible();
+        }
     }
 
     public Result OnShutdown(UIControlledApplication application)
     {
         SelectionBoxRequest.CancelPending();
         application.ViewActivated -= OnViewActivated;
+        TabLogo.Detach();
         ScheduleActiveViewTracker.Clear();
         NetFrameworkAssemblyResolver.Unregister();
 
@@ -61,6 +71,7 @@ public sealed class App : IExternalApplication
 
     private static void OnViewActivated(object? sender, ViewActivatedEventArgs args)
     {
+        TabLogo.EnsureVisible();
         try
         {
             ScheduleActiveViewTracker.CaptureActivatedView(args.CurrentActiveView);
