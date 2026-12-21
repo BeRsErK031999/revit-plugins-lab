@@ -1,5 +1,5 @@
 #define AppName "TrueBIM"
-#define AppVersion "0.2.97"
+#define AppVersion "0.2.98"
 #define Publisher "TrueBIM"
 
 #ifndef ExcludeRevit2019

@@ -51,6 +51,7 @@ public static class TrueBimRibbon
     public const string ArPanelName = "АР";
     public const string KrPanelName = "КР";
     public const string IosPanelName = "ИОС";
+    public const string TgvPanelName = "ТГВ";
     public const string EomPanelName = "ЭОМ";
     public const string SsPanelName = "СС";
 
@@ -650,7 +651,7 @@ public static class TrueBimRibbon
             "Заполняет размер, габариты, массу и площадь элементов инженерных систем."),
 #if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
         new(
-            IosPanelName,
+            TgvPanelName,
             "TrueBIM_LagarmaCut",
             "ЛАГАРМА — Нарезать трубы",
             $"{CommandNamespace}.{nameof(LagarmaCommand)}",
@@ -743,7 +744,7 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_SystemDesignation", beginsGroup: true, prefix: IosPanelName),
                 MenuItem("TrueBIM_EngineeringParameters", prefix: IosPanelName),
 #if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
-                MenuItem("TrueBIM_LagarmaCut", prefix: IosPanelName),
+                MenuItem("TrueBIM_LagarmaCut", beginsGroup: true, prefix: TgvPanelName),
 #endif
                 MenuItem("TrueBIM_VoltageDropCalculation", beginsGroup: true, prefix: "ЭОМ"),
                 MenuItem("TrueBIM_ElectricalSchematic", prefix: "ЭОМ")

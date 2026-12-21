@@ -13,6 +13,7 @@ namespace TrueBIM.App.Modules.Lagarma;
 
 internal static class LagarmaRibbon
 {
+    private const string PanelName = "ТГВ · ЛАГАРМА";
     private const string PanelId = "TrueBIM_Lagarma_2021";
     private static readonly (LagarmaAction Action, Type Command, string Text, string Hint)[] Items =
     {
@@ -34,8 +35,8 @@ internal static class LagarmaRibbon
     {
         try
         {
-            if (app.GetRibbonPanels(tab).Any(p => p.Name == "ЛАГАРМА")) return;
-            AddButtons(app.CreateRibbonPanel(tab, "ЛАГАРМА"));
+            if (app.GetRibbonPanels(tab).Any(p => p.Name == PanelName)) return;
+            AddButtons(app.CreateRibbonPanel(tab, PanelName));
             app.Idling += Attach;
         }
         catch (Exception ex)
