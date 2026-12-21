@@ -52,6 +52,9 @@ public static class TrueBimRibbon
     public const string KrPanelName = "КР";
     public const string IosPanelName = "ИОС";
     public const string TgvPanelName = "ТГВ";
+#if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
+    public const string LagarmaPanelName = "ТГВ · ЛАГАРМА";
+#endif
     public const string EomPanelName = "ЭОМ";
     public const string SsPanelName = "СС";
 
@@ -657,6 +660,21 @@ public static class TrueBimRibbon
             $"{CommandNamespace}.{nameof(LagarmaCommand)}",
             TrueBimIcon.CopyParameters,
             "Делит системные трубы ЛАГАРМА по каталогу Р11 и ставит раструбы. Предпросмотр включается в настройках ЛАГАРМА."),
+        new(LagarmaPanelName, "TrueBIM_Lagarma_2021Frame", "Нарезка рамкой",
+            $"{CommandNamespace}.{nameof(LagarmaFrameCommand)}", TrueBimIcon.SelectionBox,
+            "Нарезает трубы ЛАГАРМА, выбранные рамкой."),
+        new(LagarmaPanelName, "TrueBIM_Lagarma_2021Pipes", "Трубы Р11",
+            $"{CommandNamespace}.{nameof(LagarmaPipesCommand)}", TrueBimIcon.ScheduleRegister,
+            "Создаёт спецификацию заготовок Р11 по артикулам."),
+        new(LagarmaPanelName, "TrueBIM_Lagarma_2021Elbows", "Отводы Р20",
+            $"{CommandNamespace}.{nameof(LagarmaElbowsCommand)}", TrueBimIcon.ScheduleRegister,
+            "Создаёт спецификацию каталожных отводов Р20."),
+        new(LagarmaPanelName, "TrueBIM_Lagarma_2021Install", "Монтаж Р11",
+            $"{CommandNamespace}.{nameof(LagarmaInstallCommand)}", TrueBimIcon.ScheduleRegister,
+            "Выводит монтажные длины, подрезку и ориентацию раструбов."),
+        new(LagarmaPanelName, "TrueBIM_Lagarma_2021Settings", "Настройки",
+            $"{CommandNamespace}.{nameof(LagarmaSettingsCommand)}", TrueBimIcon.CopyParameters,
+            "Настраивает режим нарезки и предварительный просмотр."),
 #endif
         new(
             EomPanelName,
@@ -750,7 +768,18 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_ElectricalSchematic", prefix: "ЭОМ")
             ])
         ]),
-        new(HelpPanelName, [InPanel("TrueBIM_CheckForUpdates", HelpPanelName), InPanel("TrueBIM_OpenLogs", HelpPanelName)], IsStacked: true)
+        new(HelpPanelName, [InPanel("TrueBIM_CheckForUpdates", HelpPanelName), InPanel("TrueBIM_OpenLogs", HelpPanelName)], IsStacked: true),
+#if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
+        new(LagarmaPanelName,
+        [
+            InPanel("TrueBIM_LagarmaCut", LagarmaPanelName) with { Name = "TrueBIM_Lagarma_2021Cut" },
+            InPanel("TrueBIM_Lagarma_2021Frame", LagarmaPanelName),
+            InPanel("TrueBIM_Lagarma_2021Pipes", LagarmaPanelName),
+            InPanel("TrueBIM_Lagarma_2021Elbows", LagarmaPanelName),
+            InPanel("TrueBIM_Lagarma_2021Install", LagarmaPanelName),
+            InPanel("TrueBIM_Lagarma_2021Settings", LagarmaPanelName)
+        ])
+#endif
     ];
 
     public static IReadOnlyList<TrueBimRibbonButtonDefinition> Buttons { get; } =
