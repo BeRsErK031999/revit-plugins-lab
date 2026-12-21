@@ -1,0 +1,25 @@
+name: TrueBIM standards
+on:
+  pull_request:
+    paths:
+      - 'plugins/truebim/src/TrueBIM.App/**'
+      - 'plugins/truebim/standards/**'
+      - 'tools/standards/**'
+      - '.agents/skills/truebim-revit/**'
+      - '.github/workflows/truebim-standards.yml'
+permissions:
+  contents: read
+jobs:
+  new-commands:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - shell: pwsh
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          ./tools/standards/Test-NewCommands.ps1 -Base $env:BASE
+          ./tools/standards/Test-Standards.ps1

@@ -4,6 +4,8 @@ Workspace for Revit add-ins, AutoCAD plugins, Dynamo automation, and future prod
 
 **Для разработчиков и ИИ-агентов** — [как работать вдвоём, проверять плагины и отправлять изменения](CONTRIBUTING.md).
 
+**Новая команда TrueBIM в Codex.** Откройте корень актуального клона и опишите результат на одном примере, например «В Revit 2024 покажи трубы без кода и дай выбрать их на плане». [Проектный навык](.agents/skills/truebim-revit/SKILL.md) подскажет Codex, где искать аналог, шаблон и правила. При необходимости вызовите `$truebim-revit`. Вне сети компании Codex укажет, что осталось проверить.
+
 ## Repository structure
 
 - `docs/` - environment notes, Revit API notes, and development decisions.
