@@ -2,6 +2,8 @@
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
+using Autodesk.Revit.DB.Plumbing;
+using System.Collections.Generic;
 using Autodesk.Revit.UI.Selection;
 using System;
 using System.IO;
@@ -12,64 +14,171 @@ using Microsoft.Win32;
 
 namespace TrueBIM.App.Commands;
 
+internal enum LagarmaAction { Cut, Frame, Pipes, Elbows, Install, Settings }
+
 [Transaction(TransactionMode.Manual)]
 public sealed class LagarmaCommand : IExternalCommand
 {
-    public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) =>
+        LagarmaActions.Run(data.Application, LagarmaAction.Cut);
+}
+
+[Transaction(TransactionMode.Manual)]
+public sealed class LagarmaFrameCommand : IExternalCommand
+{
+    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) =>
+        LagarmaActions.Run(data.Application, LagarmaAction.Frame);
+}
+
+[Transaction(TransactionMode.Manual)]
+public sealed class LagarmaPipesCommand : IExternalCommand
+{
+    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) =>
+        LagarmaActions.Run(data.Application, LagarmaAction.Pipes);
+}
+
+[Transaction(TransactionMode.Manual)]
+public sealed class LagarmaElbowsCommand : IExternalCommand
+{
+    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) =>
+        LagarmaActions.Run(data.Application, LagarmaAction.Elbows);
+}
+
+[Transaction(TransactionMode.Manual)]
+public sealed class LagarmaInstallCommand : IExternalCommand
+{
+    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) =>
+        LagarmaActions.Run(data.Application, LagarmaAction.Install);
+}
+
+[Transaction(TransactionMode.Manual)]
+public sealed class LagarmaSettingsCommand : IExternalCommand
+{
+    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) =>
+        LagarmaActions.Run(data.Application, LagarmaAction.Settings);
+}
+
+internal static class LagarmaActions
+{
+    private sealed class PipeFilter : ISelectionFilter
     {
-        var app = commandData.Application;
-        var ui = app.ActiveUIDocument;
-        if (ui == null || ui.Document.IsFamilyDocument)
-        {
-            TaskDialog.Show(CutWindow.Caption, "Откройте проект с системными трубами ЛАГАРМА.");
-            return Result.Cancelled;
-        }
+        public bool AllowElement(Element element) => element is Pipe pipe &&
+            pipe.PipeType.Name.IndexOf("ЛАГАРМА", StringComparison.OrdinalIgnoreCase) >= 0;
+        public bool AllowReference(Reference reference, XYZ position) => false;
+    }
+
+    private static bool Show(UIApplication app, System.Windows.Window dialog)
+    {
+        new WindowInteropHelper(dialog).Owner = app.MainWindowHandle;
+        return dialog.ShowDialog() == true;
+    }
+
+    internal static Result Run(UIApplication app, LagarmaAction action)
+    {
         try
         {
-            var doc = ui.Document;
-            var ids = ui.Selection.GetElementIds().ToList();
-            if (ids.Count == 0)
-                ids = ui.Selection.PickObjects(ObjectType.Element, "Выберите прямые трубы ЛАГАРМА и нажмите «Готово».")
-                    .Select(x => x.ElementId).Distinct().ToList();
-            if (ids.Count == 0) return Result.Cancelled;
-            var sections = ids.OrderBy(x => x.IntegerValue).Select(id => Section.Inspect(doc, id)).ToList();
-            var dialog = new CutWindow(sections);
-            new WindowInteropHelper(dialog).Owner = app.MainWindowHandle;
-            if (dialog.ShowDialog() != true)
+            if (action == LagarmaAction.Settings)
             {
-                if (dialog.ExportRequested) Export(app);
-                return Result.Cancelled;
+                var settings = CutSettings.Load();
+                if (!Show(app, new LagarmaDialog(settings))) return Result.Cancelled;
+                settings.Save();
+                return Result.Succeeded;
             }
-            var ready = sections.Where(s => s.Problem.Length == 0).ToArray();
-            var skipped = sections.Except(ready).ToArray();
-            if (skipped.Length != 0)
+            var ui = app.ActiveUIDocument;
+            if (ui == null || ui.Document.IsFamilyDocument || ui.Document.IsReadOnly || ui.Document.IsModifiable)
+                throw new InvalidOperationException("Откройте доступный для редактирования проект Revit.");
+            return action switch
             {
-                var confirm = new TaskDialog(CutWindow.Caption)
-                {
-                    MainInstruction = "Применить к готовым участкам — " + ready.Length + "?",
-                    MainContent = "Пропуски\n" + string.Join("\n", skipped.Select(s => s.Id + " • " + s.Problem)),
-                    CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.Cancel,
-                    DefaultButton = TaskDialogResult.Cancel
-                };
-                if (confirm.Show() != TaskDialogResult.Yes) return Result.Cancelled;
-            }
-            var result = CutEngine.Apply(doc, ready);
-            var report = new TaskDialog(CutWindow.Caption)
-            {
-                MainInstruction = $"Участков {result.Count}   •   Труб {result.Sum(x => x.Segments.Count)}   •   Стыков {result.Sum(x => x.Sockets.Count)}",
-                MainContent = "Ведомости в диспетчере проекта\n" + Register.Install + "\n" + Register.Purchase,
-                ExpandedContent = string.Join("\n", result.Select(x => x.Source.Key + "   трубы " + string.Join(", ", x.Segments) +
-                    "   раструбы " + string.Join(", ", x.Sockets)))
+                LagarmaAction.Pipes => Schedule(app, ui, ScheduleKind.Pipes, Schedules.Pipes),
+                LagarmaAction.Elbows => Schedule(app, ui, ScheduleKind.Elbows, Schedules.Elbows),
+                LagarmaAction.Install => Schedule(app, ui, ScheduleKind.Installation, Schedules.Install),
+                _ => Cut(app, ui, action == LagarmaAction.Frame)
             };
-            report.Show();
-            return Result.Succeeded;
         }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
         catch (Exception ex)
         {
-            message = ex.Message;
-            return Result.Failed;
+            TaskDialog.Show("ЛАГАРМА", ex.Message);
+            return Result.Cancelled;
         }
+    }
+
+    private static Result Cut(UIApplication app, UIDocument ui, bool rectangle)
+    {
+        var doc = ui.Document;
+        var filter = new PipeFilter();
+        var selection = ui.Selection;
+        var ids = rectangle
+            ? selection.PickElementsByRectangle(filter, "Обведите рамкой трубы ЛАГАРМА для нарезки. Esc — отмена.")
+                .Select(p => p.Id).ToList()
+            : selection.GetElementIds().Where(id => filter.AllowElement(doc.GetElement(id))).ToList();
+        if (!rectangle && ids.Count == 0)
+            ids = selection.PickObjects(ObjectType.Element, filter,
+                "Выберите одну или несколько труб ЛАГАРМА. «Готово» — нарезать, Esc — отменить.")
+                .Select(r => r.ElementId).ToList();
+        if (ids.Count == 0) return Result.Cancelled;
+        var options = CutSettings.Load();
+        var sections = ids.Distinct().OrderBy(id => id.IntegerValue).Select(id => Section.Inspect(doc, id)).ToList();
+        foreach (var s in sections) options.Apply(s);
+        if (options.Preview || sections.Any(s => s.Issue.Length == 0 && s.Problem.Length > 0))
+        {
+            var dialog = new CutWindow(sections);
+            if (!Show(app, dialog))
+            {
+                if (dialog.ExportRequested) Export(app);
+                return Result.Cancelled;
+            }
+        }
+        var ready = sections.Where(s => s.Problem.Length == 0).ToArray();
+        var skipped = sections.Except(ready).ToArray();
+        if (skipped.Length != 0)
+        {
+            var confirm = new TaskDialog("ЛАГАРМА Р11")
+            {
+                MainInstruction = ready.Length == 0 ? "Нет участков для нарезки" : $"Обработать {ready.Length} из {sections.Count} участков?",
+                MainContent = string.Join("\n", skipped.Take(8).Select(s => s.Id + " • " + s.Problem)),
+                ExpandedContent = skipped.Length > 8 ? string.Join("\n", skipped.Skip(8).Select(s => s.Id + " • " + s.Problem)) : "",
+                CommonButtons = ready.Length == 0 ? TaskDialogCommonButtons.Close : TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.Cancel,
+                DefaultButton = ready.Length == 0 ? TaskDialogResult.Close : TaskDialogResult.Cancel
+            };
+            if (confirm.Show() != TaskDialogResult.Yes) return Result.Cancelled;
+        }
+        var result = CutEngine.Apply(doc, ready);
+        selection.SetElementIds(result.SelectMany(r => r.Segments).ToList());
+        return Result.Succeeded;
+    }
+
+    private static Result Schedule(UIApplication app, UIDocument ui, ScheduleKind kind, string initial)
+    {
+        var doc = ui.Document;
+        var existing = new HashSet<string>(new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule))
+            .Select(v => v.Name), StringComparer.OrdinalIgnoreCase);
+        var filter = new PipeFilter();
+        var manual = ui.Selection.GetElementIds().Select(id => doc.GetElement(id)).OfType<Pipe>()
+            .Where(p => kind != ScheduleKind.Elbows && filter.AllowElement(p) &&
+                p.get_Parameter(Register.Ids[Register.Created])?.AsInteger() != 1).ToList();
+        var dialog = new LagarmaDialog(kind, initial, existing, manual.Count);
+        if (!Show(app, dialog)) return Result.Cancelled;
+        ViewSchedule view;
+        using (var tx = new Transaction(doc, "ЛАГАРМА — " + dialog.ScheduleName))
+        {
+            tx.Start();
+            try
+            {
+                if (dialog.Record) Schedules.RecordManual(doc, manual);
+                view = Schedules.Create(doc, kind, dialog.ScheduleName);
+                if (tx.Commit() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit отменил создание спецификации.");
+            }
+            catch
+            {
+                if (tx.GetStatus() == TransactionStatus.Started) tx.RollBack();
+                throw;
+            }
+        }
+        try { ui.RequestViewChange(view); }
+        catch (Exception) { TaskDialog.Show("ЛАГАРМА", "Откройте спецификацию «" + view.Name + "» в диспетчере проекта."); }
+        return Result.Succeeded;
     }
 
     private static void Export(UIApplication app)

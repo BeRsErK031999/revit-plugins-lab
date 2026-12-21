@@ -655,7 +655,7 @@ public static class TrueBimRibbon
             "ЛАГАРМА — Нарезать трубы",
             $"{CommandNamespace}.{nameof(LagarmaCommand)}",
             TrueBimIcon.CopyParameters,
-            "Делит системные трубы ЛАГАРМА по каталогу Р11 и ставит раструбы. Показывает раскладку до применения."),
+            "Делит системные трубы ЛАГАРМА по каталогу Р11 и ставит раструбы. Предпросмотр включается в настройках ЛАГАРМА."),
 #endif
         new(
             EomPanelName,

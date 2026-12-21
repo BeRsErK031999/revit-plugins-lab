@@ -41,8 +41,9 @@ public class PlannerTests
         Assert.Equal(new double[] { 370, 3370 }, p.Stations.Reverse().Select(x => p.Length - x));
         Assert.Equal(new[] { "Р11.300.075 С", "Р11.300.075 С", "Р11.050.075 С" }, p.Parts.Select(x => x.Stock.Code));
         Assert.Equal(12400, p.Parts.Sum(x => x.Stock.Grams));
-        Assert.Equal(new double[] { 2998, 2996, 368 }, p.Intervals(-2, 2).Select(x => x.End - x.Start));
-        Assert.Throws<InvalidOperationException>(() => p.Intervals(-5, 400));
+        Assert.Equal((0d, 3000d), p.Interval(0));
+        Assert.Equal((3000d, 6000d), p.Interval(1));
+        Assert.Equal((6000d, 6370d), p.Interval(2));
     }
 
     [Fact]
@@ -60,7 +61,8 @@ public class PlannerTests
                 Assert.Equal(l, p.Parts.Sum(x => x.Mount), 8);
                 Assert.True(p.Parts.Count(x => x.Waste > 0) <= 1);
                 Assert.All(p.Parts, x => Assert.InRange(x.Mount, 150, x.Stock.Length));
-                Assert.Equal(l, p.Intervals(-4.2, 0).Sum(x => x.End - x.Start) + 4.2 * p.Stations.Length, 7);
+                for (int i = 0; i < p.Parts.Length; i++)
+                    Assert.Equal(p.Parts[i].Mount, p.Interval(i).End - p.Interval(i).Start, 7);
             }
     }
 
@@ -129,6 +131,25 @@ public class PlannerTests
         Assert.Equal(blank, item.Stock.Length);
         Assert.Equal(blank - mount, item.Waste, 7);
         Assert.Equal(mount, item.Mount);
+    }
+
+    [Theory]
+    [InlineData(6000, 2)]
+    [InlineData(9000, 3)]
+    [InlineData(30000, 10)]
+    public void FullBlanksDoNotLoseSocketLength(int length, int count)
+    {
+        foreach (var mode in new[] { Mode.Joints, Mode.Waste, Mode.Whole })
+        {
+            var plan = Planner.Solve(length, 75, 316, mode)!;
+            Assert.Equal(count, plan.Parts.Length);
+            for (int i = 0; i < count; i++)
+            {
+                var interval = plan.Interval(i);
+                Assert.Equal(3000, interval.End - interval.Start);
+                Assert.Equal(0, plan.Parts[i].Waste);
+            }
+        }
     }
 
     [Fact]

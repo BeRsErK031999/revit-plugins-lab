@@ -11,8 +11,6 @@ namespace TrueBIM.App.Modules.Lagarma;
 
 internal static class Register
 {
-    internal const string Install = "ЛАГАРМА Р11 • Монтаж";
-    internal const string Purchase = "ЛАГАРМА Р11 • Закупка";
     internal const string Run = "Участок Р11", No = "Номер отрезка Р11", Diameter = "Размер D", Steel = "Сталь Р11";
     internal const string Length = "Монтажная длина Р11", Blank = "Заводская длина Р11", Code = "Артикул заготовки";
     internal const string Cut = "Подрезка Р11", Waste = "Остаток Р11", Status = "Проверка Р11", Weight = "Масса заготовки Р11, кг";
@@ -47,10 +45,18 @@ internal static class Register
             (p.Diameter * 304.8).ToString("F3", CultureInfo.InvariantCulture) + " | " + string.Join(",", ids);
     }
 
-    internal const string Pending = "Ожидает записи 01.02";
+    internal static void CheckCompatibility(Pipe pipe)
+    {
+        var flag = pipe.GetParameters("• Тип подсчета");
+        if (flag.Count != 0 && (flag.Count != 1 || flag[0].StorageType != StorageType.Integer || flag[0].AsInteger() != 0))
+            throw new InvalidOperationException("Проверьте поле «• Тип подсчета».");
+        var linear = pipe.GetParameters(Linear);
+        if (linear.Count != 0 && (linear.Count != 1 || linear[0].IsReadOnly ||
+            linear[0].StorageType != StorageType.Double || linear[0].Definition.ParameterType != ParameterType.Length))
+            throw new InvalidOperationException("Проверьте длину экземпляра «" + Linear + "».");
+    }
 
-    internal static void Mark(Pipe p, Section s, int index, Piece item, bool pending = false,
-        string? run = null, string? direction = null)
+    internal static void Mark(Pipe p, Section s, int index, Piece item, string? direction = null)
     {
         Parameter Get(string key)
         {
@@ -59,7 +65,7 @@ internal static class Register
                 throw new InvalidOperationException("Недоступен параметр " + key + " у " + p.Id);
             return value;
         }
-        Get(Run).Set(run ?? s.Key);
+        Get(Run).Set(s.Key);
         Get(No).Set(index + 1);
         Get(Diameter).Set(s.Diameter / 304.8);
         Get(Steel).Set(s.Steel == 316 ? "AISI 316L" : "AISI 304");
@@ -70,8 +76,9 @@ internal static class Register
         Get(Waste).Set(item.Waste / 304.8);
         Get(Weight).Set(item.Stock.Grams / 1000.0);
         Get(Direction).Set(direction ?? (s.Layout!.Stations.Length == 0 ? "Без стыков" : s.MouthAlongCount ? "К концу" : "К началу"));
-        Get(Status).Set(pending ? Pending : direction != null ? "Проверено при записи" : "Проверено при нарезке");
-        Get(Created).Set(pending ? 0 : 1);
+        Get(Status).Set(direction != null ? "Проверено при записи" : "Проверено при нарезке");
+        Get(Created).Set(1);
+        p.GetParameters(Linear).Single().Set(item.Stock.Length / 304.8);
         Get(Audit).Set(Stamp(p));
     }
 
@@ -109,60 +116,6 @@ internal static class Register
         }
         finally { app.SharedParametersFilename = original; File.Delete(temp); }
         doc.Regenerate();
-    }
-
-    internal static void Schedules(Document doc)
-    {
-        foreach (bool purchase in new[] { false, true })
-        {
-            string name = purchase ? Purchase : Install;
-            var old = new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
-                .FirstOrDefault(v => v.Name == name);
-            ElementId Id(string key) => SharedParameterElement.Lookup(doc, Ids[key]).Id;
-            var columns = purchase ? new[] { Code, Diameter, Steel, Blank, Weight } :
-                new[] { Run, No, Diameter, Steel, Length, Blank, Code, Cut, Waste, Direction, Status };
-            if (old != null)
-            {
-                var order = old.Definition.GetFieldOrder().Select(i => old.Definition.GetField(i).ParameterId).ToArray();
-                if (columns.Any(key => !order.Contains(Id(key))) || !order.Contains(Id(Created)) ||
-                    old.Definition.IsItemized == purchase)
-                    throw new InvalidOperationException("В проекте уже есть другая ведомость «" + name + "».");
-                continue;
-            }
-            var view = ViewSchedule.CreateSchedule(doc, new ElementId(BuiltInCategory.OST_PipeCurves));
-            view.Name = name;
-            var definition = view.Definition;
-            var fields = definition.GetSchedulableFields();
-            ScheduleField Field(string key)
-            {
-                var f = definition.AddField(fields.First(x => x.ParameterId == Id(key)));
-                f.ColumnHeading = key.Replace(" Р11", "");
-                f.GridColumnWidth = (key == Code || key == Run ? 38 : key == Status ? 48 : 25) / 304.8;
-                if (key == Length || key == Blank || key == Waste || key == Diameter)
-                {
-                    f.ColumnHeading += ", мм";
-                    f.SetFormatOptions(new FormatOptions(UnitTypeId.Millimeters) { Accuracy = .001 });
-                }
-                return f;
-            }
-            foreach (string key in columns)
-            {
-                var field = Field(key);
-                if (key == Code && purchase || key == Run || key == No)
-                    definition.AddSortGroupField(new ScheduleSortGroupField(field.FieldId));
-                if (key == Weight)
-                {
-                    field.ColumnHeading = "Масса заготовок, кг";
-                    field.DisplayType = ScheduleFieldDisplayType.Totals;
-                    var count = definition.AddField(ScheduleFieldType.Count);
-                    count.ColumnHeading = "Количество, шт.";
-                }
-            }
-            var marker = Field(Created);
-            marker.IsHidden = true;
-            definition.AddFilter(new ScheduleFilter(marker.FieldId, ScheduleFilterType.Equal, 1));
-            definition.IsItemized = !purchase;
-        }
     }
 }
 #endif

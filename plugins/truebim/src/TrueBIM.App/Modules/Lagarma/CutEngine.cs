@@ -22,7 +22,7 @@ internal static class CutEngine
         if (!ok) throw new InvalidOperationException(issue);
     }
     private static Connector[] Ports(FamilyInstance f, Section s) => f.MEPModel.ConnectorManager.Connectors
-        .Cast<Connector>().Where(x => x.ConnectorType == ConnectorType.End).OrderBy(x => x.Origin.DotProduct(s.U)).ToArray();
+        .Cast<Connector>().Where(x => x.ConnectorType == ConnectorType.End).OrderBy(x => x.CoordinateSystem.BasisZ.DotProduct(s.U)).ToArray();
     private static Pipe PipeAt(Document doc, ElementId id) => (Pipe)doc.GetElement(id);
     private static Line Axis(Pipe p) => (Line)((LocationCurve)p.Location).Curve;
     private static FamilyInstance Fitting(Document doc, ElementId id) => (FamilyInstance)doc.GetElement(id);
@@ -35,9 +35,7 @@ internal static class CutEngine
         internal readonly Section Source;
         internal readonly List<ElementId> Segments = new();
         internal readonly List<ElementId> Sockets = new();
-        internal double Left, Right;
-        internal readonly bool Pending;
-        internal ResultRow(Section source, bool pending) { Source = source; Pending = pending; }
+        internal ResultRow(Section source) => Source = source;
     }
 
     private sealed class StopOnError : IFailuresPreprocessor
@@ -52,7 +50,7 @@ internal static class CutEngine
         }
     }
 
-    internal static List<ResultRow> Apply(Document doc, IReadOnlyList<Section> sections, bool pending = false)
+    internal static List<ResultRow> Apply(Document doc, IReadOnlyList<Section> sections)
     {
         var rows = new List<ResultRow>();
         if (sections.Count == 0) return rows;
@@ -79,13 +77,12 @@ internal static class CutEngine
                     .SetFailuresPreprocessor(failures).SetClearAfterRollback(true));
                 try
                 {
-                    Register.Bind(doc);
+                    Register.Bind(doc, addLinear: sections.All(s => PipeAt(doc, s.Id).GetParameters(Register.Linear).Count == 0));
                     foreach (var s in sections)
                     {
-                        try { rows.Add(Process(doc, s, pending)); }
+                        try { rows.Add(Process(doc, s)); }
                         catch (Exception ex) { throw new InvalidOperationException("Труба " + s.Id + " • " + ex.Message, ex); }
                     }
-                    Register.Schedules(doc);
                     doc.Regenerate();
                     foreach (var row in rows) Verify(doc, row);
                     Check(tx.Commit() == TransactionStatus.Committed, failures.Error ?? "Revit отменил нарезку.");
@@ -107,9 +104,9 @@ internal static class CutEngine
         }
     }
 
-    private static ResultRow Process(Document doc, Section s, bool pending)
+    private static ResultRow Process(Document doc, Section s)
     {
-        var row = new ResultRow(s, pending);
+        var row = new ResultRow(s);
         var plan = s.Layout!;
         row.Segments.Add(s.Id);
         // BreakCurve can keep either half under the original ID. Locate each station afresh.
@@ -142,11 +139,8 @@ internal static class CutEngine
             var fit = Place(doc, s, s.Point(station), row.Segments[j], row.Segments[j + 1]);
             var cc = Ports(fit, s);
             Check(cc.Length == 2, "Требуется два порта.");
-            var offset = cc.Select(c => 304.8 * (c.Origin - s.Point(station)).DotProduct(s.U)).ToArray();
-            if (row.Sockets.Count == 0) { row.Left = offset[0]; row.Right = offset[1]; }
-            Check(Math.Abs(row.Left - offset[0]) < .001 && Math.Abs(row.Right - offset[1]) < .001 &&
-                offset[1] - offset[0] > .001 && offset[0] <= .001 && offset[1] >= -.001,
-                "Несогласованные смещения портов.");
+            Check(cc.All(c => Close(c.Origin, s.Point(station))),
+                "Загрузите новый раструб Р11 с совмещёнными портами.");
             row.Sockets.Add(fit.Id);
 #if LAGARMA_QA
             if (FailSecond && j == 1) throw new InvalidOperationException("QA: отказ второго стыка");
@@ -169,7 +163,7 @@ internal static class CutEngine
                     case ElementId id: v.Set(id); break;
                 }
             }
-            Register.Mark(p, s, i, plan.Parts[i], pending);
+            Register.Mark(p, s, i, plan.Parts[i]);
         }
         doc.Regenerate();
         Verify(doc, row);
@@ -194,7 +188,7 @@ internal static class CutEngine
         {
             doc.Regenerate();
             // The first connector determines which way the open socket faces.
-            // Revit trims both segments here. Verify the offsets without a second trim.
+            // Revit connects both halves at the same station. Never trim a second time.
             instance = doc.Create.NewUnionFitting(PortAt(b, station), PortAt(a, station));
             doc.Regenerate();
         }
@@ -213,7 +207,6 @@ internal static class CutEngine
     {
         var s = row.Source;
         var layout = s.Layout!;
-        var spans = layout.Intervals(row.Left, row.Right);
         Check(row.Segments.Count == layout.Parts.Length && row.Sockets.Count == layout.Stations.Length, "Число элементов.");
         double total = 0;
         for (int i = 0; i < row.Segments.Count; i++)
@@ -234,9 +227,11 @@ internal static class CutEngine
                 Check(Equals(Section.ReadValue(v), field.Value), "Изменён параметр " + v.Definition.Name);
             }
             var part = layout.Parts[i];
+            Check(Math.Abs(p.get_Parameter(BuiltInParameter.CURVE_ELEM_LENGTH).AsDouble() * 304.8 - part.Mount) < .001,
+                "Системная длина отличается от расчёта • " + p.Id);
             Parameter Get(string key) => p.get_Parameter(Register.Ids[key]);
             Check(Get(Register.Code).AsString() == part.Stock.Code && Get(Register.Run).AsString() == s.Key &&
-                Get(Register.No).AsInteger() == i + 1 && Get(Register.Created).AsInteger() == (row.Pending ? 0 : 1) &&
+                Get(Register.No).AsInteger() == i + 1 && Get(Register.Created).AsInteger() == 1 &&
                 Math.Abs(Get(Register.Length).AsDouble() * 304.8 - part.Mount) < .001 &&
                 Math.Abs(Get(Register.Weight).AsDouble() * 1000 - part.Stock.Grams) < .001 &&
                 Math.Abs(Get(Register.Blank).AsDouble() * 304.8 - part.Stock.Length) < .001 &&
@@ -244,14 +239,15 @@ internal static class CutEngine
                 Get(Register.Cut).AsInteger() == (part.Waste > Planner.Epsilon ? 1 : 0) &&
                 Get(Register.Steel).AsString() == (s.Steel == 316 ? "AISI 316L" : "AISI 304") &&
                 Math.Abs(Get(Register.Diameter).AsDouble() * 304.8 - s.Diameter) < .001 &&
-                Get(Register.Status).AsString() == (row.Pending ? Register.Pending : "Проверено при нарезке") &&
+                Get(Register.Status).AsString() == "Проверено при нарезке" &&
+                Math.Abs(p.GetParameters(Register.Linear).Single().AsDouble() * 304.8 - part.Stock.Length) < .001 &&
                 Get(Register.Audit).AsString() == Register.Stamp(p), "Неверные данные для ведомости • " + p.Id);
             foreach (int side in new[] { 0, 1 })
             {
-                XYZ point = s.Point(side == 0 ? spans[i].Start : spans[i].End);
+                XYZ point = s.Point(side == 0 ? layout.Interval(i).Start : layout.Interval(i).End);
                 var port = PortAt(p, point);
                 var refs = Neighbours(port);
-                if (i + side > 0 && i + side < spans.Length)
+                if (i + side > 0 && i + side < layout.Parts.Length)
                 {
                     Check(port.IsConnected && refs.Length == 1 && refs[0].Owner.Id == row.Sockets[i + side - 1],
                         "Разрыв у раструба • " + p.Id);
@@ -281,13 +277,12 @@ internal static class CutEngine
                 "Неверная вставка, основание или ориентация • " + socket.Id);
             var ports = Ports(socket, s);
             Check(ports.Length == 2, "Изменилось число портов.");
-            total += ports[0].Origin.DistanceTo(ports[1].Origin);
             for (int k = 0; k < 2; k++)
             {
                 var port = ports[k];
                 Check(port.IsConnected && Neighbours(port).Single().Owner.Id == row.Segments[j + k] &&
                     port.Shape == ConnectorProfileType.Round && Math.Abs(port.Radius * 609.6 - s.Diameter) < .001 &&
-                    Close(port.Origin, center + s.U * ((k == 0 ? row.Left : row.Right) / 304.8)) &&
+                    Close(port.Origin, center) &&
                     Close(port.CoordinateSystem.BasisZ, k == 0 ? -s.U : s.U), "Подключение раструба • " + socket.Id);
             }
         }

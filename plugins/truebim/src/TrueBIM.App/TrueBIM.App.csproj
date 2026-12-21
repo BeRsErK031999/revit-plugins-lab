@@ -68,6 +68,13 @@
       Text="RevitAPIUI.dll was not found for Revit $(RevitVersion) at '$(RevitApiRoot)\RevitAPIUI.dll'." />
   </Target>
 
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48' and '$(RevitVersion)' == '2021'">
+    <Reference Include="AdWindows">
+      <HintPath>$(RevitApiRoot)\AdWindows.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
     <Reference Include="RevitAPI">
       <HintPath>$(RevitApiRoot)\RevitAPI.dll</HintPath>

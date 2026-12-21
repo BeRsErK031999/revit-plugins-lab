@@ -15,6 +15,13 @@ namespace TrueBIM.LocalTests;
 [Transaction(TransactionMode.Manual)]
 public sealed class CheckR11 : IExternalCommand
 {
+    private sealed class Reload : IFamilyLoadOptions
+    {
+        public bool OnFamilyFound(bool used, out bool overwrite) { overwrite = true; return true; }
+        public bool OnSharedFamilyFound(Family shared, bool used, out FamilySource source, out bool overwrite)
+        { source = FamilySource.Family; overwrite = true; return true; }
+    }
+
     private string root = "";
     private string report = "";
     private string socket = "";
@@ -108,8 +115,7 @@ public sealed class CheckR11 : IExternalCommand
                     Log("Без семейства", sample.Id, "Пропуск до загрузки", missing.Problem, missing.Problem.Contains(SocketFactory.Name));
                     missingFamily.RollBack();
                 }
-                if (current == null)
-                    Edit(d, () => { if (!d.LoadFamily(socket, out _)) throw new InvalidOperationException("Не загружено семейство."); });
+                Edit(d, () => { if (!d.LoadFamily(socket, new Reload(), out _) && current == null) throw new InvalidOperationException("Не загружено семейство."); });
                 Probe(d);
                 Edit(d, () =>
                 {
@@ -148,6 +154,12 @@ public sealed class CheckR11 : IExternalCommand
                 d.SaveAs(Path.Combine(root, "01 До нарезки.rvt"), new SaveAsOptions { Compact = true });
                 result = CutEngine.Apply(d, list);
                 Review(d, result, "В модели");
+                Edit(d, () =>
+                {
+                    Schedules.Create(d, ScheduleKind.Pipes, Schedules.Pipes);
+                    Schedules.Create(d, ScheduleKind.Installation, Schedules.Install);
+                    Schedules.Create(d, ScheduleKind.Elbows, Schedules.Elbows);
+                });
                 d.SaveAs(Path.Combine(root, "02 После нарезки.rvt"), new SaveAsOptions { Compact = true });
             }
             finally { d.Close(false); }
@@ -170,14 +182,26 @@ public sealed class CheckR11 : IExternalCommand
                     opt.SetViewsAndSheets(new List<ElementId> { v.Id });
                     reopened.ExportImage(opt);
                 }
-                foreach (var schedule in All<ViewSchedule>(reopened).Where(v => v.Name == Register.Install || v.Name == Register.Purchase))
+                var schedules = All<ViewSchedule>(reopened).Where(v => v.Name == Schedules.Install ||
+                    v.Name == Schedules.Pipes || v.Name == Schedules.Elbows).ToArray();
+                Log("Спецификации", "—", "3", schedules.Length.ToString(), schedules.Length == 3);
+                foreach (var schedule in schedules)
                 {
                     schedule.RefreshData();
                     var data = schedule.GetTableData().GetSectionData(SectionType.Body);
                     var lines = Enumerable.Range(data.FirstRowNumber, data.NumberOfRows)
                         .Select(i => string.Join(";", Enumerable.Range(data.FirstColumnNumber, data.NumberOfColumns)
                             .Select(j => schedule.GetCellText(SectionType.Body, i, j)))).ToList();
-                    Log(schedule.Name, schedule.Id, "Артикул Р11.050.075 С", lines.Count + " строк", lines.Any(l => l.Contains("Р11.050.075 С")));
+                    string test = schedule.Name == Schedules.Elbows ? "Р20." : "Р11.050.075 С";
+                    Log(schedule.Name, schedule.Id, "Артикул " + test, lines.Count + " строк",
+                        lines.Any(l => l.Contains(test)) && lines.Any(l => l.Contains("Количество")));
+                    if (schedule.Name != Schedules.Install)
+                    {
+                        int expected = schedule.Name == Schedules.Pipes ? result.Sum(r => r.Segments.Count) : 1;
+                        int amount = lines.Where(l => l.StartsWith("Р11.") || l.StartsWith("Р20."))
+                            .Sum(l => int.Parse(l.Split(';')[4]));
+                        Log("Количество • " + schedule.Name, schedule.Id, expected.ToString(), amount.ToString(), expected == amount);
+                    }
                     File.WriteAllLines(Path.Combine(root, schedule.Name + ".csv"), lines, new UTF8Encoding(true));
                 }
             }
@@ -252,7 +276,7 @@ public sealed class CheckR11 : IExternalCommand
         var max = coords.Max(x => x.CrossProduct(XYZ.BasisX).GetLength()) * 2;
         double gap = coords.Where(x => x.X >= -.00001).Min(x => x.CrossProduct(XYZ.BasisX).GetLength()) - 37.5;
         Log("Один узел Ø75", f.Id, "Два тела, D1 87, зазор положительный",
-            $"Тел {solids.Length}, D1 {max:F4}, зазор {gap:F4}, порты {result.Left:F4} / {result.Right:F4}",
+            $"Тел {solids.Length}, D1 {max:F4}, зазор {gap:F4}, порты в плоскости стыка",
             solids.Length == 2 && Math.Abs(max - 87) < .001 && gap > 0);
         trial.RollBack();
     }

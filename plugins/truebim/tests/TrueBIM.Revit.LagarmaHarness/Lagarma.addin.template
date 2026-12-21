@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <RevitAddIns>
-  <AddIn Type="Command">
+  <AddIn Type="Application">
+    <Name>ЛАГАРМА Р11 и Р20</Name>
     <Assembly>__DLL__</Assembly>
     <AddInId>8e363e64-0a91-476e-a169-ab98d05e9051</AddInId>
-    <FullClassName>TrueBIM.App.Commands.LagarmaCommand</FullClassName>
-    <Text>ЛАГАРМА — Нарезать трубы</Text>
-    <Description>Проверочная команда для системных труб Revit 2021</Description>
+    <FullClassName>TrueBIM.LocalTests.LocalApplication</FullClassName>
     <VendorId>TRBM</VendorId>
     <VendorDescription>TrueBIM</VendorDescription>
   </AddIn>

@@ -20,7 +20,6 @@ internal static class SocketFactory
     internal static string Metal(int steel) => steel == 316 ? "03Х17Н14М3 (AISI 316L)" : "08Х18Н10 (AISI 304)";
     internal static double Ft(double mm) => mm / 304.8;
     private static readonly XYZ X = XYZ.BasisX, Y = XYZ.BasisY, Z = XYZ.BasisZ;
-    private const double Neck = 4.2;
 
     internal static void Export(string resource, string path)
     {
@@ -126,9 +125,9 @@ internal static class SocketFactory
             var show = m.AddParameter("Показать Ø" + d, BuiltInParameterGroup.INVALID, ParameterType.YesNo, true);
             m.SetFormula(show, Diameter + " = " + d + " мм");
             // The profile is taken from the long P11, without its straight pipe or label.
-            var body = Revolve(doc, -Neck, r, -0.4, n + 1, t - 16, n + 1, t - 14.5, outer - 1, t - 13.2, outer,
+            var body = Revolve(doc, 0, n + 1, t - 16, n + 1, t - 14.5, outer - 1, t - 13.2, outer,
                 t - 6.2, outer, t - 4.9, outer - 1, t - 3.4, n + 1, t, n + 1, t, n, t - 4.2, n, t - 5.8, outer - 1.6,
-                t - 6.8, outer - 1, t - 12.6, outer - 1, t - 13.6, outer - 1.6, t - 15.2, n, 0, n, -Neck, r - 1);
+                t - 6.8, outer - 1, t - 12.6, outer - 1, t - 13.6, outer - 1.6, t - 15.2, n, 0, n);
             var ring = Revolve(doc, t - 13.3, n + 1, t - 12.2, outer - 1, t - 7.2, outer - 1, t - 6.1, n + 1,
                 t - 6.1, n, t - 7.4, r + .05, t - 9, r + 1, t - 10.4, r + .05, t - 12.2, r + .05, t - 13.3, n);
             m.AssociateElementParameterToFamilyParameter(body.get_Parameter(BuiltInParameter.MATERIAL_ID_PARAM), steel);
@@ -150,8 +149,9 @@ internal static class SocketFactory
         doc.Regenerate();
         var dim = doc.FamilyCreate.NewLinearDimension(plane, Line.CreateBound(Y * Ft(92), X * Ft(50) + Y * Ft(92)), refs);
         dim.FamilyLabel = m.get_Parameter("Длина раструба");
-        var first = Port(doc, -X, Neck, diam, BasePort);
-        var second = Port(doc, X, 0, diam, MouthPort);
+        // Both ends are on the joint plane. A gap here is subtracted from Revit’s Length.
+        var first = Port(doc, -X, diam, BasePort);
+        var second = Port(doc, X, diam, MouthPort);
         first.SetLinkedConnectorElement(second);
         doc.Regenerate();
     }
@@ -176,7 +176,7 @@ internal static class SocketFactory
             new Frame(XYZ.Zero, Z, -Y, X), new[] { loop }, 0, Math.PI * 2));
     }
 
-    private static ConnectorElement Port(Document doc, XYZ axis, double distance, FamilyParameter diameter, string label)
+    private static ConnectorElement Port(Document doc, XYZ axis, FamilyParameter diameter, string label)
     {
         var circle = new CurveArray();
         circle.Append(Arc.Create(XYZ.Zero, Ft(3), 0, Math.PI, Y, Z));
@@ -185,8 +185,8 @@ internal static class SocketFactory
         loops.Append(circle);
         var sk = SketchPlane.Create(doc, Plane.CreateByNormalAndOrigin(axis, XYZ.Zero));
         var host = doc.FamilyCreate.NewExtrusion(true, loops, sk, Ft(6));
-        host.StartOffset = Ft(distance - 6);
-        host.EndOffset = Ft(distance);
+        host.StartOffset = Ft(-6);
+        host.EndOffset = 0;
         host.get_Parameter(BuiltInParameter.IS_VISIBLE_PARAM).Set(0);
         doc.Regenerate();
         var face = host.get_Geometry(new Options { ComputeReferences = true }).OfType<Solid>()

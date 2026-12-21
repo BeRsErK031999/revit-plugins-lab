@@ -46,6 +46,9 @@ public sealed class App : IExternalApplication
             }
         }
 
+#if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
+        Modules.Lagarma.LagarmaRibbon.Register(application, TabName);
+#endif
         RegisterFamilyManagerPane(application);
         // Revit can still replace the tab headers during startup, including on the home screen.
         application.Idling += OnFirstIdle;
@@ -63,6 +66,9 @@ public sealed class App : IExternalApplication
         SelectionBoxRequest.CancelPending();
         application.ViewActivated -= OnViewActivated;
         TabLogo.Detach();
+#if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
+        Modules.Lagarma.LagarmaRibbon.Unregister(application);
+#endif
         ScheduleActiveViewTracker.Clear();
         NetFrameworkAssemblyResolver.Unregister();
 

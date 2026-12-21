@@ -100,6 +100,7 @@ internal sealed class Section
             throw new InvalidOperationException(old == Original ? "Уже нарезано • " + key + ". Повторов нет." :
                 "Участок " + key + " изменён. Автозамена отключена.\nБыло " + old + "\nСейчас " + Original);
         }
+        Register.CheckCompatibility(p);
         foreach (var name in Register.Fields)
         {
             var same = p.GetParameters(name);
@@ -107,7 +108,7 @@ internal sealed class Section
         }
         foreach (Parameter v in p.Parameters)
         {
-            if (v.IsReadOnly || !v.HasValue || v.StorageType == StorageType.None) continue;
+            if (v.Definition.Name == Register.Linear || v.IsReadOnly || !v.HasValue || v.StorageType == StorageType.None) continue;
             if (v.IsShared && Register.Fields.Any(name => Register.Ids[name] == v.GUID)) continue;
             if (v.Id.IntegerValue < 0 && v.Id.IntegerValue != (int)BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS) continue;
             object? value = ReadValue(v);

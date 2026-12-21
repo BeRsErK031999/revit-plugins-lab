@@ -56,20 +56,8 @@ internal sealed class Layout
             throw new InvalidOperationException("Не совпадает сумма монтажных длин.");
     }
 
-    // Offsets are signed along the chosen counting axis, not the flow axis.
-    internal (double Start, double End)[] Intervals(double left, double right)
-    {
-        if (right < left) throw new ArgumentException("Обратный порядок портов.");
-        var spans = new (double Start, double End)[Parts.Length];
-        for (int i = 0; i < spans.Length; i++)
-        {
-            double a = i == 0 ? 0 : Stations[i - 1] + right;
-            double b = i == Stations.Length ? Length : Stations[i] + left;
-            if (!(b > a)) throw new InvalidOperationException("Порты перекрывают отрезок.");
-            spans[i] = (a, b);
-        }
-        return spans;
-    }
+    internal (double Start, double End) Interval(int i) =>
+        (i == 0 ? 0 : Stations[i - 1], i == Stations.Length ? Length : Stations[i]);
 }
 
 internal static class Planner
