@@ -99,6 +99,9 @@
 
   <ItemGroup>
     <EmbeddedResource Include="UI/truebim-shift.png" LogicalName="TrueBIM.TabLogo.png" />
+    <EmbeddedResource Include="../../standards/common/*.json" LogicalName="TrueBIM.Groups.common.%(Filename)" />
+    <EmbeddedResource Include="../../standards/experimental/*.json" LogicalName="TrueBIM.Groups.experimental.%(Filename)" />
+    <EmbeddedResource Include="../../standards/project/*.json" LogicalName="TrueBIM.Groups.project.%(Filename)" />
     <Compile Include="../TrueBIM.UpdateShared/*.cs" Link="Modules/Updates/Shared/%(Filename)%(Extension)" />
     <Using Remove="System.Drawing" />
     <Using Remove="System.Windows.Forms" />

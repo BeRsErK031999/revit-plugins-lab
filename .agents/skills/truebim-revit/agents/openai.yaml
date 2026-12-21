@@ -1,0 +1,4 @@
+interface:
+  display_name: "TrueBIM для Revit"
+  short_description: "Разработка новых команд по стандартам TrueBIM"
+  default_prompt: "Используй $truebim-revit для новой команды Revit. Найди аналоги и проверь требования к модели до написания кода."
