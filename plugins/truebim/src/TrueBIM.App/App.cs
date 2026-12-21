@@ -30,10 +30,10 @@ public sealed class App : IExternalApplication
             // Revit throws if the tab already exists.
         }
 
-        foreach (TrueBimRibbonPanelDefinition definition in TrueBimRibbon.Panels)
+        foreach (TrueBimRibbonPanelDefinition definition in RibbonGroups.VisiblePanels())
         {
             RibbonPanel panel = application.CreateRibbonPanel(TabName, definition.Name);
-            if (definition.IsStacked)
+            if (definition.IsStacked && definition.Buttons.Count > 1)
             {
                 AddStackedButtons(panel, definition.Buttons);
             }

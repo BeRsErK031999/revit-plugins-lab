@@ -83,6 +83,7 @@ AppPublisher={#Publisher}
 DefaultDirName={userappdata}\TrueBIM
 UsePreviousAppDir=no
 UsePreviousSetupType=no
+UsePreviousTasks=yes
 DefaultGroupName=TrueBIM
 OutputDir=..\..\..\dist\installer
 OutputBaseFilename=TrueBIM-Setup
@@ -136,6 +137,14 @@ Name: "revit2026"; Description: "Revit 2026"; Types: full
 #ifndef ExcludeRevit2027
 Name: "revit2027"; Description: "Revit 2027"; Types: full
 #endif
+
+[Tasks]
+Name: "common"; Description: "Общие — для работы с действующими шаблонами"; GroupDescription: "Показывать на ленте новые команды TrueBIM"
+Name: "experimental"; Description: "Экспериментальные — требуют изменений шаблона или правил работы"; GroupDescription: "Показывать на ленте новые команды TrueBIM"; Flags: unchecked
+Name: "project"; Description: "Проектные — для отдельных проектов"; GroupDescription: "Показывать на ленте новые команды TrueBIM"; Flags: unchecked
+
+[Registry]
+Root: HKCU; Subkey: "Software\TrueBIM\Ribbon"; ValueType: string; ValueName: "CommandGroups"; ValueData: "{code:SelectedCommandGroups}"; Flags: uninsdeletevalue; Check: not WizardSilent
 
 [Files]
 #ifndef ExcludeRevit2019
@@ -290,6 +299,14 @@ Type: dirifempty; Name: "{app}"
 
 [Code]
 #include "InstallFileAccess.iss"
+
+function SelectedCommandGroups(Param: String): String;
+begin
+  Result := '';
+  if WizardIsTaskSelected('common') then Result := Result + 'common,';
+  if WizardIsTaskSelected('experimental') then Result := Result + 'experimental,';
+  if WizardIsTaskSelected('project') then Result := Result + 'project,';
+end;
 
 function IsPackagedYear(Year: String): Boolean;
 begin

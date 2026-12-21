@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RevitYear Condition="'$(RevitYear)' == ''">2021</RevitYear>
+    <TargetFramework Condition="$(RevitYear) &lt; 2025">net48</TargetFramework>
+    <TargetFramework Condition="$(RevitYear) &gt;= 2025">net8.0-windows</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>TrueBIM.RevitSurvey</AssemblyName>
+    <RevitRoot>$(ProgramFiles)\Autodesk\Revit $(RevitYear)</RevitRoot>
+    <DefineConstants Condition="$(RevitYear) &gt;= 2024">$(DefineConstants);LONG_IDS</DefineConstants>
+    <DefineConstants Condition="$(RevitYear) &gt;= 2022">$(DefineConstants);DATA_TYPES</DefineConstants>
+    <OutputPath>bin\$(Configuration)\$(RevitYear)\</OutputPath>
+    <IntermediateOutputPath>obj\$(Configuration)\$(RevitYear)\</IntermediateOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="RevitAPI" HintPath="$(RevitRoot)\RevitAPI.dll" Private="false" />
+    <Reference Include="RevitAPIUI" HintPath="$(RevitRoot)\RevitAPIUI.dll" Private="false" />
+    <Reference Include="System.Web.Extensions" Condition="'$(TargetFramework)' == 'net48'" />
+  </ItemGroup>
+</Project>

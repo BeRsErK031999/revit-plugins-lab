@@ -20,6 +20,8 @@
 
 ## Где делать плагин
 
+Для новых возможностей TrueBIM применяй [порядок разработки с Codex](.agents/skills/truebim-revit/SKILL.md). [Группы и подключение кнопки](.agents/skills/truebim-revit/references/command.md) относятся только к новым командам. Внутренние документы, выгрузки и рабочие решения остаются за пределами публичного репозитория.
+
 | Задача | Куда смотреть |
 | --- | --- |
 | Команда или модуль TrueBIM | [Устройство модулей](plugins/truebim/docs/module-architecture.md), [существующий модуль «Свернуть ВРС»](plugins/truebim/modules/schedule-column-collapse/README.md), [версии Revit и сборка](plugins/truebim/README.md) |
