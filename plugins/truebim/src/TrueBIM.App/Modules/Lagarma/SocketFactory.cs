@@ -41,11 +41,11 @@ internal static class SocketFactory
         {
             Export("Shared.txt", shared);
             Export("LG_P11.csv", table);
-            app.SharedParametersFilename = shared;
-            var group = app.OpenSharedParameterFile().Groups.get_Item("ЛАГАРМА");
             var doc = app.NewFamilyDocument(template);
             try
             {
+                app.SharedParametersFilename = shared;
+                var group = app.OpenSharedParameterFile().Groups.get_Item("ЛАГАРМА");
                 using var tx = new Transaction(doc, Name);
                 tx.Start();
                 Make(doc, group, table);
@@ -86,7 +86,12 @@ internal static class SocketFactory
         var steel = m.AddParameter("Сталь корпуса", BuiltInParameterGroup.PG_MATERIALS, ParameterType.Material, false);
         FamilyParameter Add(string key, bool instance, BuiltInParameterGroup section, string? expression = null)
         {
-            var p = m.AddParameter((ExternalDefinition)group.Definitions.get_Item(key), section, instance);
+            FamilyParameter p;
+            try { p = m.AddParameter((ExternalDefinition)group.Definitions.get_Item(key), section, instance); }
+            catch (Autodesk.Revit.Exceptions.InvalidOperationException ex)
+            {
+                throw new InvalidOperationException("Не создан общий параметр «" + key + "». " + ex.Message, ex);
+            }
             if (expression != null) m.SetFormula(p, expression);
             return p;
         }

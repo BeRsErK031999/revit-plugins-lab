@@ -114,4 +114,29 @@ public class PlannerTests
                     Assert.True(piece.Stock.Grams > 0);
                 }
     }
+
+    [Theory]
+    [InlineData(149.9, 150)]
+    [InlineData(150, 150)]
+    [InlineData(150.001, 250)]
+    [InlineData(370, 500)]
+    [InlineData(500.001, 750)]
+    [InlineData(800, 1000)]
+    [InlineData(3000, 3000)]
+    public void OrderUsesFirstSufficientBlank(double mount, int blank)
+    {
+        var item = Planner.ForOrder(mount, 75, 316)!;
+        Assert.Equal(blank, item.Stock.Length);
+        Assert.Equal(blank - mount, item.Waste, 7);
+        Assert.Equal(mount, item.Mount);
+    }
+
+    [Fact]
+    public void InvalidSinglePiecesDoNotReceiveAnArticle()
+    {
+        Assert.Null(Planner.ForOrder(3000.01, 75, 316));
+        Assert.Null(Planner.ForOrder(500, 70, 316));
+        Assert.Null(Planner.ForOrder(0, 75, 304));
+        Assert.Null(Planner.ForOrder(double.NaN, 75, 304));
+    }
 }

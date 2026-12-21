@@ -41,10 +41,10 @@ internal sealed class Section
 
     private Section(ElementId id) { Id = id; }
 
-    internal static Section Inspect(Document d, ElementId id)
+    internal static Section Inspect(Document d, ElementId id, bool forOrder = false)
     {
         var s = new Section(id);
-        try { s.Read(d); }
+        try { s.Read(d, forOrder); }
         catch (Exception ex) { s.Issue = ex.Message; }
         s.Recalculate();
         return s;
@@ -58,7 +58,7 @@ internal sealed class Section
         if (!ok) throw new InvalidOperationException(error);
     }
 
-    private void Read(Document d)
+    private void Read(Document d, bool forOrder)
     {
         var element = d.GetElement(Id);
         if (element is RevitLinkInstance) throw new InvalidOperationException("Элемент связи. Откройте исходную модель.");
@@ -94,7 +94,7 @@ internal sealed class Section
             "Наружный диаметр или толщина стенки отличается от Р11.");
         var marker = p.get_Parameter(Register.Ids[Register.Created]);
         var old = p.get_Parameter(Register.Ids[Register.Audit])?.AsString();
-        if (marker?.AsInteger() == 1 || !string.IsNullOrEmpty(old))
+        if (!forOrder && (marker?.AsInteger() == 1 || !string.IsNullOrEmpty(old)))
         {
             string key = p.get_Parameter(Register.Ids[Register.Run])?.AsString() ?? "";
             throw new InvalidOperationException(old == Original ? "Уже нарезано • " + key + ". Повторов нет." :
@@ -126,7 +126,7 @@ internal sealed class Section
             OutsidePorts.Add(new Outside(end.Origin, refs.FirstOrDefault()));
             if (refs.Length == 1 && refs[0].Owner is FamilyInstance fi)
             {
-                Require(fi.Symbol.Family.Name != SocketFactory.Name, "Рядом уже установлен раструб " + fi.Id + ". Проверьте участок.");
+                Require(forOrder || fi.Symbol.Family.Name != SocketFactory.Name, "Рядом уже установлен раструб " + fi.Id + ". Проверьте участок.");
                 if (fi.Symbol.Family.Name == "ЛАГАРМА Р20 — Отвод")
                 {
                     Require(fi.LookupParameter("Каталожное исполнение")?.AsInteger() == 1, "Отвод Р20 вне каталога • " + fi.Id);

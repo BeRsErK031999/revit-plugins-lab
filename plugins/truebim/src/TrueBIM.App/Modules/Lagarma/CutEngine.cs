@@ -1,7 +1,6 @@
 #if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Plumbing;
-using Autodesk.Revit.DB.Structure;
 using Autodesk.Revit.DB.Mechanical;
 using System;
 using System.Collections.Generic;
@@ -27,7 +26,9 @@ internal static class CutEngine
     private static Pipe PipeAt(Document doc, ElementId id) => (Pipe)doc.GetElement(id);
     private static Line Axis(Pipe p) => (Line)((LocationCurve)p.Location).Curve;
     private static FamilyInstance Fitting(Document doc, ElementId id) => (FamilyInstance)doc.GetElement(id);
-    private static Connector PortAt(Pipe p, XYZ at) => Ends(p).Single(c => Close(c.Origin, at));
+    private static Connector PortAt(Pipe p, XYZ at) => Ends(p).SingleOrDefault(c => Close(c.Origin, at))
+        ?? throw new InvalidOperationException("Не найден торец " + p.Id + " в " + Section.Position(at) +
+            " • " + string.Join(" / ", Ends(p).Select(c => Section.Position(c.Origin))));
 
     internal sealed class ResultRow
     {
@@ -35,7 +36,8 @@ internal static class CutEngine
         internal readonly List<ElementId> Segments = new();
         internal readonly List<ElementId> Sockets = new();
         internal double Left, Right;
-        internal ResultRow(Section source) { Source = source; }
+        internal readonly bool Pending;
+        internal ResultRow(Section source, bool pending) { Source = source; Pending = pending; }
     }
 
     private sealed class StopOnError : IFailuresPreprocessor
@@ -50,7 +52,7 @@ internal static class CutEngine
         }
     }
 
-    internal static List<ResultRow> Apply(Document doc, IReadOnlyList<Section> sections)
+    internal static List<ResultRow> Apply(Document doc, IReadOnlyList<Section> sections, bool pending = false)
     {
         var rows = new List<ResultRow>();
         if (sections.Count == 0) return rows;
@@ -80,7 +82,7 @@ internal static class CutEngine
                     Register.Bind(doc);
                     foreach (var s in sections)
                     {
-                        try { rows.Add(Process(doc, s)); }
+                        try { rows.Add(Process(doc, s, pending)); }
                         catch (Exception ex) { throw new InvalidOperationException("Труба " + s.Id + " • " + ex.Message, ex); }
                     }
                     Register.Schedules(doc);
@@ -105,19 +107,30 @@ internal static class CutEngine
         }
     }
 
-    private static ResultRow Process(Document doc, Section s)
+    private static ResultRow Process(Document doc, Section s, bool pending)
     {
-        var row = new ResultRow(s);
+        var row = new ResultRow(s, pending);
         var plan = s.Layout!;
         row.Segments.Add(s.Id);
         // BreakCurve can keep either half under the original ID. Locate each station afresh.
         foreach (double station in plan.Stations.Reverse())
         {
             XYZ point = s.Point(station);
-            var target = row.Segments.Single(id => Axis(PipeAt(doc, id)).Distance(point) < Tol);
+            var target = row.Segments.SingleOrDefault(id => Axis(PipeAt(doc, id)).Distance(point) < Tol)
+                ?? throw new InvalidOperationException("Вне оси " + Section.Position(point) + " • " +
+                    string.Join(", ", row.Segments.Select(id => Axis(PipeAt(doc, id)).Distance(point) * 304.8)));
             var added = PlumbingUtils.BreakCurve(doc, target, point);
             Check(added != ElementId.InvalidElementId, "Revit не смог разделить трубу.");
             row.Segments.Add(added);
+            doc.Regenerate();
+            // The disconnected half can lose its type before the next break.
+            foreach (var id in new[] { target, added })
+            {
+                var half = PipeAt(doc, id);
+                if (half.get_Parameter(BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM).AsElementId() == ElementId.InvalidElementId
+                    && s.SystemType != ElementId.InvalidElementId)
+                    half.SetSystemType(s.SystemType);
+            }
             doc.Regenerate();
         }
         double Mid(ElementId id) => Axis(PipeAt(doc, id)).Evaluate(.5, true).DotProduct(s.U);
@@ -125,7 +138,8 @@ internal static class CutEngine
 
         foreach (double station in plan.Stations)
         {
-            var fit = Place(doc, s, s.Point(station));
+            int j = row.Sockets.Count;
+            var fit = Place(doc, s, s.Point(station), row.Segments[j], row.Segments[j + 1]);
             var cc = Ports(fit, s);
             Check(cc.Length == 2, "Требуется два порта.");
             var offset = cc.Select(c => 304.8 * (c.Origin - s.Point(station)).DotProduct(s.U)).ToArray();
@@ -134,32 +148,6 @@ internal static class CutEngine
                 offset[1] - offset[0] > .001 && offset[0] <= .001 && offset[1] >= -.001,
                 "Несогласованные смещения портов.");
             row.Sockets.Add(fit.Id);
-        }
-
-        // Port coordinates come from the placed symbol. This is the only trim.
-        var spans = plan.Intervals(row.Left, row.Right);
-        for (int i = 0; i < spans.Length; i++)
-        {
-            var pipe = PipeAt(doc, row.Segments[i]);
-            var line = Axis(pipe);
-            var a = s.Point(spans[i].Start);
-            var b = s.Point(spans[i].End);
-            Check(a.DistanceTo(b) > doc.Application.ShortCurveTolerance, "Слишком короткий отрезок.");
-            if (line.Direction.DotProduct(s.U) < 0) (a, b) = (b, a);
-            if (!Close(line.GetEndPoint(0), a) || !Close(line.GetEndPoint(1), b))
-                ((LocationCurve)pipe.Location).Curve = Line.CreateBound(a, b);
-        }
-        doc.Regenerate();
-        for (int j = 0; j < row.Sockets.Count; j++)
-        {
-            for (int side = 0; side < 2; side++)
-            {
-                var socket = Ports(Fitting(doc, row.Sockets[j]), s)[side];
-                var end = PortAt(PipeAt(doc, row.Segments[j + side]), socket.Origin);
-                Check(!socket.IsConnected && !end.IsConnected, "Стык уже занят.");
-                end.ConnectTo(socket);
-                doc.Regenerate();
-            }
 #if LAGARMA_QA
             if (FailSecond && j == 1) throw new InvalidOperationException("QA: отказ второго стыка");
 #endif
@@ -181,7 +169,7 @@ internal static class CutEngine
                     case ElementId id: v.Set(id); break;
                 }
             }
-            Register.Mark(p, s, i, plan.Parts[i]);
+            Register.Mark(p, s, i, plan.Parts[i], pending);
         }
         doc.Regenerate();
         Verify(doc, row);
@@ -191,36 +179,33 @@ internal static class CutEngine
     internal static bool FailSecond { get; set; }
 #endif
 
-    private static FamilyInstance Place(Document doc, Section s, XYZ station)
+    private static FamilyInstance Place(Document doc, Section s, XYZ station, ElementId left, ElementId right)
     {
-        var symbol = (FamilySymbol)doc.GetElement(s.SocketId!);
-        if (!symbol.IsActive) { symbol.Activate(); doc.Regenerate(); }
-        var instance = doc.Create.NewFamilyInstance(station, symbol, (Level)doc.GetElement(s.LevelId), StructuralType.NonStructural);
-        doc.Regenerate();
-        Check(instance.MEPModel is MechanicalFitting fitting && fitting.PartType == PartType.Union &&
-                symbol.get_Parameter(Register.Ids["Материал"])?.AsString() == SocketFactory.Metal(s.Steel),
-                "Проверьте тип соединения и сталь раструба.");
-        var diameter = instance.LookupParameter(SocketFactory.Diameter);
-        Check(diameter != null && !diameter.IsReadOnly, "Недоступен диаметр раструба.");
-        diameter!.Set(s.Diameter / 304.8);
-        doc.Regenerate();
-        var transform = instance.GetTransform();
-        var from = transform.BasisX;
+        var a = PipeAt(doc, s.MouthAlongCount ? left : right);
+        var b = PipeAt(doc, s.MouthAlongCount ? right : left);
+        var routing = a.PipeType.RoutingPreferenceManager;
+        const RoutingPreferenceRuleGroupType group = RoutingPreferenceRuleGroupType.Unions;
+        var rule = new RoutingPreferenceRule(s.SocketId!, "ЛАГАРМА • только для нарезки");
+        rule.AddCriterion(new PrimarySizeCriterion(50 / 304.8, 110 / 304.8));
+        bool temporary = routing.GetNumberOfRules(group) == 0 || routing.GetRule(group, 0).MEPPartId != s.SocketId;
+        if (temporary) routing.AddRule(group, rule, 0);
+        FamilyInstance instance;
+        try
+        {
+            doc.Regenerate();
+            // The first connector determines which way the open socket faces.
+            // Revit trims both segments here. Verify the offsets without a second trim.
+            instance = doc.Create.NewUnionFitting(PortAt(b, station), PortAt(a, station));
+            doc.Regenerate();
+        }
+        finally { if (temporary) routing.RemoveRule(group, 0); }
+        var frame = instance.GetTransform();
         var to = s.MouthAlongCount ? s.U : -s.U;
-        double angle = from.AngleTo(to);
-        if (angle > 1e-10)
-        {
-            XYZ cross = from.CrossProduct(to);
-            XYZ rotation = cross.GetLength() < 1e-10 ? transform.BasisZ : cross.Normalize();
-            ElementTransformUtils.RotateElement(doc, instance.Id, Line.CreateBound(transform.Origin, transform.Origin + rotation), angle);
-            doc.Regenerate();
-        }
-        var delta = station - instance.GetTransform().Origin;
-        if (delta.GetLength() > Tol)
-        {
-            ElementTransformUtils.MoveElement(doc, instance.Id, delta);
-            doc.Regenerate();
-        }
+        Check(instance.MEPModel is MechanicalFitting fitting && fitting.PartType == PartType.Union &&
+            instance.Symbol.get_Parameter(Register.Ids["Материал"])?.AsString() == SocketFactory.Metal(s.Steel) &&
+            instance.Symbol.Id == s.SocketId && Close(frame.Origin, station) && Close(frame.BasisX, to),
+            "Неверная вставка " + instance.Symbol.Family.Name + " " + instance.Symbol.Name +
+            " • " + Section.Position(frame.Origin - station) + " • " + frame.BasisX + " вместо " + to);
         return instance;
     }
 
@@ -239,7 +224,9 @@ internal static class CutEngine
             Check(p.GetTypeId() == s.TypeId && p.PipeSegment.Id == s.SegmentId &&
                 p.get_Parameter(BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM).AsElementId() == s.SystemType &&
                 Math.Abs(p.Diameter * 304.8 - s.Diameter) < .001 && p.ReferenceLevel.Id == s.LevelId,
-                "Изменились тип, уровень, сегмент, диаметр или система • " + p.Id);
+                $"Труба {p.Id}. Тип {p.GetTypeId()}/{s.TypeId}, уровень {p.ReferenceLevel.Id}/{s.LevelId}, " +
+                $"сегмент {p.PipeSegment.Id}/{s.SegmentId}, Ø{p.Diameter * 304.8}/{s.Diameter}, " +
+                $"система {p.get_Parameter(BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM).AsElementId()}/{s.SystemType}");
             Check(Ends(p).Length == 2 && Math.Abs(curve.Direction.DotProduct(s.U)) > 1 - 1e-10, "Изменился уклон • " + p.Id);
             foreach (var field in s.Values)
             {
@@ -249,7 +236,7 @@ internal static class CutEngine
             var part = layout.Parts[i];
             Parameter Get(string key) => p.get_Parameter(Register.Ids[key]);
             Check(Get(Register.Code).AsString() == part.Stock.Code && Get(Register.Run).AsString() == s.Key &&
-                Get(Register.No).AsInteger() == i + 1 && Get(Register.Created).AsInteger() == 1 &&
+                Get(Register.No).AsInteger() == i + 1 && Get(Register.Created).AsInteger() == (row.Pending ? 0 : 1) &&
                 Math.Abs(Get(Register.Length).AsDouble() * 304.8 - part.Mount) < .001 &&
                 Math.Abs(Get(Register.Weight).AsDouble() * 1000 - part.Stock.Grams) < .001 &&
                 Math.Abs(Get(Register.Blank).AsDouble() * 304.8 - part.Stock.Length) < .001 &&
@@ -257,7 +244,7 @@ internal static class CutEngine
                 Get(Register.Cut).AsInteger() == (part.Waste > Planner.Epsilon ? 1 : 0) &&
                 Get(Register.Steel).AsString() == (s.Steel == 316 ? "AISI 316L" : "AISI 304") &&
                 Math.Abs(Get(Register.Diameter).AsDouble() * 304.8 - s.Diameter) < .001 &&
-                Get(Register.Status).AsString() == "Проверено при нарезке" &&
+                Get(Register.Status).AsString() == (row.Pending ? Register.Pending : "Проверено при нарезке") &&
                 Get(Register.Audit).AsString() == Register.Stamp(p), "Неверные данные для ведомости • " + p.Id);
             foreach (int side in new[] { 0, 1 })
             {

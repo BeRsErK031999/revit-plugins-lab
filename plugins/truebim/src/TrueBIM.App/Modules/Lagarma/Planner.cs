@@ -105,6 +105,13 @@ internal static class Planner
         return result;
     }
 
+    internal static Piece? ForOrder(double mount, int diameter, int steel)
+    {
+        if (!(mount > 0) || mount > 3000 + Epsilon) return null;
+        int length = Lengths.Last(n => n >= mount - Epsilon);
+        return Catalog.TryGetValue((diameter, steel, length), out var stock) ? new Piece(stock, mount) : null;
+    }
+
     internal static Layout? Solve(double length, int diameter, int steel, Mode mode, double minimum = 150)
     {
         if (!(length > 0 && length <= 32000000) || !(minimum > 0 && minimum <= 3000)
@@ -134,16 +141,7 @@ internal static class Planner
             waste = 0;
         }
 
-        bool PreferWholePrefix(int candidate, int current)
-        {
-            while (candidate > 0 && current > 0 && head[candidate] == head[current])
-            {
-                candidate -= head[candidate] / 50;
-                current -= head[current] / 50;
-            }
-            return head[candidate] > head[current];
-        }
-
+        // On a tie the HTML calculator keeps the largest sum of whole parts.
         if (mode != Mode.Whole)
             for (int i = Math.Max(0, last - 60); i <= last; i++)
             {
@@ -157,7 +155,7 @@ internal static class Planner
                 int byCount = pieces.CompareTo(count);
                 int priority = mode == Mode.Waste ? byWaste : byCount;
                 if (priority == 0) priority = mode == Mode.Waste ? byCount : byWaste;
-                if (priority > 0 || priority == 0 && !PreferWholePrefix(i, chosen)) continue;
+                if (priority > 0 || priority == 0 && i <= chosen) continue;
                 chosen = i;
                 count = pieces;
                 cut = blank;

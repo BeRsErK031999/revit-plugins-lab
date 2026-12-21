@@ -41,12 +41,16 @@ internal static class Register
             .Select(x => string.Join("/", new[] { x.X, x.Y, x.Z }.Select(n => (304.8 * n).ToString("F3", CultureInfo.InvariantCulture))))
             .OrderBy(x => x, StringComparer.Ordinal);
         var ids = CutEngine.Ends(p).SelectMany(c => CutEngine.Neighbours(c))
-            .Select(c => c.Owner.Id.IntegerValue).OrderBy(n => n);
+            .Select(c => c.Owner.Id.IntegerValue).OrderBy(n => n)
+            .Select(id => id.ToString(CultureInfo.InvariantCulture)).DefaultIfEmpty("—");
         return string.Join(" → ", ends) + " | " + p.GetTypeId() + " | " +
             (p.Diameter * 304.8).ToString("F3", CultureInfo.InvariantCulture) + " | " + string.Join(",", ids);
     }
 
-    internal static void Mark(Pipe p, Section s, int index, Piece item)
+    internal const string Pending = "Ожидает записи 01.02";
+
+    internal static void Mark(Pipe p, Section s, int index, Piece item, bool pending = false,
+        string? run = null, string? direction = null)
     {
         Parameter Get(string key)
         {
@@ -55,7 +59,7 @@ internal static class Register
                 throw new InvalidOperationException("Недоступен параметр " + key + " у " + p.Id);
             return value;
         }
-        Get(Run).Set(s.Key);
+        Get(Run).Set(run ?? s.Key);
         Get(No).Set(index + 1);
         Get(Diameter).Set(s.Diameter / 304.8);
         Get(Steel).Set(s.Steel == 316 ? "AISI 316L" : "AISI 304");
@@ -65,13 +69,15 @@ internal static class Register
         Get(Cut).Set(item.Waste > Planner.Epsilon ? 1 : 0);
         Get(Waste).Set(item.Waste / 304.8);
         Get(Weight).Set(item.Stock.Grams / 1000.0);
-        Get(Direction).Set(s.Layout!.Stations.Length == 0 ? "Без стыков" : s.MouthAlongCount ? "К концу" : "К началу");
-        Get(Status).Set("Проверено при нарезке");
-        Get(Created).Set(1);
+        Get(Direction).Set(direction ?? (s.Layout!.Stations.Length == 0 ? "Без стыков" : s.MouthAlongCount ? "К концу" : "К началу"));
+        Get(Status).Set(pending ? Pending : direction != null ? "Проверено при записи" : "Проверено при нарезке");
+        Get(Created).Set(pending ? 0 : 1);
         Get(Audit).Set(Stamp(p));
     }
 
-    internal static void Bind(Document doc)
+    internal const string Linear = "• Габарит • Линейная длина";
+
+    internal static void Bind(Document doc, bool addLinear = false)
     {
         var app = doc.Application;
         string original = app.SharedParametersFilename;
@@ -85,7 +91,7 @@ internal static class Register
             var pipe = Category.GetCategory(doc, BuiltInCategory.OST_PipeCurves);
             cats.Insert(pipe);
             var map = doc.ParameterBindings;
-            foreach (string key in Fields)
+            foreach (string key in addLinear ? Fields.Concat(new[] { Linear }) : Fields)
             {
                 var def = (ExternalDefinition)group.Definitions.get_Item(key);
                 var existing = SharedParameterElement.Lookup(doc, def.GUID);

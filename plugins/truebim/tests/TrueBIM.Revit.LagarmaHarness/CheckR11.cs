@@ -99,10 +99,33 @@ public sealed class CheckR11 : IExternalCommand
                 system = All<PipingSystemType>(d).First(v => v.Name.StartsWith("ЛАГАРМА")).Id;
                 Pipe sample = null!;
                 Edit(d, () => sample = Make(d, 75, 316, P(0, -2000), P(6370, -2000)));
-                var missing = Section.Inspect(d, sample.Id);
-                Log("Без семейства", sample.Id, "Пропуск до загрузки", missing.Problem, missing.Problem.Contains(SocketFactory.Name));
-                Edit(d, () => { if (!d.LoadFamily(socket, out _)) throw new InvalidOperationException("Не загружено семейство."); });
+                var current = All<Family>(d).FirstOrDefault(f => f.Name == SocketFactory.Name);
+                using (var missingFamily = new TransactionGroup(d, "Проверка без раструба"))
+                {
+                    missingFamily.Start();
+                    if (current != null) Edit(d, () => d.Delete(current.Id));
+                    var missing = Section.Inspect(d, sample.Id);
+                    Log("Без семейства", sample.Id, "Пропуск до загрузки", missing.Problem, missing.Problem.Contains(SocketFactory.Name));
+                    missingFamily.RollBack();
+                }
+                if (current == null)
+                    Edit(d, () => { if (!d.LoadFamily(socket, out _)) throw new InvalidOperationException("Не загружено семейство."); });
                 Probe(d);
+                Edit(d, () =>
+                {
+                    foreach (int kind in new[] { 304, 316 })
+                    {
+                        var name = SocketFactory.TypeName(kind);
+                        var type = All<PipeType>(d).Single(t => t.Name == "ЛАГАРМА • " + name);
+                        var fit = All<FamilySymbol>(d).Single(f => f.Family.Name == SocketFactory.Name && f.Name == name);
+                        var rule = new RoutingPreferenceRule(fit.Id, SocketFactory.Name);
+                        rule.AddCriterion(new PrimarySizeCriterion(Ft(50), Ft(110)));
+                        var mgr = type.RoutingPreferenceManager;
+                        if (mgr.GetNumberOfRules(RoutingPreferenceRuleGroupType.Unions) == 0)
+                            mgr.AddRule(RoutingPreferenceRuleGroupType.Unions, rule, 0);
+                        Log("Соединение", type.Id, name, fit.Name, mgr.GetRule(RoutingPreferenceRuleGroupType.Unions, 0).MEPPartId == fit.Id);
+                    }
+                });
                 var input = Plan(d, sample);
                 using (var group = new TransactionGroup(d, "Контроль отмены"))
                 {
@@ -246,8 +269,9 @@ public sealed class CheckR11 : IExternalCommand
     private void CheckUnchanged(Document d, Section s, string stage)
     {
         var p = (Pipe)d.GetElement(s.Id);
-        Log(stage, s.Id, "Исходная ось, нет раструбов и полей", Register.Stamp(p),
-            Register.Stamp(p) == s.Original && p.get_Parameter(Register.Ids[Register.Created]) == null &&
+        Log(stage, s.Id, "Исходная ось, нет раструбов и записи", Register.Stamp(p),
+            Register.Stamp(p) == s.Original && p.get_Parameter(Register.Ids[Register.Created])?.AsInteger() != 1 &&
+            string.IsNullOrEmpty(p.get_Parameter(Register.Ids[Register.Audit])?.AsString()) &&
             !All<FamilyInstance>(d).Any(x => x.Symbol.Family.Name == SocketFactory.Name));
     }
 
@@ -287,12 +311,15 @@ public sealed class CheckR11 : IExternalCommand
             {
                 pinned = Make(d, 75, 316, P(-8000, 0), P(-1000, 0)); pinned.Pinned = true;
                 unsupported = Make(d, 75, 316, P(-8000, 1000), P(-1000, 1000));
+                d.Regenerate();
+                unsupported.PipeSegment.AddSize(new MEPSize(Ft(100), Ft(98), Ft(100), true, true));
+                d.Regenerate();
                 unsupported.get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM).Set(Ft(100));
             });
             foreach (var p in new[] { pinned, unsupported })
             {
                 var error = Section.Inspect(d, p.Id).Problem;
-                Log("Защитный пропуск", p.Id, "Причина", error, error.Length > 0);
+                Log("Защитный пропуск", p.Id, "Причина", error, p.Id == pinned.Id ? error.Contains("закреплена") : error.Contains("Диаметр отсутствует") && Math.Abs(p.Diameter * 304.8 - 100) < .001);
             }
             skip.RollBack();
         }

@@ -1,0 +1,253 @@
+{
+  "Uuid": "139228aa-33ee-4c74-b80b-000000000001",
+  "IsCustomNode": false,
+  "Description": "Для 01.01 оставьте очередь. После ручного разделения выделите трубы и укажите выбор.",
+  "Name": "01.02 ЛАГАРМА Р11 — Запись длины",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [
+    {
+      "Id": "139228aa33ee4c74b80b000000000002",
+      "Name": "Трубы • очередь или выбор",
+      "Type": "string",
+      "Value": "очередь",
+      "Description": "Трубы • очередь или выбор"
+    },
+    {
+      "Id": "139228aa33ee4c74b80b000000000004",
+      "Name": "Действие • просмотр или выполнить",
+      "Type": "string",
+      "Value": "просмотр",
+      "Description": "Действие • просмотр или выполнить"
+    }
+  ],
+  "Outputs": [],
+  "Nodes": [
+    {
+      "ConcreteType": "CoreNodeModels.Input.StringInput, CoreNodeModels",
+      "Id": "139228aa33ee4c74b80b000000000002",
+      "NodeType": "StringInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "139228aa33ee4c74b80b000000000003",
+          "Name": "",
+          "Description": "String",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Трубы • очередь или выбор",
+      "InputValue": "очередь"
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.StringInput, CoreNodeModels",
+      "Id": "139228aa33ee4c74b80b000000000004",
+      "NodeType": "StringInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "139228aa33ee4c74b80b000000000005",
+          "Name": "",
+          "Description": "String",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Действие • просмотр или выполнить",
+      "InputValue": "просмотр"
+    },
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "NodeType": "PythonScriptNode",
+      "Code": "# -*- coding: utf-8 -*-\n# Revit 2021 / Dynamo 2.6. No external Python packages.\nimport clr\nclr.AddReference('RevitServices')\nclr.AddReference('DynamoRevitDS')\nfrom RevitServices.Persistence import DocumentManager\nfrom Dynamo.Applications import DynamoRevit\nfrom System import Array, Int32, Object, Boolean\nfrom System.IO import File, Path\nfrom System.Reflection import Assembly\n\ndef run(inputs):\n    stage = '01.02'\n    args = [unicode(x).strip().lower() for x in inputs]\n    if args[-1] not in [u'просмотр', u'выполнить']:\n        raise ValueError(u'Действие — просмотр или выполнить.')\n    app = DocumentManager.Instance.CurrentUIApplication\n    uidoc = app.ActiveUIDocument\n    path = DynamoRevit.RevitDynamoModel.CurrentWorkspace.FileName\n    library = Path.Combine(Path.GetDirectoryName(path), 'Lagarma.Dynamo2021.dll')\n    if not File.Exists(library):\n        raise IOError(u'Скопируйте оба графа и Lagarma.Dynamo2021.dll в одну локальную папку.')\n    ids = Array[Int32]([e.IntegerValue for e in uidoc.Selection.GetElementIds()])\n    engine = Assembly.Load(File.ReadAllBytes(library)).GetType('Lagarma.Dynamo.Workflow', True)\n    args = Array[Object]([uidoc.Document, ids, stage, u'|'.join(args[:-1]), args[-1] == u'выполнить'])\n    return list(engine.GetMethod('Run').Invoke(None, args))\n\ntry:\n    OUT = run(IN)\nexcept Exception as error:\n    cause = error\n    while getattr(cause, 'InnerException', None):\n        cause = cause.InnerException\n    OUT = [u'Остановка • ' + unicode(cause)]\n",
+      "VariableInputPorts": true,
+      "Id": "139228aa33ee4c74b80b000000000006",
+      "Inputs": [
+        {
+          "Id": "139228aa33ee4c74b80b00000000000a",
+          "Name": "IN[0]",
+          "Description": "Трубы • очередь или выбор",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "139228aa33ee4c74b80b00000000000b",
+          "Name": "IN[1]",
+          "Description": "Действие • просмотр или выполнить",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "139228aa33ee4c74b80b000000000009",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded IronPython script."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Watch, CoreNodeModels",
+      "NodeType": "ExtensionNode",
+      "Id": "139228aa33ee4c74b80b00000000000c",
+      "Inputs": [
+        {
+          "Id": "139228aa33ee4c74b80b00000000000d",
+          "Name": "",
+          "Description": "Node to evaluate.",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "139228aa33ee4c74b80b00000000000e",
+          "Name": "",
+          "Description": "Watch contents.",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Visualize the output of node."
+    }
+  ],
+  "Connectors": [
+    {
+      "Start": "139228aa33ee4c74b80b000000000003",
+      "End": "139228aa33ee4c74b80b00000000000a",
+      "Id": "139228aa33ee4c74b80b00000000000f"
+    },
+    {
+      "Start": "139228aa33ee4c74b80b000000000005",
+      "End": "139228aa33ee4c74b80b00000000000b",
+      "Id": "139228aa33ee4c74b80b000000000010"
+    },
+    {
+      "Start": "139228aa33ee4c74b80b000000000009",
+      "End": "139228aa33ee4c74b80b00000000000d",
+      "Id": "139228aa33ee4c74b80b000000000011"
+    }
+  ],
+  "Dependencies": [],
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "2.6.2.15705",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "Background Preview",
+      "EyeX": -17,
+      "EyeY": 24,
+      "EyeZ": 50,
+      "LookX": 12,
+      "LookY": -13,
+      "LookZ": -58,
+      "UpX": 0,
+      "UpY": 1,
+      "UpZ": 0
+    },
+    "NodeViews": [
+      {
+        "ShowGeometry": false,
+        "Name": "Трубы • очередь или выбор",
+        "Id": "139228aa33ee4c74b80b000000000002",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "X": 0,
+        "Y": 32
+      },
+      {
+        "ShowGeometry": false,
+        "Name": "Действие • просмотр или выполнить",
+        "Id": "139228aa33ee4c74b80b000000000004",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "X": 0,
+        "Y": 159
+      },
+      {
+        "ShowGeometry": false,
+        "Name": "Р11   /   Монтаж и закупка",
+        "Id": "139228aa33ee4c74b80b000000000006",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "X": 435,
+        "Y": 60
+      },
+      {
+        "ShowGeometry": false,
+        "Name": "Результат • Р11",
+        "Id": "139228aa33ee4c74b80b00000000000c",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": true,
+        "Excluded": false,
+        "X": 787,
+        "Y": 60
+      }
+    ],
+    "Annotations": [
+      {
+        "Id": "139228aa33ee4c74b80b000000000012",
+        "Title": "01.02 ЛАГАРМА Р11 — Запись длины   |   Revit 2021",
+        "Nodes": [],
+        "Left": 0,
+        "Top": -88,
+        "Width": 0,
+        "Height": 0,
+        "FontSize": 28,
+        "InitialTop": 0,
+        "InitialHeight": 0,
+        "TextblockHeight": 0,
+        "Background": "#FF97D7CD"
+      },
+      {
+        "Id": "139228aa33ee4c74b80b000000000013",
+        "Title": "Очередь — трубы после 01.01.\r\nВыбор — выделенные трубы после ручного разделения.\r\nЗапись не меняет геометрию.",
+        "Nodes": [],
+        "Left": 420,
+        "Top": 280,
+        "Width": 0,
+        "Height": 0,
+        "FontSize": 18,
+        "InitialTop": 0,
+        "InitialHeight": 0,
+        "TextblockHeight": 0,
+        "Background": "#FFC1D676"
+      }
+    ],
+    "X": 64,
+    "Y": 105,
+    "Zoom": 0.87
+  }
+}
