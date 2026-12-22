@@ -155,7 +155,30 @@ public sealed class PlanLayout(double paper)
         }
         var head = FindNear(centre, relative, false, Fits, 28, null, false);
         if (head == null && fine) head = FindNear(centre, relative, false, Fits, 30, null, false, true);
+        // A shelf can straddle a vertical grid even when the digits need
+        // only a fraction of a millimetre of sideways clearance. Keep the
+        // initial route as a fallback and recheck the full label and elbow.
+        if (fine && head is { } placed && ThroughDigits(placed))
+        {
+            double[] offsets = [0, -0.25, 0.25];
+            for (int step = 1; step <= 20; step++)
+            {
+                for (int side = -1; side <= 1; side += 2)
+                foreach (var dy in offsets)
+                {
+                    var p = placed.Shift(side * step * 0.1 * paper, dy * paper);
+                    if (ThroughDigits(p) || !Free(relative.Shift(p.X, p.Y).Expand(0.2 * paper)) || !Fits(p)) continue;
+                    return (p, ends[p]);
+                }
+            }
+        }
         return head.HasValue ? (head.Value, ends[head.Value]) : null;
+
+        bool ThroughDigits(PlanPoint p)
+        {
+            var digits = new PlanBox(p.X - 1.2 * paper, p.Y + 0.4 * paper, p.X + 1.2 * paper, p.Y + 3 * paper);
+            return grids.Any(g => g.Top - g.Bottom > g.Right - g.Left && g.Intersects(digits));
+        }
     }
 
     // A neighbouring shelf can use up the only route out of a busy shaft.

@@ -306,6 +306,28 @@ public sealed class PlanAnnotationLayoutTests
     }
 
     [Fact]
+    public void OpeningShelfKeepsTheDigitsBesideAVerticalGridWithoutLosingTheLeader()
+    {
+        var layout = new PlanLayout(1);
+        var hole = new PlanBox(-1, -1, 1, 1);
+        var label = new PlanBox(-2.5, -1.2, 2.5, 4.2);
+        layout.Obstacle(hole);
+        layout.Grid(new(0.52, -20, 0.68, 20));
+        var initial = layout.OpeningShelf(hole, label)!.Value;
+        var adjusted = layout.OpeningShelf(hole, label, fine: true)!.Value;
+        Assert.Equal(0, initial.Head.X);
+        Assert.InRange(adjusted.Head.X, -0.75, -0.68);
+        var box = label.Shift(adjusted.Head.X, adjusted.Head.Y);
+        Assert.True(layout.Free(box.Expand(0.2)));
+        Assert.NotNull(layout.ShelfBend(adjusted.End, adjusted.Head, box));
+
+        // A tight gap must keep a usable shelf even with an axis through it.
+        layout.Obstacle(new(-10, -20, -2.9, 20));
+        layout.Obstacle(new(2.9, -20, 10, 20));
+        Assert.Equal(initial, layout.OpeningShelf(hole, label, fine: true));
+    }
+
+    [Fact]
     public void HalfMillimetreSearchKeepsANumberInsideANarrowGap()
     {
         var layout = new PlanLayout(1);
