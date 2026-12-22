@@ -181,6 +181,24 @@ public sealed class PlanLayout(double paper)
         }
     }
 
+    // The standard three-digit label prints within 4 mm of its 5.1 mm
+    // reservation. Centre a vertical grid in the gap before the middle
+    // digit only if the text stays inside that same reservation. Moving
+    // the whole shelf here could block an adjacent opening's only route.
+    public double ThreeDigitOffset(PlanPoint head, PlanPoint end)
+    {
+        foreach (var grid in grids)
+        {
+            if (grid.Top - grid.Bottom <= grid.Right - grid.Left ||
+                grid.Bottom >= head.Y + 3 * paper || grid.Top <= head.Y + 0.4 * paper) continue;
+            var distance = head.X - (grid.Left + grid.Right) / 2;
+            if (distance <= 0 || distance >= 1.03 * paper) continue;
+            var dx = 1.03 * paper - distance;
+            if (dx <= 0.55 * paper && (head.X > end.X || head.X + dx < end.X)) return dx;
+        }
+        return 0;
+    }
+
     // A neighbouring shelf can use up the only route out of a busy shaft.
     // Try the blocked openings first on the next pass. Simulate only the
     // layout, without changing any elements or leaving occupied space behind.

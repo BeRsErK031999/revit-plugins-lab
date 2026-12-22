@@ -328,6 +328,21 @@ public sealed class PlanAnnotationLayoutTests
     }
 
     [Fact]
+    public void ThreeDigitsStayInsideTheReservedShelfWithoutReversingTheLeader()
+    {
+        var layout = new PlanLayout(1);
+        layout.Grid(new(-0.08, -10, 0.08, 10));
+        var head = new PlanPoint(0.5, 0);
+        var dx = layout.ThreeDigitOffset(head, new(3, -4));
+        Assert.Equal(0.53, dx, 6);
+        Assert.InRange(dx + 2, 0, 2.55);
+        Assert.Equal(0, layout.ThreeDigitOffset(head, new(0.7, -4)));
+        Assert.Equal(0, layout.ThreeDigitOffset(new(0.2, 0), new(3, -4)));
+        Assert.Equal(0, layout.ThreeDigitOffset(new(0.5, 12), new(3, -4)));
+        Assert.Equal(0, layout.ThreeDigitOffset(new(1.5, 0), new(3, -4)));
+    }
+
+    [Fact]
     public void HalfMillimetreSearchKeepsANumberInsideANarrowGap()
     {
         var layout = new PlanLayout(1);
