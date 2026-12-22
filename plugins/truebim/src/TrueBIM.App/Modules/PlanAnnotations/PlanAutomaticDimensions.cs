@@ -260,6 +260,7 @@ internal sealed partial class PlanDimensions
                     s.Station.Value < Math.Max(t.To.Value, t.Limit) - Tolerance))
                 .GroupBy(t => t.Side).OrderByDescending(g => g.Count()).FirstOrDefault();
             var stations = new List<Station> { l.Station, r.Station };
+            if (ties != null && CorridorBays(run, ties.Key, l.Station, r.Station)) continue;
             if (LayeredReturn(run, l.Station, r.Station, offset)) continue;
             if (ties != null) stations.AddRange(ties.SelectMany(t => new[] { t.From, t.To }));
             else

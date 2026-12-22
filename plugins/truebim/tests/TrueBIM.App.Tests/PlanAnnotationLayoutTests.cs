@@ -6,6 +6,140 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Theory]
+    [InlineData(1130, 4465, true)]
+    [InlineData(1130.5, 4464.5, true)]
+    [InlineData(1130.501, 4464.5, false)]
+    [InlineData(-12.5, 6907.5, true)]
+    [InlineData(-14, 6907.5, false)]
+    [InlineData(0, 4465, false)]
+    [InlineData(1130, 6900, false)]
+    [InlineData(1130, 4464, false)]
+    [InlineData(4465, 1130, false)]
+    public void SharedLiningMustBridgeTheGapOrCoverBothBoxes(double start, double end, bool expected) =>
+        Assert.Equal(expected, PlanLayout.JoinsBays(0, 1130 / 304.8, 4465 / 304.8, 6895 / 304.8,
+            start / 304.8, end / 304.8, 12.5 / 304.8));
+
+    [Fact]
+    public void TouchingOrOverlappingBaysDoNotDefineAClearSpan()
+    {
+        Assert.False(PlanLayout.JoinsBays(0, 2, 2, 5, 0, 5, 0.04));
+        Assert.False(PlanLayout.JoinsBays(0, 3, 2, 5, 0, 5, 0.04));
+        Assert.False(PlanLayout.JoinsBays(0, 2, 3, 5, 0, 5, 0));
+    }
+
+    [Theory]
+    [InlineData(4175, 6640, 6915, 6990, 17800, true)]
+    [InlineData(-6990, -6915, -6640, -4175, 0, true)]
+    [InlineData(4175, 6640, 6915, 6990, 9805, false)]
+    [InlineData(4175, 4175, 6915, 6990, 17800, false)]
+    [InlineData(4175, 6915, 6915, 6990, 17800, false)]
+    [InlineData(4175, 7000, 6915, 6990, 17800, false)]
+    [InlineData(4175, 6640, 6915, 6915, 17800, false)]
+    public void ShaftEndRequiresAnIntermediateFaceAndADistantFacade(double previous, double projection,
+        double edge, double back, double far, bool expected) =>
+        Assert.Equal(expected, PlanLayout.ShaftEndFits(previous, projection, edge, back, far));
+
+    [Fact]
+    public void CrossingAtTheEndOfAThroughRowKeepsTickAndLabelClear()
+    {
+        var layout = new PlanLayout(1);
+        layout.Dimension(new(0, -0.18, 30, 0.18), mainLine: true);
+        var nearEnd = new PlanBox(1.5, -8, 1.86, 8);
+        Assert.True(layout.CanDraw(nearEnd, through: true));
+        Assert.False(layout.CanDraw(nearEnd.Shift(-0.25, 0), through: true));
+        Assert.False(layout.CanDraw(nearEnd.Shift(27, 0), through: true));
+        layout.Reserve(new(1, 0, 3, 4));
+        Assert.False(layout.CanDraw(nearEnd, through: true));
+    }
+
+    [Fact]
+    public void TextClearsBothSolidPartsOfAPierButMayFitInsideTheOpening()
+    {
+        var layout = new PlanLayout(1);
+        layout.Boundary(new(10, 0), new(10, 5));
+        layout.Boundary(new(10, 12), new(10, 18));
+        Assert.False(layout.Free(new(8, 1, 12, 4)));
+        Assert.False(layout.Free(new(8, 11, 12, 14)));
+        Assert.True(layout.Free(new(8, 6, 12, 10)));
+    }
+
+    [Theory]
+    [InlineData(true, 10)]
+    [InlineData(false, -10)]
+    public void AdjacentShaftLabelsClearTheirOwnWitnessLines(bool horizontal, double wallAxis)
+    {
+        var lane = new DimensionLane(horizontal, 0, 1);
+        double[] stations = [0, 1.2, 6.7, 6.85, 10.2, 13.35];
+        Assert.True(lane.Fit(new PlanLayout(1), stations, wallAxis, [5.4, 5.4, 4, 5.4, 5.4], 4.15, true));
+        Assert.Equal(5, lane.Labels.Count);
+        var row = lane.Labels.Skip(1).Take(3).ToArray();
+        Assert.All(row, t => Assert.Equal(-Math.Sign(wallAxis) * 5.15,
+            horizontal ? t.Anchor.Y : t.Anchor.X, 6));
+        var along = row.Select(t => horizontal ? t.Anchor.X : t.Anchor.Y).ToArray();
+        Assert.True(along[0] < along[1] && along[1] < along[2]);
+        Assert.Equal(5.7, along[1], 6);
+        Assert.InRange((stations[1] + stations[2]) / 2, along[0], along[1] - 1.5);
+        Assert.False(row[0].Bounds.Intersects(row[1].Bounds));
+        Assert.False(row[1].Bounds.Intersects(row[2].Bounds));
+        foreach (var label in lane.Labels.Skip(1).Take(3))
+        {
+            Assert.DoesNotContain(lane.Lines.Skip(1).Take(stations.Length), label.Bounds.Intersects);
+        }
+    }
+
+    [Fact]
+    public void InteriorRunStopsAtALongSpanOrTheOuterTick()
+    {
+        double[] widths = [3, 5, 5, 5, 5, 5];
+        Assert.Equal(3, DimensionLane.ShortRunEnd([0, 1, 2, 4, 8, 24, 25], widths, 1, 1));
+        Assert.Equal(4, DimensionLane.ShortRunEnd([0, 1, 2, 4, 8, 9, 10], widths, 1, 1));
+        Assert.Equal(0, DimensionLane.ShortRunEnd([0, 1, 7, 8, 9, 10, 11], widths, 1, 1));
+    }
+
+    [Fact]
+    public void LongCorridorMovesAnInlineNumberWithinItsTicksToClearAGrid()
+    {
+        var layout = new PlanLayout(1);
+        layout.Grid(new(25.02, -4, 25.18, 6));
+        var lane = new DimensionLane(true, 0, 1);
+        Assert.True(lane.Fit(layout, [0, 16.5, 29.1, 48.2, 61, 72, 83, 94], -7,
+            [7.05, 7.05, 7.05, 7.05, 7.05, 7.05, 7.05], 4.15, true));
+        var label = lane.Labels[1];
+        Assert.False(layout.OverGrid(label.Bounds));
+        Assert.True(label.Bounds.Left > 16.5 && label.Bounds.Right < 29.1);
+        Assert.Equal(0, label.Anchor.Y);
+    }
+
+    [Fact]
+    public void ShortTieCanClearTheGridBeyondAPerpendicularWitness()
+    {
+        var layout = new PlanLayout(1);
+        layout.Grid(new(4.82, -4, 4.98, 6));
+        layout.Dimension(new(-3.88, -1, -3.52, 5));
+        layout.Dimension(new(8.72, -1, 9.08, 5));
+        var lane = new DimensionLane(true, 0, 1);
+        Assert.True(lane.Fit(layout, [0, 1.3], -5, [5.4], 4.15, true));
+        var text = Assert.Single(lane.Labels);
+        Assert.True(layout.Free(text.Bounds));
+        Assert.False(layout.OverGrid(text.Bounds));
+        Assert.True(text.Bounds.Right < -3.88);
+    }
+
+    [Fact]
+    public void AnObstacleAtTheEndMovesTheWholeGroupWithoutSwappingLeaders()
+    {
+        var layout = new PlanLayout(1);
+        layout.Obstacle(new(-4, -5, -2.35, -2));
+        var lane = new DimensionLane(true, 0, 1);
+        Assert.True(lane.Fit(layout, [0, 1.2, 6.7, 6.85, 10.2, 13.35], 10,
+            [5.4, 5.4, 4, 5.4, 5.4], 4.15, true));
+        Assert.Equal(0.7, lane.Labels[1].Anchor.X, 6);
+        Assert.Equal(6.2, lane.Labels[2].Anchor.X, 6);
+        Assert.Equal(-5.15, lane.Labels[3].Anchor.Y, 6);
+        Assert.All(lane.Labels, t => Assert.True(layout.Free(t.Bounds)));
+    }
+
+    [Theory]
     [InlineData(1)]
     [InlineData(0.5)]
     public void TightGridTotalsCanClearBothRowsOnPaper(double paper)

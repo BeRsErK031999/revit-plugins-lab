@@ -102,11 +102,16 @@ internal sealed partial class PlanDimensions
         return false;
     }
 
-    private void TiePenetrations()
+    private readonly HashSet<ElementId> dimensionedSheets = [];
+    private readonly List<Action> localTies = [];
+
+    private void TiePenetrations(bool shaftRows)
     {
         foreach (var (run, min, max) in penetrations)
         {
             var id = run.Wall.Id;
+            if (dimensionedSheets.Contains(id) ||
+                shaftRows && !PlanLayout.IsSheetFacing(run.Wall.Name, run.Wall.Width * 304.8)) continue;
             if (!PlanLayout.MatchesFilter(run.Wall.Name, "перегород|partition")) continue;
             // Only use real return faces, including those outside the cut
             // plane. Never use a family bounding box as a dimension witness.
@@ -114,8 +119,11 @@ internal sealed partial class PlanDimensions
             var a = ends.FirstOrDefault(f => Math.Abs(f.Station.Value - min) <= Tolerance);
             var b = ends.FirstOrDefault(f => Math.Abs(f.Station.Value - max) <= Tolerance);
             if (a == null || b == null) continue;
-            if (PlanLayout.IsSheetFacing(run.Wall.Name, run.Wall.Width * 304.8) &&
-                ShaftRibs(run, a.Station, b.Station)) continue;
+            if (shaftRows)
+            {
+                if (ShaftRibs(run, a.Station, b.Station)) dimensionedSheets.Add(id);
+                continue;
+            }
             // For an opening in a thin enclosure prefer the end seated
             // against masonry over a short free return or a sheet edge.
             bool low = min - run.Min <= run.Max - max;
@@ -173,7 +181,12 @@ internal sealed partial class PlanDimensions
             var clear = Math.Abs(jamb.Value - datum.Value);
             if (clear > 1500 / 304.8 || clear < Tolerance) continue;
             var inset = run.Wall.Width / 2 + 5 * plan.Paper;
-            Create([datum, jamb], run.Horizontal, run.Axis + inset, $"Привязка отверстия · стена {id}", run.Axis);
+            // A tie back to the same wall can close the last route out of
+            // a tight recess. Place it after the opening shelves.
+            void Draw() => Create([datum, jamb], run.Horizontal, run.Axis + inset,
+                $"Привязка отверстия · стена {id}", run.Axis);
+            if (datum.Reference.ElementId == id) localTies.Add(Draw);
+            else Draw();
         }
     }
 }

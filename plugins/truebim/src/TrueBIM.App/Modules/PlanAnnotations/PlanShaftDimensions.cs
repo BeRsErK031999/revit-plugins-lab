@@ -84,6 +84,7 @@ internal sealed partial class PlanDimensions
             {
                 measuredWalls.Add(first.Wall.Id);
                 measuredWalls.Add(last.Wall.Id);
+                measuredWalls.Add(adjacent.Wall.Id);
             }
         }
     }

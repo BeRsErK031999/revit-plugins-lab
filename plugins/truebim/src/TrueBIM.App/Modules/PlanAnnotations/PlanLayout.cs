@@ -56,7 +56,7 @@ public sealed class PlanLayout(double paper)
     private bool CrossesMiddle(PlanBox a, PlanBox b)
     {
         if (a.Right - a.Left < a.Top - a.Bottom) (a, b) = (b, a);
-        var gap = 2 * paper;
+        var gap = 1.25 * paper;
         return b.Left > a.Left + gap && b.Right < a.Right - gap &&
                a.Bottom > b.Bottom + gap && a.Top < b.Top - gap;
     }
@@ -271,6 +271,22 @@ public sealed class PlanLayout(double paper)
         return left >= start - tolerance && right <= end + tolerance &&
             (Math.Abs(layerLow - wallHigh) <= tolerance || Math.Abs(layerHigh - wallLow) <= tolerance);
     }
+
+    // The lining either closes just the clear gap or wraps both boxes.
+    // A finish that merely runs past the pair is not evidence of a shared row.
+    public static bool JoinsBays(double left, double from, double to, double right,
+        double sheetStart, double sheetEnd, double thickness)
+    {
+        // Include exactly half a millimetre after conversion to Revit feet.
+        const double tolerance = 0.5 / 304.8 + 1e-9;
+        if (from <= left || from + tolerance >= to || to >= right || thickness <= 0 ||
+            sheetEnd <= sheetStart) return false;
+        return Math.Abs(sheetStart - from) <= tolerance && Math.Abs(sheetEnd - to) <= tolerance ||
+            Math.Abs(sheetStart - left) <= thickness + tolerance && Math.Abs(sheetEnd - right) <= thickness + tolerance;
+    }
+
+    public static bool ShaftEndFits(double previous, double projection, double edge, double back, double far) =>
+        previous < projection && projection < edge && edge < back && far - back > back - previous;
 
     // At a folded corner the end of the parallel wall is the inside seam.
     // Use the exposed face of the return only when it meets that seam.
@@ -570,6 +586,16 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
         foreach (var label in Labels) layout.Reserve(label.Bounds.Expand(0.35 * paper));
     }
 
+    // Outer labels can sit beyond the last tick. Only group interior ones.
+    public static int ShortRunEnd(IReadOnlyList<double> stations, IReadOnlyList<double> widths,
+        int first, double paper)
+    {
+        int end = first - 1;
+        while (end + 2 < widths.Count && stations[end + 2] - stations[end + 1] <= widths[end + 1] + 0.4 * paper)
+            end++;
+        return end;
+    }
+
     public bool Fit(PlanLayout layout, IReadOnlyList<double> stations, double wallAxis,
         IReadOnlyList<double> widths, double height, bool witnesses, bool through = false)
     {
@@ -582,9 +608,58 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
             foreach (var s in stations) AddLine(Point(s, start), Point(s, axis));
         }
         if (!layout.CanDraw(Lines[0], through) || Lines.Skip(1).Any(line => !layout.CanDraw(line))) return false;
+        var witnessCount = Lines.Count - 1;
+        // A run of short spans may only have room on the side opposite
+        // the witnesses. Keep the labels in order and fan out their leaders
+        // together so a middle number cannot take the last free position.
+        bool OutsideRow(int first, int last)
+        {
+            double offset = Math.Sign(axis - wallAxis) * (height + paper);
+            double gap = 0.8 * paper;
+            double span = widths.Skip(first).Take(last - first + 1).Sum() + (last - first) * gap;
+            var start = (stations[first] + stations[last + 1] - span) / 2;
+            foreach (var shift in new[] { 0, -0.5, 0.5, -1, 1 })
+            {
+                var edge = start + shift * paper;
+                var group = new List<(PlanPoint Origin, PlanDimensionText Text)>();
+                for (int k = first; k <= last; k++)
+                {
+                    var centre = (stations[k] + stations[k + 1]) / 2;
+                    var position = edge + widths[k] / 2;
+                    // Even with ordered heads an oblique leader can run
+                    // through a neighbour. Keep its origin between them.
+                    if (Math.Abs(position - centre) > widths[k] / 2 + gap + 0.3 * paper) break;
+                    var origin = Point(centre, axis);
+                    var text = new PlanDimensionText(Point(position, axis + offset), widths[k], height, horizontal);
+                    var box = text.Bounds.Expand(0.3 * paper);
+                    if (!layout.Free(box) || Labels.Any(l => box.Intersects(l.Bounds)) ||
+                        layout.OverGrid(text.Bounds.Expand(-0.2 * paper)) || !layout.LeaderFits(origin, text.Anchor))
+                        break;
+                    group.Add((origin, text));
+                    edge += widths[k] + gap;
+                }
+                if (group.Count != last - first + 1) continue;
+                foreach (var item in group)
+                {
+                    Labels.Add(item.Text);
+                    AddLine(item.Origin, item.Text.Anchor);
+                }
+                return true;
+            }
+            return false;
+        }
 
         for (int i = 0; i < widths.Count; i++)
         {
+            if (i > 0 && witnessCount > 0 && i + 3 < widths.Count)
+            {
+                var last = ShortRunEnd(stations, widths, i, paper);
+                if (last - i >= 2 && OutsideRow(i, last))
+                {
+                    i = last;
+                    continue;
+                }
+            }
             double from = stations[i], to = stations[i + 1], width = widths[i];
             var centre = (from + to) / 2;
             var anchor = Point(centre, axis);
@@ -595,6 +670,10 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
                 if (avoidGrid && (layout.OverGrid(text.Bounds.Expand(-0.2 * paper)) ||
                     through && layout.BlocksOpening(text.Bounds))) return false;
                 if (!layout.Free(box) || Labels.Any(label => box.Intersects(label.Bounds))) return false;
+                // This row is not reserved in the shared layout yet. A label
+                // moved towards the wall must clear its own witness lines too.
+                if (offset != 0 && witnessCount > 0 && Lines.Skip(1).Take(witnessCount).Any(box.Intersects))
+                    return false;
                 if (offset != 0 && !layout.LeaderFits(anchor, text.Anchor)) return false;
                 Labels.Add(text);
                 if (offset != 0) AddLine(anchor, text.Anchor);
@@ -614,9 +693,14 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
                     if (i == 0 && Place(from - width / 2 - step * paper, 0, avoidGrid)) return true;
                     if (i == widths.Count - 1 && Place(to + width / 2 + step * paper, 0, avoidGrid)) return true;
                 }
-                return false;
+                // A perpendicular witness may end exactly at the outside
+                // edge of a short tie. Try half a millimetre beyond it.
+                return widths.Count == 1 && avoidGrid && witnessCount > 0 &&
+                    (Place(from - width / 2 - 4.5 * paper, 0, true) ||
+                     Place(to + width / 2 + 4.5 * paper, 0, true));
             }
-            if ((to - from - width) / 2 > 0.2 * paper && Place(centre, 0)) continue;
+            // In long rows a wide span leaves room to move its text off a grid.
+            if ((to - from - width) / 2 > 0.2 * paper && Place(centre, 0, witnessCount >= 8)) continue;
             if (Inline(true) || Inline(false)) continue;
             // A second row is useful only when the text can be moved clear of the ticks.
             double side = horizontal ? 1 : -1;

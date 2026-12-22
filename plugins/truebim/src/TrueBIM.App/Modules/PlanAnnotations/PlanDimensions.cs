@@ -50,7 +50,11 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         cutHeight = level.ProjectElevation + range.GetOffset(PlanViewPlane.CutPlane);
         ReadWalls(settings.WallChains || pick != null);
         if (pick != null) PickedChain(pick);
-        if (settings.WallChains) IndexWalls();
+        if (settings.WallChains)
+        {
+            IndexWalls();
+            TiePenetrations(shaftRows: true);
+        }
         foreach (var horizontal in new[] { true, false })
         {
             var bounds = runs.SelectMany(r => r.Horizontal == horizontal
@@ -72,9 +76,11 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             ThroughRooms(true);
             ThroughRooms(false);
             ClosedShafts();
+            PairedPartitions();
             ReturnDepths();
-            TiePenetrations();
+            TiePenetrations(shaftRows: false);
             beforeSections?.Invoke();
+            foreach (var draw in localTies) draw();
             InteriorInsulation();
             CrossWalls(firstPass: true);
             CrossWalls(firstPass: false);

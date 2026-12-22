@@ -68,6 +68,13 @@ internal static class PlanDimensionLayout
         DimensionLane? best = null;
         double cost = double.PositiveInfinity;
         var candidates = Positions(axis, wallAxis, paper);
+        // A tight row can have only half a millimetre of play between a
+        // grid and the wall. Sample that gap as well for consecutive labels.
+        bool crowded = Enumerable.Range(1, Math.Max(0, widths.Count - 4))
+            .Any(i => DimensionLane.ShortRunEnd(stations, widths, i, paper) >= i + 2);
+        if (crowded && wallAxis.HasValue && axis != wallAxis)
+            candidates = candidates.Concat(candidates.Select(p =>
+                p + Math.Sign(p - wallAxis.Value) * (0.5 * paper + 1e-9)));
         if (sections != null) candidates = candidates.Concat(sections).Distinct();
         foreach (var position in candidates)
         {
@@ -83,7 +90,11 @@ internal static class PlanDimensionLayout
             var score = Math.Abs(position - axis) / paper;
             for (int i = 0; i < labels.Count; i++)
             {
-                if (plan.Layout.OverGrid(lane.Labels[i].Bounds)) score += 0.5;
+                var bounds = lane.Labels[i].Bounds;
+                if (plan.Layout.OverGrid(bounds))
+                    score += (crowded || widths.Count == 1 && wallAxis.HasValue && axis != wallAxis &&
+                        stations[1] - stations[0] <= widths[0] + 0.4 * paper) &&
+                        plan.Layout.OverGrid(bounds.Expand(-0.8 * paper)) ? 3 : 0.5;
                 // A short dimension over a hole can block every route for
                 // its shelf. Prefer a nearby clear section when available.
                 if (wallAxis == axis && plan.Layout.BlocksOpening(lane.Labels[i].Bounds)) score += 8;
