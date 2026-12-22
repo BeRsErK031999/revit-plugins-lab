@@ -137,6 +137,43 @@ namespace KR.Rebar.Slabs.Tests
             Reject(() => VerticalLayout.Build(Geometry(), p));
         }
 
+        static void PitchBoundaries()
+        {
+            var wall = Defaults(false);
+            wall.Main = new BarTypeSpec("main", "Main", 12, 48);
+            var none = new RectMm[0];
+            foreach (double delta in new[] { -0.00009, 0, 3e-12, 1e-8, 0.00009, 0.00011 })
+            {
+                bool extra = delta > 0.0001;
+                var span = new VerticalSection(6072 + delta, 200, 3000, none);
+                Check(VerticalLayout.Build(span, wall).Count == (extra ? 96 : 94),
+                    "wall pitches at projected length " + span.Length.ToString("R"));
+                var pier = new VerticalSection(600, 400, 3068 + delta, none);
+                var cage = Defaults(true);
+                Check(VerticalLayout.Build(pier, cage).Count(b => b.Group == "Tie") == (extra ? 17 : 16),
+                    "tie pitches at projected height " + pier.Height.ToString("R"));
+                cage.DenseStep = 100;
+                foreach (double bottom in new[] { 0d, 1500, 3000 })
+                {
+                    cage.BottomZone = bottom;
+                    cage.TopZone = 3000 - bottom;
+                    if (extra)
+                    {
+                        // A real gap smaller than the tie diameter must still be rejected.
+                        Reject(() => VerticalLayout.Build(pier, cage));
+                        continue;
+                    }
+                    var levels = VerticalLayout.Build(pier, cage).Where(b => b.Group == "Tie")
+                        .Select(b => b.Points[0].Z).ToArray();
+                    Check(levels.Length == 31 && levels.First() == 34 &&
+                          Math.Abs(levels.Last() - (pier.Height - 34)) < 1e-8, "dense zone endpoints");
+                    for (int i = 1; i < levels.Length; ++i)
+                        Check(Math.Abs(levels[i] - levels[i-1] - 100) < 0.0001, "shared tie at dense zone boundary");
+                    Reject(() => VerticalLayout.Build(new VerticalSection(600, 400, 3067.99989, none), cage));
+                }
+            }
+        }
+
         static void PinsAndReleases()
         {
             var s = new VerticalSection(600, 400, 3000, new RectMm[0]);
@@ -259,6 +296,7 @@ namespace KR.Rebar.Slabs.Tests
         {
             Wall();
             Cage();
+            PitchBoundaries();
             PinsAndReleases();
             Zones();
             Register();

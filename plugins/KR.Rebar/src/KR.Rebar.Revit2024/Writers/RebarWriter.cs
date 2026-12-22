@@ -74,6 +74,14 @@ namespace KR.Rebar.Revit2024
                 },
                 delegate
                 {
+                    bool adjusted = false;
+                    foreach (var item in created)
+                    {
+                        var bar = doc.GetElement(item.Value) as NativeBar;
+                        var path = delta.Paths[item.Key];
+                        adjusted |= RestoreCoverOffsets(floor, bar, path.Points.Select(p => World(snapshot, p)).ToArray());
+                    }
+                    if (adjusted) doc.Regenerate();
                     Schema schema = GetSchema(true);
                     var records = new List<string>(delta.Paths.Count);
                     // This is a new transaction. Re-read all observed types after the build commit.

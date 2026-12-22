@@ -91,10 +91,23 @@ namespace KR.Rebar.Slabs
             if(count==0) return 0;
             SlabValidator.Require(SlabValidator.ValidSize(grid.Type.NominalDiameter),
                 "Frame.Type","Не определён номинальный диаметр фоновой арматуры.");
-            double ratio=grid.Type.NominalDiameter/frame.Type.NominalDiameter;
-            double target=Math.Ceiling(count*ratio*ratio/2);
-            SlabValidator.Require(target<=128,"Frame.Type","Слишком много рядов на одной стороне. Увеличьте диаметр.");
-            return (int)target;
+            // Compare areas directly. Squaring a binary diameter ratio before
+            // rounding can turn exactly 81 rows (98 x Ø18, Ø14 trim) into 82.
+            decimal nominal = (decimal)grid.Type.NominalDiameter;
+            decimal trim = (decimal)frame.Type.NominalDiameter;
+            decimal required = count * nominal * nominal;
+            decimal pair = 2m * trim * trim;
+            const int maxRows = 128;
+            SlabValidator.Require(maxRows * pair >= required, "Frame.Type",
+                "Слишком много рядов на одной стороне. Увеличьте диаметр.");
+            int low = 1, high = maxRows;
+            while (low < high)
+            {
+                int mid = (low + high) / 2;
+                if (mid * pair >= required) high = mid;
+                else low = mid + 1;
+            }
+            return low;
         }
     }
 }

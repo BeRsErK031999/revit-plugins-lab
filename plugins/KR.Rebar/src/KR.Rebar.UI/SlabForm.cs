@@ -168,7 +168,7 @@ namespace KR.Rebar.UI
             Fields.Children.Add(group);
             Help(Fields,Caption("Первую ось отсчитывайте от нуля на плане. Для стержней вдоль X шаг измеряется по Y и наоборот. Остаток остаётся у дальнего края."));
             BuildPerimeter();
-            if(slab.Opening!=null) BuildOpening();
+            if(slab.Opening!=null) BuildOpening(cover[2]);
             else
             {
                 HolePage.Visibility=Visibility.Collapsed;
@@ -200,7 +200,7 @@ namespace KR.Rebar.UI
             Help(EdgeFields,Caption("Полки направлены внутрь плиты. На двух противоположных торцах они смещены по высоте на диаметр и зазор. Проверьте углы на плане и форму на разрезах."));
         }
 
-        void BuildOpening()
+        void BuildOpening(double? sideCover)
         {
             var hole=slab.Opening;
             HolePage.Content=slab.Openings.Count==1?"Проём":"Проёмы · "+slab.Openings.Count;
@@ -224,7 +224,7 @@ namespace KR.Rebar.UI
             limits.Margin=new Thickness(0,6,0,12);
             OpeningFields.Children.Add(limits);
             OpeningFields.Children.Add(cutSummary);
-            Pair(OpeningFields,Caption("Защитный слой у проёма"),Number("OpeningCover","От грани проёма до металла фоновой сетки, мм"));
+            Pair(OpeningFields,Caption("Защитный слой у проёма"),Number("OpeningCover","От грани проёма до металла фоновой сетки, мм",sideCover));
             Divider(OpeningFields);
             OpeningFields.Children.Add(Heading(number>1?"Общая схема обрамления":"Обрамление"));
             var choice=Choice("Frame","Схема обрамления проёма",new[]{"Без обрамления","Прямые стержни","П-образные скобы","Компенсация"},"FrameChoice");

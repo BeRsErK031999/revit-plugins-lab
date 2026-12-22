@@ -18,8 +18,43 @@ namespace KR.Rebar.Slabs.Tests
             if(!value)throw new Exception(label);
         }
 
+        static void CompensationBoundary(int cut, double diameter, double trim, int rows)
+        {
+            // The opening starts and ends halfway between axes of the top X mesh.
+            var hole = new RectMm(1800, 6050, 3000, 6050 + cut * 100);
+            var slab = Samples.Slab(hole, 6000, hole.Y1 + 6050, 400);
+            var grid = new GridSpec(true, new BarTypeSpec("main", "Main", diameter, 4 * diameter), 100, 100);
+            var trimType = new BarTypeSpec("trim", "Trim", trim, 4 * trim);
+            var frame = Samples.Frame(FrameMode.Compensation, 60, 200, 40, 120, trimType);
+            var off = Samples.Disabled;
+            foreach (bool group in new[] { false, true })
+            {
+                var settings = new SlabSettings(grid, off, off, off, 25, 25, 50, true, true, 2, 25,
+                    frame, 100, null, group);
+                Check(OpeningCompensation.CutCount(slab, settings, hole, grid, true) == cut, "Interrupted axes");
+                var plan = SlabEngine.Build(slab, settings, CancellationToken.None);
+                if (rows > 128)
+                {
+                    Check(!plan.IsValid && plan.Errors.Any(e => e.StartsWith("[Frame.Type]")), "Compensation row limit");
+                    continue;
+                }
+                string label = "Rows per side for " + cut + " x " + diameter + " with trim " + trim;
+                Check(plan.IsValid, label + " " + string.Join(", ", plan.Errors));
+                var bars = plan.Bars.Where(b => b.Group == "Frame").ToArray();
+                Check(bars.Count(b => b.Points[0].Y < hole.Y0) == rows &&
+                      bars.Count(b => b.Points[0].Y > hole.Y1) == rows &&
+                      plan.Elements.Where(b => b.Group == "Frame").Sum(b => b.Positions) == 2 * rows, label);
+            }
+        }
+
         internal static void Run()
         {
+            CompensationBoundary(98, 18, 14, 81);
+            CompensationBoundary(98, 17.9999, 14, 81);
+            CompensationBoundary(98, 18.0001, 14, 82);
+            CompensationBoundary(50, 22, 10, 121);
+            CompensationBoundary(64, 20, 10, 128);
+            CompensationBoundary(65, 20, 10, 130);
             Check(Math.Abs(SteelReference.Area(12)*5-5.654866776)<1e-8,"Area by spacing");
             var lengths=SteelReference.Lengths(12,435,1,1,false);
             Check(lengths[0]==522 && lengths[1]==522 && lengths[2]==627,"Anchorage and lap");

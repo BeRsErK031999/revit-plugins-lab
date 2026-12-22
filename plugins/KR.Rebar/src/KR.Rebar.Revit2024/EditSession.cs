@@ -115,6 +115,8 @@ namespace KR.Rebar.Revit2024
                 var delta=new RebarWriter.Changes(slab,plan,state);
                 var changes=RebarWriter.DescribeChanges(delta);
                 var hint=string.Join("\n",plan.Warnings);
+                if(!string.IsNullOrEmpty(window.CoverWarning))
+                    hint=window.CoverWarning+(hint.Length==0?"":"\n"+hint);
                 using(var dialog=new TaskDialog("KR.Rebar"))
                 {
                     dialog.MainInstruction="Подтвердите армирование выбранной плиты";

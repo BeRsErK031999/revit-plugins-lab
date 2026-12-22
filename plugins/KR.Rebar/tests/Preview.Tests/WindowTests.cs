@@ -79,6 +79,27 @@ static class WindowTests
         { v[k]="1"; v[k+".Type"]=Profile.Describe(steel); v[k+".Step"]="200"; v[k+".First"]="100"; }
         return v;
     }
+    static void CoverAdvisory(SlabSnapshot opening)
+    {
+        var w=new SlabWindow(opening,new[]{steel,trim},new double?[]{30,30,30},null,0,null);
+        Check(w.Values()["OpeningCover"]=="30","Known side cover must initialise opening cover");
+        var values=State();
+        w.SetValues(values); WaitFor(w);
+        Check(w.Values()["OpeningCover"]=="25","Saved opening cover was replaced");
+        Check(w.CoverWarning!=null && w.CoverWarning.Contains("сверху") &&
+              w.CoverWarning.Contains("снизу") && w.CoverWarning.Contains("у проёма"),"Missing cover warning");
+        Check(((Button)w.FindName("ApplyButton")).IsEnabled,"Cover advisory blocked placement");
+        values["TopCover"]=values["BottomCover"]=values["OpeningCover"]="30";
+        w.SetValues(values); WaitFor(w);
+        Check(w.CoverWarning==null,"Stale warning after editing cover");
+        w.Close();
+        w=new SlabWindow(opening,new[]{steel,trim},new double?[]{30,30,null},null,0,null);
+        Check(string.IsNullOrEmpty(w.Values()["OpeningCover"]),"Mixed side covers supplied a default");
+        values["OpeningCover"]="25";
+        w.SetValues(values); WaitFor(w);
+        Check(w.CoverWarning==null,"Unknown cover produced a warning");
+        w.Close();
+    }
     static WeakReference Cycle(int i)
     {
         var w=NewWindow(slab);w.Show();w.SetValues(State());
@@ -199,6 +220,7 @@ static class WindowTests
             w.Close();
             var opening=new SlabSnapshot("opening","Тестовое перекрытие",6000,4000,200,new RectMm(1200,800,1800,1200),
                 slab.Origin,slab.AxisX,slab.AxisY);
+            CoverAdvisory(opening);
             w=NewWindow(opening);w.Show();w.SetValues(v); WaitFor(w);
             Check(w.Current.Bars.Count==110,"Opening not clipped");
             v["Frame"]="П-образные скобы";w.SetValues(v);WaitFor(w);

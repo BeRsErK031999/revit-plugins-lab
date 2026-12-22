@@ -127,16 +127,36 @@ namespace KR.Rebar.Revit2024
             return true;
         }
 
-        private static InvalidOperationException Mismatch(BarPath path)
+        private static InvalidOperationException Mismatch(BarPath path, string reason)
         {
-            return new InvalidOperationException("Результат Revit отличается от эскиза стержня " +
-                path.Key + ". Проверьте привязки, форму, диаметр и длины.");
+            return new InvalidOperationException("Стержень " + path.Key + " отличается от предпросмотра. " + reason);
+        }
+
+        private static InvalidOperationException AxisMismatch(BarPath path, int index, XYZ[] target, IList<Curve> curves)
+        {
+            string position = path.Positions > 1 ? "Позиция " + (index + 1) + " из " + path.Positions + ". " : "";
+            if (curves.Count != 1 || !(curves[0] is Line))
+                return Mismatch(path, position + "Ожидался один прямой участок. Проверьте форму арматуры.");
+            XYZ from = curves[0].GetEndPoint(0), to = curves[0].GetEndPoint(1);
+            if (from.DistanceTo(target[0]) > to.DistanceTo(target[0]))
+            {
+                XYZ swap = from;
+                from = to;
+                to = swap;
+            }
+            return Mismatch(path, position + string.Format(
+                "Длина по эскизу {0:0.###} мм, в Revit {1:0.###} мм. Смещение концов {2:0.###} и {3:0.###} мм. " +
+                "Проверьте форму стержня и привязки.", path.Length, Mm(curves[0].Length),
+                Mm(from.DistanceTo(target[0])), Mm(to.DistanceTo(target[1]))));
         }
 
         private static string VerifyAndReadState(Floor host, NativeBar bar, SlabSnapshot slab, BarPath path,
             Dictionary<long, BarTypeSpec> observed)
         {
-            if (bar == null || !IsManagedLayout(bar,host,path.Positions)) throw Mismatch(path);
+            if (bar == null) throw Mismatch(path, "После размещения элемент не найден.");
+            if (!IsManagedLayout(bar,host,path.Positions))
+                throw Mismatch(path, "Проверьте основу, крюки и соединения. Позиций по эскизу " +
+                    path.Positions + ", в Revit " + bar.Quantity + ".");
             ElementId typeId = bar.GetTypeId();
             BarTypeSpec type;
             if (!observed.TryGetValue(typeId.Value, out type))
@@ -146,7 +166,8 @@ namespace KR.Rebar.Revit2024
             }
             ValidateType(type, path.Type);
             var shape = host.Document.GetElement(bar.GetShapeId()) as RebarShape;
-            if (shape == null || shape.RebarStyle != RebarStyle.Standard) throw Mismatch(path);
+            if (shape == null || shape.RebarStyle != RebarStyle.Standard)
+                throw Mismatch(path, "Не найдена стандартная форма арматуры.");
 
             XYZ[] expected = path.Points.Select(p => World(slab, p)).ToArray();
             if(path.Positions>1)
@@ -157,7 +178,7 @@ namespace KR.Rebar.Revit2024
                     var target=new[]{expected[0]+step*i,expected[1]+step*i};
                     var member=bar.GetTransformedCenterlineCurves(false,false,false,
                         MultiplanarOption.IncludeAllMultiplanarCurves,i);
-                    try {if(!Matches(member,target,false) && !Matches(member,target,true))throw Mismatch(path);}
+                    try {if(!Matches(member,target,false) && !Matches(member,target,true))throw AxisMismatch(path,i,target,member);}
                     finally {foreach(var curve in member)curve.Dispose();}
                 }
             }
@@ -166,7 +187,8 @@ namespace KR.Rebar.Revit2024
                 IList<Curve> sharp = Centreline(bar, true);
                 try
                 {
-                    if (!Matches(sharp, expected, false) && !Matches(sharp, expected, true)) throw Mismatch(path);
+                    if (!Matches(sharp, expected, false) && !Matches(sharp, expected, true))
+                        throw Mismatch(path, "Изменились вершины П-образной оси. Проверьте привязки и размеры формы.");
                 }
                 finally { foreach (Curve curve in sharp) curve.Dispose(); }
             }
@@ -178,10 +200,14 @@ namespace KR.Rebar.Revit2024
                 if (expected.Length == 2)
                 {
                     // Matches requires exactly one Line, including both actual endpoints.
-                    if (!Matches(actual, expected, false) && !Matches(actual, expected, true)) throw Mismatch(path);
+                    if (!Matches(actual, expected, false) && !Matches(actual, expected, true))
+                        throw AxisMismatch(path, 0, expected, actual);
                 }
-                else if (expected.Length != 4 || !MatchesBent(actual, expected, path.Type)) throw Mismatch(path);
-                if (Math.Abs(Mm(actual.Sum(c => c.Length)) - path.Length) > CheckMm) throw Mismatch(path);
+                else if (expected.Length != 4 || !MatchesBent(actual, expected, path.Type))
+                    throw Mismatch(path, "Проверьте радиусы изгиба и участки П-образной формы.");
+                double length = Mm(actual.Sum(c => c.Length));
+                if (Math.Abs(length - path.Length) > CheckMm)
+                    throw Mismatch(path, string.Format("Длина по эскизу {0:0.###} мм, в Revit {1:0.###} мм.", path.Length, length));
                 return BarState(bar, type.Key, type.Diameter, type.BendDiameter, shape.UniqueId, actual);
             }
             finally { foreach (Curve curve in actual) curve.Dispose(); }

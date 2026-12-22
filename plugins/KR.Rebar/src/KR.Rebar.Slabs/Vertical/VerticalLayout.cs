@@ -142,7 +142,9 @@ namespace KR.Rebar.Slabs.Vertical
         {
             double span = end - start;
             Check(span >= diameter - Eps && Size(maxStep) && maxStep >= diameter, "Для крайних стержней не хватает места.");
-            double intervals = fixedCount == 0 ? Math.Ceiling(span / maxStep) : fixedCount - 1;
+            // Projected Revit dimensions can exceed a whole number of steps by a
+            // fraction of a micron. Apply the tolerance once to the whole span.
+            double intervals = fixedCount == 0 ? Math.Max(1, Math.Ceiling((span - Eps) / maxStep)) : fixedCount - 1;
             Check(intervals >= 1 && intervals < Limit, "Слишком много позиций. Измените шаг или количество.");
             Check(span / intervals >= diameter - Eps, "Стержни пересекаются. Уменьшите количество или увеличьте шаг.");
             for (int i = 0; i <= (int)intervals; i++) yield return start + span * i / intervals;
@@ -185,7 +187,7 @@ namespace KR.Rebar.Slabs.Vertical
             double pairShift = p.Paired ? d + 1 : 0;
             double minPitch = pairShift + d;
             double last = s.Height - t - pairShift;
-            Check(p.BottomZone >= 0 && p.TopZone >= 0 && p.BottomZone + p.TopZone <= last - t,
+            Check(p.BottomZone >= 0 && p.TopZone >= 0 && p.BottomZone + p.TopZone <= last - t + Eps,
                 "Зоны учащения перекрываются или выходят за край каркаса.");
             if (p.TopZone + p.BottomZone > 0)
                 Check(Size(p.DenseStep) && p.DenseStep <= p.CrossStep, "Шаг учащения должен быть положительным и не больше основного шага.");
@@ -195,6 +197,13 @@ namespace KR.Rebar.Slabs.Vertical
                 "Нахлёст парных скоб не помещается между загибами. Проверьте длину и сечение.");
             Check(y1 - t >= 2 * r + 2 && x1 - t >= 2 * r + 2, "В сечении не помещаются загибы хомута.");
             double[] ends = { t, t + p.BottomZone, last - p.TopZone, last };
+            // Adjacent dense zones share one tie. Keep the outside boundary
+            // fixed if a single dense zone covers the full height.
+            if (Math.Abs(ends[1] - ends[2]) <= Eps)
+            {
+                if (p.TopZone == 0) ends[1] = last;
+                else ends[2] = ends[1];
+            }
             var levels = new List<double>();
             for (int i = 0; i < 3; i++)
             {

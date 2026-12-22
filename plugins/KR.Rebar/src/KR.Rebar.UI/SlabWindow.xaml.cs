@@ -19,6 +19,7 @@ namespace KR.Rebar.UI
             ? "Колесо меняет масштаб. Перетащите план или щёлкните стержень для просмотра размеров."
             : "Щёлкните проём для разрезов или стержень для размеров. Колесо меняет масштаб."; } }
         readonly SlabSnapshot slab;
+        readonly double?[] modelCover;
         readonly SlabViewModel vm;
         readonly Action<string> trace;
         readonly IList<BarTypeSpec> types;
@@ -30,11 +31,13 @@ namespace KR.Rebar.UI
         public event Action<LayoutPlan> PlanShown;
         public bool IsBusy { get {return busy;} }
         public LayoutPlan Current { get {return vm.Current;} }
+        public string CoverWarning { get; private set; }
 
         public SlabWindow(SlabSnapshot slab, IList<BarTypeSpec> types, double?[] cover,
                           string blockReason, int owned, Action<string> trace, long? hostId=null)
         {
             this.slab=slab;
+            modelCover=(double?[])cover.Clone();
             this.types=types;
             this.trace=trace;
             vm=new SlabViewModel(slab,blockReason,trace);
@@ -383,6 +386,7 @@ namespace KR.Rebar.UI
         {
             CancelComparison();
             vm.Invalidate();
+            CoverWarning=null;
             if(cutSummary!=null)cutSummary.Text="";
             ApplyButton.IsEnabled=false;
             ClearProblem();
@@ -392,7 +396,7 @@ namespace KR.Rebar.UI
                 var input=ReadSettings();
                 // Keep the last complete drawing steady for short edits. Apply is already disabled.
                 if(!progress.IsEnabled)progress.Start();
-                await vm.Rebuild(input,Present);
+                await vm.Rebuild(input,plan=>Present(plan,input));
             }
             catch(FormatException e)
             {
@@ -412,7 +416,25 @@ namespace KR.Rebar.UI
                 Message("Ошибка предпросмотра. Измените настройки или заново откройте плиту.",error);
             }
         }
-        void Present(LayoutPlan plan)
+        static void CompareCover(List<string> differences,string label,double value,double? model)
+        {
+            // Initial values are displayed to six decimal places in millimetres.
+            if(model.HasValue && value+1e-6<model.Value)
+                differences.Add(string.Format("{0} — {1:0.######} мм вместо {2:0.######} мм",label,value,model.Value));
+        }
+        string CheckCover(SlabSettings input)
+        {
+            var differences=new List<string>();
+            CompareCover(differences,"сверху",input.TopCover,modelCover[0]);
+            CompareCover(differences,"снизу",input.BottomCover,modelCover[1]);
+            CompareCover(differences,"сбоку",input.SideCover,modelCover[2]);
+            CompareCover(differences,"у торцов стержней",input.EndCover,modelCover[2]);
+            if(slab.Opening!=null) CompareCover(differences,"у проёма",input.OpeningCover,modelCover[2]);
+            if(differences.Count==0)return null;
+            return "Заданный защитный слой меньше, чем в модели. Проверьте значения перед записью.\n• "+
+                string.Join("\n• ",differences);
+        }
+        void Present(LayoutPlan plan,SlabSettings input)
         {
             progress.Stop();
             Surface.Opacity=1;
@@ -445,8 +467,10 @@ namespace KR.Rebar.UI
             BottomTotal.Text="X "+bx+"   Y "+by;
             FrameTotal.Text=frame.ToString("N0");
             ApplyButton.IsEnabled=vm.CanWrite && comparison==null;
+            CoverWarning=CheckCover(input);
             if(!vm.CanWrite) Message(vm.Blocked,error);
             else if(plan.Warnings.Count>0) Message(string.Join(" ",plan.Warnings),warning);
+            else if(CoverWarning!=null) Message("Защитный слой меньше, чем в модели. Проверьте значения перед записью.",warning);
             else if(plan.Bars.Count!=plan.Elements.Count) Message("Стержней "+plan.Bars.Count+"  ·  элементов Revit "+plan.Elements.Count+". Перед записью проверьте раскладку.",success);
             else Message("Раскладка готова. Перед записью проверьте параметры и подтвердите изменения.",success);
             var handler=PlanShown;

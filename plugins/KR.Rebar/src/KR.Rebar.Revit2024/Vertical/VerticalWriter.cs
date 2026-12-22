@@ -120,7 +120,7 @@ namespace KR.Rebar.Revit2024
             }
         }
 
-        static NativeBar MakeVertical(VerticalHost h, BarPath path, RebarBarType type)
+        static NativeBar MakeVertical(VerticalHost h, BarPath path, RebarBarType type, RebarShape tieShape)
         {
             var host = h.Element;
             var doc = host.Document;
@@ -130,15 +130,12 @@ namespace KR.Rebar.Revit2024
             var curves = new List<Curve>();
             try
             {
-                for (int i = 1; i < points.Length; i++)
-                {
-                    if (points[i].DistanceTo(points[i - 1]) <= doc.Application.ShortCurveTolerance)
-                        throw new InvalidOperationException("Слишком короткий участок. Проверьте шаг и отступы.");
-                    curves.Add(Line.CreateBound(points[i - 1], points[i]));
-                }
-                var style = points.Length == 5 ? RebarStyle.StirrupTie : RebarStyle.Standard;
-                var bar = NativeBar.CreateFromCurves(doc, style, type, null, null, host, normal, curves,
-                    RebarHookOrientation.Left, RebarHookOrientation.Right, true, false);
+                VerticalLines(doc, points, curves);
+                var bar = points.Length == 5
+                    ? NativeBar.CreateFromCurvesAndShape(doc, tieShape, type, null, null, host, normal, curves,
+                        RebarHookOrientation.Left, RebarHookOrientation.Right)
+                    : NativeBar.CreateFromCurves(doc, RebarStyle.Standard, type, null, null, host, normal, curves,
+                        RebarHookOrientation.Left, RebarHookOrientation.Right, true, false);
                 if (bar == null)
                     throw new InvalidOperationException("Загрузите в проект подходящую форму без крюков для " +
                         (points.Length == 5 ? "прямоугольного хомута." : points.Length == 4 ? "П-скобы." : "прямого стержня."));
@@ -211,6 +208,7 @@ namespace KR.Rebar.Revit2024
                 foreach (string id in c.Kept.Values)
                     preserved.Add(id, BarState((NativeBar)doc.GetElement(id)));
             }
+            var tieShapes = PrepareTieShapes(doc, pending, types);
             new AtomicUpdate().Run(doc, delegate
             {
                 foreach (var c in pending)
@@ -225,10 +223,20 @@ namespace KR.Rebar.Revit2024
                     }
                     foreach (var pair in c.Paths)
                         if (!c.Kept.ContainsKey(pair.Key))
-                            final[c].Add(pair.Key, MakeVertical(c.Host, pair.Value, types[pair.Value.Type.Key]).UniqueId);
+                            final[c].Add(pair.Key, MakeVertical(c.Host, pair.Value, types[pair.Value.Type.Key],
+                                pair.Value.Points.Count == 5 ? tieShapes[c][pair.Key] : null).UniqueId);
                 }
             }, delegate
             {
+                bool adjusted = false;
+                foreach (var c in pending)
+                    foreach (var pair in c.Paths)
+                    {
+                        if (c.Kept.ContainsKey(pair.Key)) continue;
+                        var bar = doc.GetElement(final[c][pair.Key]) as NativeBar;
+                        adjusted |= RestoreCoverOffsets(c.Host.Element, bar, pair.Value.Points.Select(c.Host.World).ToArray());
+                    }
+                if (adjusted) doc.Regenerate();
                 var schema = VerticalSchema(true);
                 foreach (var c in pending)
                 {
@@ -238,7 +246,20 @@ namespace KR.Rebar.Revit2024
                     {
                         var bar = doc.GetElement(final[c][pair.Key]) as NativeBar;
                         if (!VerifyVertical(bar, c.Host, pair.Value))
+                        {
+                            if (bar != null && pair.Value.Points.Count == 2)
+                            {
+                                var axis = Centreline(bar, false);
+                                try
+                                {
+                                    var target = pair.Value.Points.Select(c.Host.World).ToArray();
+                                    if (!Matches(axis, target, false) && !Matches(axis, target, true))
+                                        throw AxisMismatch(pair.Value, 0, target, axis);
+                                }
+                                finally { foreach (var line in axis) line.Dispose(); }
+                            }
                             throw new InvalidOperationException("Ось " + pair.Value.Key + " отличается от предпросмотра.");
+                        }
                         string previous;
                         string state = BarState(bar);
                         if (preserved.TryGetValue(bar.UniqueId, out previous) && previous != state)
