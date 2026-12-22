@@ -176,6 +176,10 @@ namespace KR.Rebar.Slabs.Vertical
             double r = (bend + d) / 2, t = p.Cover + d / 2;
             // Keep the entire longitudinal bar inside the rounded corner of the tie.
             double inset = t + Math.Max(Math.Max(r, (d1 + d) / 2), p.Pins ? (p.Cross.BendDiameter + d) / 2 : 0);
+            // With two rows the Skip/Take below never enumerates Positions.
+            // The two corner bars on each side still need one full diameter.
+            Check(s.Depth - 2 * inset >= d1 - Eps,
+                "Продольные стержни противоположных граней пересекаются. Проверьте сечение и защитный слой.");
             double top = p.Extension > 0 ? s.Height + p.Extension : s.Height - p.Cover;
             foreach (double x in Positions(inset, s.Length - inset, d1, d1, p.RowsX))
             foreach (double y in new[] { inset, s.Depth - inset })

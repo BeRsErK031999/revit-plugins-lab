@@ -104,7 +104,9 @@ namespace KR.Rebar.Revit2024.Vertical
                 var h = new VerticalHost(ui.Document.GetElement(id), true);
                 if (h.Shape.Openings.Count != 0 || (section != null && !section.SameAs(h.Shape)))
                     throw new InvalidOperationException("Выберите прямоугольные конструкции одинаковых размеров без проёмов.");
-                section = h.Shape;
+                // Use the same reference section as the editor. Adjacent
+                // comparisons alone can accumulate tolerance across the group.
+                if (section == null) section = h.Shape;
                 keys.Add(h.Element.UniqueId);
             }
             return keys.ToArray();

@@ -34,9 +34,9 @@ namespace KR.Rebar.Revit2024.Vertical
         {
             Element = element;
             Cage = cage;
-            Version = element.VersionGuid;
-            if (!Supports(element, cage) || !RebarHostData.IsValidHost(element))
+            if (element == null || !element.IsValidObject || !Supports(element, cage) || !RebarHostData.IsValidHost(element))
                 throw new InvalidOperationException("Выберите несущий железобетонный элемент без отделки.");
+            Version = element.VersionGuid;
             Wall wall = element as Wall;
             if (wall != null)
             {

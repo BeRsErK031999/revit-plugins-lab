@@ -85,8 +85,8 @@ namespace KR.Rebar.Revit2024.Team
                 ticks < 0 || ticks > DateTime.MaxValue.Ticks) return null;
             var utc = new DateTime(ticks, DateTimeKind.Utc);
             var kind = (EntryKind)(fields[1][0] - '0');
-            if (presence != (kind == EntryKind.Presence) || utc > now.AddSeconds(25) ||
-                (presence && now - utc > TimeSpan.FromSeconds(75))) return null;
+            if (presence != (kind == EntryKind.Presence) || utc - now > TimeSpan.FromSeconds(25) ||
+                (presence && now - utc >= TimeSpan.FromSeconds(75))) return null;
             try { return new TeamEntry(kind, utc, fields[3], fields[4], key); }
             catch (ArgumentException) { return null; }
         }
@@ -212,6 +212,20 @@ namespace KR.Rebar.Revit2024.Team
             return files.Take(max).ToArray();
         }
 
+        // Validate the name written by Publish before sorting it into the visible window.
+        // A corrupt or unrelated file must not displace a valid message.
+        private static bool ValidName(string name, bool presence, out long timestamp)
+        {
+            timestamp = 0;
+            int offset = presence ? 33 : 0;
+            Guid ignored;
+            return name.Length == offset + 56 && name.EndsWith(".kr1", StringComparison.OrdinalIgnoreCase) &&
+                (!presence || (name[32] == '-' && Guid.TryParseExact(name.Substring(0, 32), "N", out ignored))) &&
+                name[offset + 19] == '-' && Guid.TryParseExact(name.Substring(offset + 20, 32), "N", out ignored) &&
+                long.TryParse(name.Substring(offset, 19), NumberStyles.None, Inv, out timestamp) &&
+                timestamp <= DateTime.MaxValue.Ticks;
+        }
+
         private static TeamEntry Read(string path, DateTime now, bool presence)
         {
             try
@@ -249,25 +263,36 @@ namespace KR.Rebar.Revit2024.Team
                 token.ThrowIfCancellationRequested();
                 var name = Path.GetFileName(path);
                 long timestamp;
-                if (name.Length < 52 || name[32] != '-' ||
-                    !long.TryParse(name.Substring(33, 19), NumberStyles.None, Inv, out timestamp) ||
+                if (!ValidName(name, true, out timestamp) ||
                     timestamp < now.AddSeconds(-75).Ticks) continue;
                 var id = name.Substring(0, 32);
                 if (participants.ContainsKey(id)) continue;
                 var member = Read(path, now, true);
-                if (member != null) participants.Add(id, member);
+                if (member != null && member.Utc.Ticks == timestamp) participants.Add(id, member);
             }
-            var today = Names(Day(now), 5000, ref truncated);
-            var recent = today
-                .Concat(today.Length >= 100 ? new string[0] : Names(Day(now.AddDays(-1)), 5000, ref truncated))
-                .OrderByDescending(path => path, StringComparer.Ordinal).Take(100).ToArray();
             var messages = new Dictionary<string, TeamEntry>();
-            foreach (var path in recent)
+            // Bound I/O on slow shares even when most of the recent files are damaged.
+            int remaining = 200;
+            for (int day = 0; day < 2 && messages.Count < 100 && remaining > 0; day++)
             {
-                token.ThrowIfCancellationRequested();
-                TeamEntry message;
-                if (!cache.TryGetValue(path, out message)) message = Read(path, now, false);
-                if (message != null) messages[path] = message;
+                var date = now.Date.AddDays(-day);
+                var paths = Names(Day(date), 5000, ref truncated);
+                foreach (var path in paths.OrderByDescending(p => p, StringComparer.Ordinal))
+                {
+                    token.ThrowIfCancellationRequested();
+                    long timestamp;
+                    if (!ValidName(Path.GetFileName(path), false, out timestamp) ||
+                        new DateTime(timestamp).Date != date) continue;
+                    TeamEntry message;
+                    if (!cache.TryGetValue(path, out message))
+                    {
+                        message = Read(path, now, false);
+                        remaining--;
+                    }
+                    if (message != null && message.Utc.Ticks == timestamp) messages[path] = message;
+                    if (messages.Count == 100) break;
+                    if (remaining == 0) { truncated = true; break; }
+                }
             }
             cache.Clear();
             foreach (var pair in messages) cache.Add(pair.Key, pair.Value);

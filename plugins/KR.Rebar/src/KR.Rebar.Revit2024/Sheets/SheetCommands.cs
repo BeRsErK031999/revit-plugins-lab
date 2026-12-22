@@ -160,7 +160,9 @@ namespace KR.Rebar.Revit2024.Sheets
 
         private void ReadSheets(bool publish)
         {
-            var active = doc.ActiveView.Id.Value;
+            sheets.Clear();
+            var activeView = doc.ActiveView;
+            long? active = activeView == null ? (long?)null : activeView.Id.Value;
             foreach (ViewSheet sheet in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>()
                 .Where(x => !x.IsTemplate).OrderBy(x => SheetRules.SortKey(x.SheetNumber), SheetRules.Names))
             {
@@ -192,6 +194,7 @@ namespace KR.Rebar.Revit2024.Sheets
 
         private void ReadViews()
         {
+            viewports.Clear();
             var all = new List<IssueRow>();
             foreach (Viewport vp in new FilteredElementCollector(doc).OfClass(typeof(Viewport)))
             {

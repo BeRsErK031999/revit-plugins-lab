@@ -21,6 +21,7 @@ namespace KR.Rebar.Slabs.Vertical
             Name = (name ?? "").Trim();
             Profile = profile ?? "";
             Applied = applied ?? "";
+            if (hosts == null) throw new ArgumentNullException("hosts", "Выберите состав ТЗА.");
             Hosts = Array.AsReadOnly(hosts.ToArray());
             if (Id == Guid.Empty || Name.Length == 0 || Name.Length > 72 || Name.Any(char.IsControl) ||
                 Hosts.Count < 1 || Hosts.Count > 100 || Hosts.Any(h => string.IsNullOrWhiteSpace(h) ||
@@ -51,7 +52,8 @@ namespace KR.Rebar.Slabs.Vertical
         }
 
         static string Encode(string value) { return Convert.ToBase64String(Encoding.UTF8.GetBytes(value)); }
-        static string Decode(string text) { return Encoding.UTF8.GetString(Convert.FromBase64String(text)); }
+        static readonly Encoding StrictUtf8 = new UTF8Encoding(false, true);
+        static string Decode(string text) { return StrictUtf8.GetString(Convert.FromBase64String(text)); }
 
         public static string Revision(CageSet item)
         {
@@ -86,8 +88,13 @@ namespace KR.Rebar.Slabs.Vertical
             {
                 string[] cells = line.Split('|');
                 if (cells.Length != 5) throw new InvalidDataException("Не удалось прочитать состав ТЗА.");
-                sets.Add(new CageSet(Guid.ParseExact(cells[0], "N"), Decode(cells[1]),
-                    cells[4].Split(',').Select(Decode), Decode(cells[2]), Decode(cells[3])));
+                try
+                {
+                    sets.Add(new CageSet(Guid.ParseExact(cells[0], "N"), Decode(cells[1]),
+                        cells[4].Split(',').Select(Decode), Decode(cells[2]), Decode(cells[3])));
+                }
+                catch (FormatException ex) { throw new InvalidDataException("Повреждена запись в реестре ТЗА.", ex); }
+                catch (ArgumentException ex) { throw new InvalidDataException("Некорректные данные в реестре ТЗА.", ex); }
             }
             Validate(sets);
             return sets;

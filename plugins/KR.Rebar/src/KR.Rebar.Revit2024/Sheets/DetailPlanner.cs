@@ -49,10 +49,14 @@ namespace KR.Rebar.Revit2024.Sheets
         }
 
         internal DetailPlanner(UIDocument ui)
+            : this(ui.Document, ui.Document.ActiveView as ViewPlan, ui.Selection.GetElementIds()) { }
+
+        internal DetailPlanner(Document document, ViewPlan plan, IEnumerable<ElementId> selection)
         {
-            doc = ui.Document;
-            view = doc.ActiveView as ViewPlan;
-            if (view == null || view.IsTemplate || view.ViewType == ViewType.AreaPlan ||
+            doc = document;
+            view = plan;
+            if (view == null || !view.IsValidObject || !view.Document.Equals(doc) ||
+                view.IsTemplate || view.ViewType == ViewType.AreaPlan ||
                 !FilteredElementCollector.IsViewValidForElementIteration(doc,view.Id))
                 throw new InvalidOperationException("Откройте план этажа, перекрытия или конструкций.");
             scale = view.Scale;
@@ -60,7 +64,7 @@ namespace KR.Rebar.Revit2024.Sheets
             right = view.RightDirection;
             normal = right.CrossProduct(up).Normalize();
             plane = view.GenLevel == null ? 0 : normal.Z * view.GenLevel.ProjectElevation;
-            selected = ui.Selection.GetElementIds().Select(doc.GetElement).Where(e => e != null).ToList();
+            selected = selection.Select(doc.GetElement).Where(e => e != null).ToList();
         }
 
         internal List<IssueRow> Read()

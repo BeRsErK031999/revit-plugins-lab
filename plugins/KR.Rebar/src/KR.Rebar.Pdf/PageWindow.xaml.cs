@@ -37,29 +37,20 @@ namespace KR.Rebar.Pdf
             var dialog=new SaveFileDialog{Filter="PDF (*.pdf)|*.pdf",FileName=Path.GetFileNameWithoutExtension(source)+" — обновлено.pdf"};
             if(dialog.ShowDialog(this)==true)Run(dialog.FileName);
         }
-        static string Stamp(string path)
-        {
-            var file=new FileInfo(path);
-            return file.Length+"-"+file.LastWriteTimeUtc.Ticks;
-        }
         async void Run(string output)
         {
             if(busy)return;
             if(source==null || updates==null){ Summary.Text="Выберите оба файла.";return; }
             busy=true;
             SourceFile.IsEnabled=Replacement.IsEnabled=Mapping.IsEnabled=Preview.IsEnabled=Write.IsEnabled=false;
-            Summary.Text="Проверяем страницы…";
+            Summary.Text=output==null?"Проверяем страницы…":"Проверяем исходные файлы и сохраняем копию…";
             try
             {
                 var mapping=Mapping.Text;
                 var before=verified;
-                var message=await Task.Run(delegate {
-                    var stamp=Stamp(source)+"|"+Stamp(updates);
-                    if(output!=null && before!=stamp)throw new IOException("Исходные файлы изменились. Повторите проверку.");
-                    var result=PdfUpdate.Compose(source,updates,mapping,output);
-                    verified=stamp;
-                    return result;
-                });
+                string stamp=null;
+                var message=await Task.Run(()=>PdfUpdate.Compose(source,updates,mapping,output,before,out stamp));
+                verified=stamp;
                 Summary.Text=output==null?message:"Копия сохранена\n"+output;
                 Write.IsEnabled=output==null;
             }

@@ -170,17 +170,17 @@ namespace KR.Rebar.Revit2024
                 throw Mismatch(path, "Не найдена стандартная форма арматуры.");
 
             XYZ[] expected = path.Points.Select(p => World(slab, p)).ToArray();
-            if(path.Positions>1)
+            Action<int, IList<Curve>> verifyPosition = null;
+            if (path.Positions > 1)
             {
-                XYZ step=DistributionAxis(slab,path)*Internal(path.Pitch);
-                for(int i=1;i<path.Positions;i++)
+                XYZ step = DistributionAxis(slab, path) * Internal(path.Pitch);
+                verifyPosition = delegate(int i, IList<Curve> member)
                 {
-                    var target=new[]{expected[0]+step*i,expected[1]+step*i};
-                    var member=bar.GetTransformedCenterlineCurves(false,false,false,
-                        MultiplanarOption.IncludeAllMultiplanarCurves,i);
-                    try {if(!Matches(member,target,false) && !Matches(member,target,true))throw AxisMismatch(path,i,target,member);}
-                    finally {foreach(var curve in member)curve.Dispose();}
-                }
+                    var offset = step * i;
+                    var target = new[] { expected[0] + offset, expected[1] + offset };
+                    if (!Matches(member, target, false) && !Matches(member, target, true))
+                        throw AxisMismatch(path, i, target, member);
+                };
             }
             if (expected.Length == 4)
             {
@@ -208,7 +208,7 @@ namespace KR.Rebar.Revit2024
                 double length = Mm(actual.Sum(c => c.Length));
                 if (Math.Abs(length - path.Length) > CheckMm)
                     throw Mismatch(path, string.Format("Длина по эскизу {0:0.###} мм, в Revit {1:0.###} мм.", path.Length, length));
-                return BarState(bar, type.Key, type.Diameter, type.BendDiameter, shape.UniqueId, actual);
+                return BarState(bar, type.Key, type.Diameter, type.BendDiameter, shape.UniqueId, actual, verifyPosition);
             }
             finally { foreach (Curve curve in actual) curve.Dispose(); }
         }
@@ -261,33 +261,53 @@ namespace KR.Rebar.Revit2024
             }
         }
 
-        private static string BarState(NativeBar bar)
+        private static string BarState(NativeBar bar, Dictionary<long, BarTypeSpec> types,
+                                       Dictionary<long, string> shapes)
         {
             Document doc = bar.Document;
-            var type = (RebarBarType)doc.GetElement(bar.GetTypeId());
+            var typeId = bar.GetTypeId();
+            var shapeId = bar.GetShapeId();
+            BarTypeSpec type;
+            string key;
+            if (!types.TryGetValue(typeId.Value, out type))
+            {
+                type = ReadType(doc.GetElement(typeId) as RebarBarType);
+                if (type == null) throw new InvalidOperationException("Не найден тип стержня " + bar.Id.Value);
+                types.Add(typeId.Value, type);
+            }
+            if (!shapes.TryGetValue(shapeId.Value, out key))
+            {
+                var shape = doc.GetElement(shapeId) as RebarShape;
+                if (shape == null) throw new InvalidOperationException("Не найдена форма стержня " + bar.Id.Value);
+                key = shape.UniqueId;
+                shapes.Add(shapeId.Value, key);
+            }
             IList<Curve> curves = Centreline(bar, false);
             try
             {
-                return BarState(bar, type.UniqueId, Mm(type.BarModelDiameter), Mm(type.StandardBendDiameter),
-                    doc.GetElement(bar.GetShapeId()).UniqueId, curves);
+                return BarState(bar, type.Key, type.Diameter, type.BendDiameter, key, curves);
             }
             finally { foreach (Curve curve in curves) curve.Dispose(); }
         }
 
         private static string BarState(NativeBar bar, string typeKey, double diameter, double bendDiameter,
-            string shapeKey, IList<Curve> curves)
+            string shapeKey, IList<Curve> curves, Action<int, IList<Curve>> verifyPosition = null)
         {
             var text = new StringBuilder();
             text.Append(typeKey).Append('|').Append(shapeKey);
-            if(bar.NumberOfBarPositions>1)
+            int positions=bar.NumberOfBarPositions;
+            if(positions>1)
             {
-                text.Append("|set|").Append(bar.NumberOfBarPositions.ToString(Inv));
-                for(int i=1;i<bar.NumberOfBarPositions;i++)
+                text.Append("|set|").Append(positions.ToString(Inv));
+                for(int i=1;i<positions;i++)
                 {
                     var set=bar.GetTransformedCenterlineCurves(false,false,false,
                         MultiplanarOption.IncludeAllMultiplanarCurves,i);
                     try
                     {
+                        // Reuse each transformed curve for verification and the fingerprint.
+                        // A later inspection after commit still reads the model independently.
+                        if(verifyPosition!=null)verifyPosition(i,set);
                         if(set.Count!=1 || !(set[0] is Line))throw new InvalidOperationException("Изменена форма массива.");
                         AppendPoint(text,set[0].GetEndPoint(0));
                         AppendPoint(text,set[0].GetEndPoint(1));

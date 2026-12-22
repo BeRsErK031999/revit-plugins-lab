@@ -72,6 +72,8 @@ namespace KR.Rebar.Revit2024
                     return Blocked(host, "Изменился состав стержней либо скопировано основание.");
                 var byId = byPath.ToDictionary(p => p.Value, p => p.Key, StringComparer.Ordinal);
                 var records = new List<string>();
+                var observedTypes = new Dictionary<long, BarTypeSpec>();
+                var observedShapes = new Dictionary<long, string>();
                 foreach (NativeBar bar in actual)
                 {
                     string path;
@@ -80,7 +82,7 @@ namespace KR.Rebar.Revit2024
                     conflict = AccessConflict(bar);
                     if (conflict.Length != 0) return Blocked(bar, conflict);
                     ids.Add(path, bar.UniqueId);
-                    records.Add(Entry(path, bar.UniqueId, BarState(bar)));
+                    records.Add(Entry(path, bar.UniqueId, BarState(bar, observedTypes, observedShapes)));
                 }
                 string fingerprint = Digest(records);
                 if (fingerprint != master.Get<string>("State"))
@@ -197,6 +199,8 @@ namespace KR.Rebar.Revit2024
             var types = ValidatePlanTypes(doc, pending.SelectMany(c => c.Paths.Values));
             var final = new Dictionary<VerticalChange, Dictionary<string, string>>();
             var preserved = new Dictionary<string, string>();
+            var beforeTypes = new Dictionary<long, BarTypeSpec>();
+            var beforeShapes = new Dictionary<long, string>();
             foreach (var c in pending)
             {
                 var e = c.Host.Element;
@@ -206,7 +210,7 @@ namespace KR.Rebar.Revit2024
                     throw new InvalidOperationException("Конструкция изменилась. Откройте настройки снова.");
                 final.Add(c, new Dictionary<string, string>(c.Kept));
                 foreach (string id in c.Kept.Values)
-                    preserved.Add(id, BarState((NativeBar)doc.GetElement(id)));
+                    preserved.Add(id, BarState((NativeBar)doc.GetElement(id), beforeTypes, beforeShapes));
             }
             var tieShapes = PrepareTieShapes(doc, pending, types);
             new AtomicUpdate().Run(doc, delegate
@@ -242,6 +246,8 @@ namespace KR.Rebar.Revit2024
                 {
                     var host = c.Host.Element;
                     var records = new List<string>();
+                    var observedTypes = new Dictionary<long, BarTypeSpec>();
+                    var observedShapes = new Dictionary<long, string>();
                     foreach (var pair in c.Paths)
                     {
                         var bar = doc.GetElement(final[c][pair.Key]) as NativeBar;
@@ -261,7 +267,7 @@ namespace KR.Rebar.Revit2024
                             throw new InvalidOperationException("Ось " + pair.Value.Key + " отличается от предпросмотра.");
                         }
                         string previous;
-                        string state = BarState(bar);
+                        string state = BarState(bar, observedTypes, observedShapes);
                         if (preserved.TryGetValue(bar.UniqueId, out previous) && previous != state)
                             throw new InvalidOperationException("Revit изменил сохраняемый стержень. Проверьте связи.");
                         records.Add(Entry(pair.Key, bar.UniqueId, state));

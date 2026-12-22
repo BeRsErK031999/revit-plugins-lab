@@ -23,21 +23,10 @@ namespace KR.Rebar.Revit2024.Team
                 if (doc.IsReadOnly || doc.IsModifiable || AtomicUpdate.IsPending)
                     return Explain("Проект недоступен для записи. Завершите текущую команду.");
 
-                var selection = ui.Selection.GetElementIds();
-                var selected = new HashSet<ElementId>(selection);
+                var selected = ui.Selection.GetElementIds();
                 var rods = new List<NativeBar>();
                 var systems = new List<SystemBar>();
-                using (var collector = new FilteredElementCollector(doc, view.Id))
-                {
-                    foreach (var element in collector.OfCategory(BuiltInCategory.OST_Rebar).WhereElementIsNotElementType())
-                    {
-                        if (selected.Count > 0 && !selected.Contains(element.Id)) continue;
-                        var rod = element as NativeBar;
-                        var system = element as SystemBar;
-                        if (rod != null) rods.Add(rod);
-                        if (system != null) systems.Add(system);
-                    }
-                }
+                Collect(view, selected, rods, systems);
                 int count = rods.Count + systems.Count;
                 if (count == 0) return Explain(selected.Count > 0
                     ? "Среди выбранных элементов нет стержней активного вида. Снимите выделение или выберите арматуру."
@@ -63,11 +52,12 @@ namespace KR.Rebar.Revit2024.Team
                 var target = choice == TaskDialogResult.CommandLink1 ? ViewDetailLevel.Fine : ViewDetailLevel.Medium;
                 bool through = choice == TaskDialogResult.CommandLink3;
                 if (!detail && !through && choice != TaskDialogResult.CommandLink4) return Result.Cancelled;
-                if (detail && view.DetailLevel == target) return Explain("На виде уже задан выбранный уровень детализации.");
                 if (detail)
                 {
+                    if (!view.HasDetailLevel()) return Explain("Этот вид не поддерживает уровни детализации.");
+                    if (view.DetailLevel == target) return Explain("На виде уже задан выбранный уровень детализации.");
                     var parameter = view.get_Parameter(BuiltInParameter.VIEW_DETAIL_LEVEL);
-                    if (parameter == null || parameter.IsReadOnly)
+                    if (!view.CanModifyDetailLevel() || parameter == null || parameter.IsReadOnly)
                         return Explain("Детализация вида недоступна для изменения. Проверьте шаблон вида.");
                 }
                 int changed = 0;
@@ -75,27 +65,7 @@ namespace KR.Rebar.Revit2024.Team
                 {
                     if (transaction.Start() != TransactionStatus.Started)
                         throw new InvalidOperationException("Revit не начал изменение вида.");
-                    if (detail)
-                    {
-                        view.DetailLevel = target;
-                        if (view.DetailLevel != target) throw new InvalidOperationException("Проверьте шаблон вида.");
-                        changed = 1;
-                    }
-                    else
-                    {
-                        foreach (var rod in rods)
-                        {
-                            if (rod.IsUnobscuredInView(view) == through) continue;
-                            rod.SetUnobscuredInView(view, through);
-                            changed++;
-                        }
-                        foreach (var bar in systems)
-                        {
-                            if (bar.IsUnobscuredInView(view) == through) continue;
-                            bar.SetUnobscuredInView(view, through);
-                            changed++;
-                        }
-                    }
+                    changed = Apply(view, rods, systems, choice);
                     if (changed == 0)
                     {
                         transaction.RollBack();
@@ -114,6 +84,54 @@ namespace KR.Rebar.Revit2024.Team
                 message = "Ошибка при изменении вида. Проверьте доступ к элементам и настройки шаблона. " + ex.Message;
                 return Result.Failed;
             }
+        }
+
+        internal static void Collect(View3D view, ICollection<ElementId> selected,
+            List<NativeBar> rods, List<SystemBar> systems)
+        {
+            // Apply the native quick filter before expanding any unselected rebar.
+            using (var collector = new FilteredElementCollector(view.Document, view.Id))
+            using (var filter = selected.Count == 0 ? null : new ElementIdSetFilter(selected))
+            {
+                if (filter != null) collector.WherePasses(filter);
+                foreach (var element in collector.OfCategory(BuiltInCategory.OST_Rebar).WhereElementIsNotElementType())
+                {
+                    var rod = element as NativeBar;
+                    var system = element as SystemBar;
+                    if (rod != null) rods.Add(rod);
+                    if (system != null) systems.Add(system);
+                }
+            }
+        }
+
+        // The caller owns the transaction. Unrecognized or cancelled actions never modify a view.
+        internal static int Apply(View3D view, List<NativeBar> rods, List<SystemBar> systems, TaskDialogResult choice)
+        {
+            if (rods.Count + systems.Count == 0) return 0;
+            if (choice == TaskDialogResult.CommandLink1 || choice == TaskDialogResult.CommandLink2)
+            {
+                var target = choice == TaskDialogResult.CommandLink1 ? ViewDetailLevel.Fine : ViewDetailLevel.Medium;
+                if (view.DetailLevel == target) return 0;
+                view.DetailLevel = target;
+                if (view.DetailLevel != target) throw new InvalidOperationException("Проверьте шаблон вида.");
+                return 1;
+            }
+            bool through = choice == TaskDialogResult.CommandLink3;
+            if (!through && choice != TaskDialogResult.CommandLink4) return 0;
+            int changed = 0;
+            foreach (var rod in rods)
+            {
+                if (rod.IsUnobscuredInView(view) == through) continue;
+                rod.SetUnobscuredInView(view, through);
+                changed++;
+            }
+            foreach (var bar in systems)
+            {
+                if (bar.IsUnobscuredInView(view) == through) continue;
+                bar.SetUnobscuredInView(view, through);
+                changed++;
+            }
+            return changed;
         }
 
         private static Result Explain(string text)

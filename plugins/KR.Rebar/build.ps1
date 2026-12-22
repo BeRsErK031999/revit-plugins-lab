@@ -33,6 +33,8 @@ try {
     & '.\tests\Slabs.Tests\bin\Release\net48\Slabs.Tests.exe'
     if ($LASTEXITCODE -ne 0) { throw 'Slab tests failed.' }
     & '.\tests\Integration\Test-Changes.ps1'
+    & '.\tests\Integration\SheetsRegression.ps1'
+    & '.\tests\Integration\TeamChecks.ps1'
     if ($TestUI) {
         & '.\tests\Preview.Tests\bin\Release\net48\Preview.Tests.exe' 'artifacts'
         if ($LASTEXITCODE -ne 0) { throw 'WPF checks failed.' }

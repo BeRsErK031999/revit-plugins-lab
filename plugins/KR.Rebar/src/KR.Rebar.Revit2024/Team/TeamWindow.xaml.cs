@@ -2,7 +2,6 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -400,41 +399,10 @@ namespace KR.Rebar.Revit2024.Team
             {
                 string path = Path.Combine(LocalRoot, "Logs", "Revit2024.log");
                 LogTitle.Text = "Последние события KR.Rebar  ·  время UTC  ·  до 128 КБ";
-                if (!File.Exists(path)) { LogView.Text = "Пока нет записей."; return; }
-                using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                {
-                    long start = Math.Max(0, input.Length - 131072);
-                    input.Seek(start, SeekOrigin.Begin);
-                    using (var reader = new StreamReader(input, Encoding.UTF8))
-                    {
-                        if (start > 0) reader.ReadLine();
-                        LogView.Text = reader.ReadToEnd();
-                    }
-                }
+                LogView.Text = TeamLog.ReadTail(path);
                 LogView.ScrollToEnd();
             }
             catch (Exception ex) { LogView.Text = "Журнал недоступен. " + ex.Message; }
-        }
-
-        private static string InspectRelease(string dir)
-        {
-            try
-            {
-                Version version = null;
-                if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) return "пропущено перенаправление";
-                foreach (var part in new[] { "Core", "Slabs", "UI", "Revit2024" })
-                {
-                    string name = "KR.Rebar." + part;
-                    string path = Path.Combine(dir, name + ".dll");
-                    if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                        return "проверьте " + name;
-                    var info = AssemblyName.GetAssemblyName(path);
-                    if (info.Name != name || (version != null && version != info.Version)) return "несогласованные библиотеки";
-                    version = info.Version;
-                }
-                return "Версия " + version + "  ·  4 библиотеки";
-            }
-            catch (Exception ex) { return "ошибка чтения " + ex.GetType().Name; }
         }
 
         private void CheckVersions(object sender, RoutedEventArgs args)
@@ -449,7 +417,7 @@ namespace KR.Rebar.Revit2024.Team
                 if (Directory.Exists(releases) && (File.GetAttributes(releases) & FileAttributes.ReparsePoint) == 0)
                 {
                     foreach (var dir in Directory.EnumerateDirectories(releases, "v*").Take(32))
-                        text.AppendLine(InspectRelease(dir) + "   " + Path.GetFileName(dir).Substring(0, Math.Min(12, Path.GetFileName(dir).Length))
+                        text.AppendLine(TeamLog.InspectRelease(dir) + "   " + Path.GetFileName(dir).Substring(0, Math.Min(12, Path.GetFileName(dir).Length))
                             + (string.Equals(InstallDirectory, dir, StringComparison.OrdinalIgnoreCase) ? "   ·   загружено" : ""));
                 }
                 else text.AppendLine("Каталог локальных выпусков не найден.");

@@ -100,6 +100,39 @@ static class WindowTests
         Check(w.CoverWarning==null,"Unknown cover produced a warning");
         w.Close();
     }
+    static void DensePreview()
+    {
+        var host=new SlabSnapshot("dense","Тестовая плита",60000,40000,200,null,
+            slab.Origin,slab.AxisX,slab.AxisY);
+        var w=NewWindow(host);
+        try
+        {
+            w.Show();
+            var input=State();
+            foreach(var k in new[]{"TopX","TopY","BottomX","BottomY"})
+            { input[k+".Step"]="20"; input[k+".First"]="10"; }
+            input["SideCover"]="4";
+            input["GroupBars"]="1";
+            w.SetValues(input); WaitFor(w);
+            Check(w.Current.Bars.Count==10000 && w.Current.Elements.Sum(e=>e.Positions)==10000,
+                "Dense plan or split array lost bars");
+            string fitted=SurfaceDigest(w);
+            var surface=(PreviewSurface)w.FindName("Surface");
+            var current=w.Current;
+            surface.ZoomBy(4);
+            Check(fitted!=SurfaceDigest(w),"Zoom did not update dense plan");
+            surface.Fit();
+            Check(fitted==SurfaceDigest(w) && w.Current==current,"Fit changed dense plan");
+            var step=(TextBox)w.FindName("TopX_Step");
+            for(int i=0;i<50;i++)step.Text=i%2==0?"25":"20";
+            Check(!((Button)w.FindName("ApplyButton")).IsEnabled,"Stale dense plan can be written");
+            WaitFor(w);
+            Check(w.Current.Revision>current.Revision && w.Current.Bars.Count==10000 &&
+                SurfaceDigest(w)==fitted,"Wrong final frame after dense edits");
+            Console.WriteLine("PASS WPF 10000 axes, grouped positions, zoom, fit and 50 rapid edits");
+        }
+        finally { w.Close(); }
+    }
     static WeakReference Cycle(int i)
     {
         var w=NewWindow(slab);w.Show();w.SetValues(State());
@@ -281,6 +314,23 @@ static class WindowTests
             ((CheckBox)rc.FindName("Lap")).IsChecked=true;
             Check(((TextBlock)rc.FindName("Result")).Text.Contains("627"),"Lap");
             Save(rc,Path.Combine(folder,"reference.png"));
+            var detail=(TextBlock)rc.FindName("Result");
+            var lap=(CheckBox)rc.FindName("Lap");
+            ((ComboBox)rc.FindName("ActionType")).SelectedIndex=1;
+            Check(lap.IsChecked==false && detail.Text.Contains("392"),"Compression or stale lap");
+            ((TextBox)rc.FindName("Ratio")).Text="0,75";
+            var decimalResult=detail.Text;
+            ((TextBox)rc.FindName("Ratio")).Text="0.75";
+            Check(detail.Text==decimalResult && lap.IsEnabled,"Reference decimal separator");
+            ((TextBox)rc.FindName("Ratio")).Text="1.01";
+            Check(!lap.IsEnabled && !detail.Text.Contains("Анкеровка"),"Invalid area ratio");
+            ((TextBox)rc.FindName("Pitch")).Text="0";
+            ((TextBox)rc.FindName("Number")).Text="1.5";
+            Check(((TextBlock)rc.FindName("Area")).Text.Contains("шаг") &&
+                  ((TextBlock)rc.FindName("Details")).Text.Contains("количество"),"Invalid pitch/count");
+            ((ComboBox)rc.FindName("Diameter")).SelectedIndex=-1;
+            Check(detail.Text=="" && !lap.IsEnabled,"Stale diameter");
+            Console.WriteLine("PASS Reference tension, compression, lap reset, decimal separators, invalid ratio, pitch, count and selection");
             rc.Close();
             var two=new SlabSnapshot("demo","Плита с двумя проёмами",6000,4000,260,slab.Origin,
                 slab.AxisX,slab.AxisY,new[]{opening.Opening,new RectMm(3600,2400,4600,3200)});
@@ -335,6 +385,7 @@ static class WindowTests
             ((RadioButton)w.FindName("EdgePage")).IsChecked=true;Pump(20);
             Save(w,Path.Combine(folder,"perimeter.png"));
             w.Close();
+            DensePreview();
             for(int i=0;i<5;i++){Cycle(i);Pump(2);}
             long before=ManagedBytes();
             var weak=new List<WeakReference>();

@@ -18,6 +18,7 @@ namespace KR.Rebar.Revit2024.Area
         private readonly TextBox[] steps = new TextBox[4];
         private readonly TextBlock[] summaries = new TextBlock[4];
         private AreaLayout layout;
+        private bool copying;
         internal AreaRequest Request { get; private set; }
         internal bool Accepted { get; private set; }
 
@@ -103,7 +104,7 @@ namespace KR.Rebar.Revit2024.Area
 
         private void Invalidate(object sender, RoutedEventArgs args)
         {
-            if (!IsInitialized) return;
+            if (!IsInitialized || copying) return;
             bool redraw = layout != null;
             layout = null;
             Request = null;
@@ -118,13 +119,17 @@ namespace KR.Rebar.Revit2024.Area
 
         private void CopyToLower(object sender, RoutedEventArgs args)
         {
-            for (int i = 0; i < 2; i++)
+            copying = true;
+            try
             {
-                enabled[i + 2].IsChecked = enabled[i].IsChecked;
-                types[i + 2].SelectedItem = types[i].SelectedItem;
-                steps[i + 2].Text = steps[i].Text;
+                for (int i = 0; i < 2; i++)
+                {
+                    enabled[i + 2].IsChecked = enabled[i].IsChecked;
+                    types[i + 2].SelectedItem = types[i].SelectedItem;
+                    steps[i + 2].Text = steps[i].Text;
+                }
             }
-            Invalidate(this, args);
+            finally { copying = false; Invalidate(this, args); }
         }
 
         private void Warn(string message)

@@ -101,6 +101,18 @@ namespace KR.Rebar.Slabs.Tests
 
         static void Cage()
         {
+            // Two rows have no intermediate position. Ø16 corners at a 54 mm
+            // inset overlap until the section depth reaches 124 mm.
+            var narrow = Defaults(true);
+            narrow.RowsY = 2;
+            foreach (bool paired in new[] { false, true })
+            {
+                narrow.Paired = paired;
+                narrow.Lap = 80;
+                Reject(() => VerticalLayout.Build(new VerticalSection(600, 123, 3000, new RectMm[0]), narrow));
+                var limit = VerticalLayout.Build(new VerticalSection(600, 124, 3000, new RectMm[0]), narrow);
+                Check(limit.Count(b => b.Group == "Main") == 8, "two-row cage just fits");
+            }
             var s = new VerticalSection(600, 400, 3000, new RectMm[0]);
             var p = Defaults(true);
             p.BottomZone = 400;
@@ -262,6 +274,7 @@ namespace KR.Rebar.Slabs.Tests
             var book = new CageRegister(path, "project-1");
             var item = new CageSet(Guid.NewGuid(), "ТЗА-1", new[] { "host1", "host2" }, "<test/>", "");
             Reject(() => new CageSet(Guid.NewGuid(), "Тест", new[] { "host1", "host1" }, "", ""));
+            Reject(() => new CageSet(Guid.NewGuid(), "Тест", null, "", ""));
             try
             {
                 book.Change(null, item);
@@ -279,6 +292,17 @@ namespace KR.Rebar.Slabs.Tests
                 Check(refused && book.Read().Single().Applied == "state", "stale registry write");
                 book.Change(next, null);
                 Check(book.Read().Count == 0, "remove register entry");
+                string file = Path.Combine(path, CageRegister.Fingerprint(new[] { "project-1" }) + ".tza");
+                string header = File.ReadAllText(file);
+                foreach (string bad in new[] { "bad-id|QQ==|||YQ==", item.Id.ToString("N") + "|/w==|||YQ==" })
+                {
+                    // Invalid GUID and invalid UTF-8 bytes must not be silently rewritten.
+                    File.WriteAllText(file, header + bad);
+                    refused = false;
+                    try { book.Change(null, item); }
+                    catch (InvalidDataException) { refused = true; }
+                    Check(refused && File.ReadAllText(file) == header + bad, "damaged register protected");
+                }
             }
             finally
             {

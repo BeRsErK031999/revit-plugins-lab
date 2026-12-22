@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using KR.Rebar.Core;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.ExtensibleStorage;
 using Autodesk.Revit.DB.Structure;
@@ -141,6 +142,10 @@ namespace KR.Rebar.Revit2024
                 if (!Valid(master, floor, host) || master.Get<int>("Count") != bars.Count || bars.Count == 0)
                     return Blocked(floor, "Состав раскладки изменён, метка повреждена или плита скопирована. Проверьте стержни вручную.");
 
+                // Cache within this read only. The next Inspect (including the post-commit
+                // verification) must observe updated types and shapes again.
+                var types = new Dictionary<long, BarTypeSpec>();
+                var shapes = new Dictionary<long, string>();
                 foreach (NativeBar bar in bars)
                 {
                     conflict = AccessConflict(bar);
@@ -150,10 +155,11 @@ namespace KR.Rebar.Revit2024
                         if (!Valid(tag, bar, host) || !IsManagedLayout(bar, floor,tag.Get<int>("Count")))
                             return Blocked(bar, "Обнаружена чужая, скопированная или изменённая арматура. Автозамена заблокирована.");
                         string path = tag.Get<string>("Plan");
-                        if (string.IsNullOrEmpty(path) || ids.ContainsKey(path) || tag.Get<string>("State") != BarState(bar))
+                        string state = tag.Get<string>("State");
+                        if (string.IsNullOrEmpty(path) || ids.ContainsKey(path) || state != BarState(bar, types, shapes))
                             return Blocked(bar, "Стержень изменён или продублирован. Проверьте ручные правки до обновления.");
                         ids.Add(path, bar.UniqueId);
-                        records.Add(Entry(path, bar.UniqueId, tag.Get<string>("State")));
+                        records.Add(Entry(path, bar.UniqueId, state));
                     }
                 }
                 string fingerprint = Digest(records);

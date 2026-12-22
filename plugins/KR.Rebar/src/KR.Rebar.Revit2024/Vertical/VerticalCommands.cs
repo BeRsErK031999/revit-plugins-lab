@@ -118,7 +118,8 @@ namespace KR.Rebar.Revit2024.Vertical
                 if (added + removed == 0)
                 {
                     if (item != null) RegistryCommand.Record(register, item, profile, RegistryCommand.Describe(doc, item).Stamp);
-                    return Explain("Изменений нет. Сохранены стержни — " + kept + ".");
+                    TaskDialog.Show("KR.Rebar", "Изменений нет. Сохранены стержни — " + kept + ".");
+                    return Result.Succeeded;
                 }
                 using (var ask = new TaskDialog("KR.Rebar"))
                 {

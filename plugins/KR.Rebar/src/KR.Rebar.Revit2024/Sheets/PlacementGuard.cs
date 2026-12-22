@@ -64,7 +64,8 @@ namespace KR.Rebar.Revit2024.Sheets
                 .WhereElementIsNotElementType().Any())
                 throw new InvalidOperationException("Для проверки габаритов нужен лист с основной надписью.");
             return new FilteredElementCollector(doc,sheet.Id).WhereElementIsNotElementType()
-                .Where(e => e is Viewport || e is ScheduleSheetInstance ||
+                .Where(e => e is Viewport ||
+                    (e is ScheduleSheetInstance && !((ScheduleSheetInstance)e).IsTitleblockRevisionSchedule) ||
                     (e.OwnerViewId == sheet.Id && (e is TextNote || e is ImageInstance ||
                     (e is FamilyInstance && e.Category != null &&
                      e.Category.Id.Value == (long)BuiltInCategory.OST_GenericAnnotation)))).ToList();

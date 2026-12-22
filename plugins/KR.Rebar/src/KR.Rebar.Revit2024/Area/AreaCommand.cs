@@ -70,7 +70,6 @@ namespace KR.Rebar.Revit2024.Area
                         break;
                     }
                     request = window.Request;
-                    request.Check(slab, cover);
                     approved = null;
                     problem = null;
                     try
@@ -84,20 +83,7 @@ namespace KR.Rebar.Revit2024.Area
                     Log.Write("area-preview", "rolled-back bars=" + (approved == null ? 0 : approved.Plan.Bars.Count));
                 }
 
-                // The modal preview retains only immutable numeric data. Build a fresh system
-                // and verify again after Revit finalizes the transaction, before assimilation.
-                ElementId created = null;
-                Action verify = delegate
-                {
-                    var area = doc.GetElement(created) as AreaReinforcement;
-                    approved.Compare(Read(area, floor, slab, request, cover));
-                };
-                new AtomicUpdate().Run(doc, delegate
-                {
-                    var area = Make(floor, slab, request);
-                    created = area.Id;
-                    approved.Compare(Read(area, floor, slab, request, cover));
-                }, delegate { }, verify);
+                PlaceApproved(floor, slab, request, cover, approved);
                 Log.Write("area", "created bars=" + approved.Plan.Bars.Count);
                 return Result.Succeeded;
             }
@@ -110,6 +96,28 @@ namespace KR.Rebar.Revit2024.Area
             }
         }
 
+        private static void PlaceApproved(Floor floor, SlabSnapshot slab, AreaRequest request,
+            double[] cover, AreaLayout approved)
+        {
+            if (approved == null || floor.UniqueId != slab.Key || approved.Plan.HostKey != slab.Key)
+                throw new InvalidOperationException("Проверьте область заново на выбранной плите.");
+            RequireEmpty(floor);
+            request.Check(slab, cover);
+            var doc = floor.Document;
+            ElementId created = null;
+            Action verify = delegate
+            {
+                var area = doc.GetElement(created) as AreaReinforcement;
+                approved.Compare(Read(area, floor, slab, request, cover));
+            };
+            new AtomicUpdate().Run(doc, delegate
+            {
+                var area = Make(floor, slab, request);
+                created = area.Id;
+                approved.Compare(Read(area, floor, slab, request, cover));
+            }, delegate { }, verify);
+        }
+
         private sealed class PreviewRejected : Exception
         {
             internal PreviewRejected(Exception cause) : base(cause.Message, cause) { }
@@ -117,6 +125,7 @@ namespace KR.Rebar.Revit2024.Area
 
         private static AreaLayout Preview(Floor floor, SlabSnapshot slab, AreaRequest request, double[] cover)
         {
+            request.Check(slab, cover);
             using (var trial = new Transaction(floor.Document, "KR.Rebar — проверка области без сохранения"))
             {
                 if (trial.Start() != TransactionStatus.Started)

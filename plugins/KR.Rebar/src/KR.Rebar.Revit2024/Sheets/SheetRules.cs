@@ -101,8 +101,13 @@ namespace KR.Rebar.Revit2024.Sheets
             if (sb.Length > 0 && char.IsHighSurrogate(sb[sb.Length - 1])) sb.Length--;
             var name = sb.ToString().Trim().TrimEnd('.', ' ');
             if (name.Length == 0) return "Лист";
+            return IsDevice(name) ? "_" + name : name;
+        }
+
+        private static bool IsDevice(string name)
+        {
             var device = name.Split('.')[0].TrimEnd().ToUpperInvariant();
-            return Regex.IsMatch(device, @"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$") ? "_" + name : name;
+            return Regex.IsMatch(device, @"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$");
         }
 
         internal static string FileStem(string number, string title, string extension)
@@ -125,6 +130,19 @@ namespace KR.Rebar.Revit2024.Sheets
                 nextSuffix[stem] = suffix;
                 return next;
             }).ToArray();
+        }
+
+        // Validate the final stems too. A suffix added after truncation may exceed the original 93 characters.
+        internal static void ValidateOutputNames(IEnumerable<string> stems)
+        {
+            var used = new HashSet<string>(Names);
+            foreach (var stem in stems)
+            {
+                if (string.IsNullOrWhiteSpace(stem) || stem != stem.Trim().TrimEnd('.') || IsDevice(stem) ||
+                    stem.Any(c => char.IsControl(c) || "\\/:*?\"<>|".IndexOf(c) >= 0) ||
+                    !used.Add(stem))
+                    throw new ArgumentException("Проверьте имена файлов выпуска. Нужны разные имена без путей и недопустимых символов.");
+            }
         }
 
         internal static List<T> InRows<T>(IEnumerable<T> rows, Func<T,double> x, Func<T,double> y, double tolerance)
