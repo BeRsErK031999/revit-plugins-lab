@@ -135,7 +135,7 @@ internal static class PlanDimensionLayout
         {
             // A narrow paper step can put the next row over the preceding text.
             // Expand outwards until it fits instead of losing the entire row.
-            for (int extra = 1; extra <= 8; extra++) yield return axis - extra * paper;
+            for (int extra = 1; extra <= PlanLayout.ExteriorSearchMm; extra++) yield return axis - extra * paper;
             yield break;
         }
         var offset = axis - wallAxis.Value;

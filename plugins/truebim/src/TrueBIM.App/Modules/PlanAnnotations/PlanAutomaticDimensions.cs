@@ -9,7 +9,7 @@ internal sealed partial class PlanDimensions
     private readonly HashSet<ElementId> concrete = [];
     private readonly Dictionary<ElementId, List<WallFace>> byWall = [];
     private readonly Dictionary<ElementId, (WallFace Left, WallFace Right)> sides = [];
-    private sealed record WallOpening(FamilyInstance Instance, double Min, double Max, double Bottom);
+    private sealed record WallOpening(FamilyInstance Instance, double Min, double Max, double Bottom, bool InLining);
     private readonly Dictionary<ElementId, List<WallOpening>> wallOpenings = [];
 
     private void IndexWalls()
@@ -46,11 +46,12 @@ internal sealed partial class PlanDimensions
         {
             if (PlanContext.CategoryOf(hole) != BuiltInCategory.OST_GenericModel ||
                 hole.Host is not Wall wall || !byWall.ContainsKey(wall.Id) ||
-                !mainWalls.Contains(wall.Id) && !PlanLayout.IsSheetFacing(wall.Name, wall.Width * 304.8) ||
                 Doc.GetElement(hole.LevelId) is Level floor &&
                     Math.Abs(floor.ProjectElevation - View.GenLevel.ProjectElevation) > Tolerance ||
                 !PlanLayout.MatchesFilter(hole.Symbol.FamilyName, "отверст|проём|проем|opening")) continue;
             var run = runs.First(r => r.Wall.Id == wall.Id);
+            bool inLining = !mainWalls.Contains(wall.Id) && !PlanLayout.IsSheetFacing(wall.Name, wall.Width * 304.8);
+            if (inLining && (!PlanLayout.IsFinishLayer(wall.Name) || !sides.ContainsKey(wall.Id))) continue;
             var locations = new List<double>();
             var bottom = double.MaxValue;
             try
@@ -77,10 +78,24 @@ internal sealed partial class PlanDimensions
             }
             if (locations.Count < 2 || locations.Max() - locations.Min() <= Tolerance) continue;
             if (settings.BelowPartitionCut && PlanLayout.AboveBrickPartitionCut(wall.Name, bottom, cutHeight)) continue;
-            penetrations.Add((run, locations.Min(), locations.Max()));
+            var min = locations.Min();
+            var max = locations.Max();
+            if (inLining)
+            {
+                // A high vent can belong to the separate insulation layer. Keep its
+                // family as the witness, but take the datum from the adjoining bay.
+                var layer = sides[wall.Id];
+                var backing = runs.Where(r => r.Horizontal == run.Horizontal && mainWalls.Contains(r.Wall.Id) &&
+                    sides.TryGetValue(r.Wall.Id, out var faces) &&
+                    PlanLayout.BacksOpening(layer.Left.Station.Value, layer.Right.Station.Value,
+                        faces.Left.Station.Value, faces.Right.Station.Value, r.Min, r.Max, min, max)).Take(2).ToList();
+                if (backing.Count != 1) continue;
+                run = backing[0];
+            }
+            else penetrations.Add((run, min, max));
             if (plan.Bounds(hole) is { } bounds) plan.Layout.Opening(bounds);
-            if (!wallOpenings.TryGetValue(wall.Id, out var list)) wallOpenings[wall.Id] = list = [];
-            list.Add(new(hole, locations.Min(), locations.Max(), bottom));
+            if (!wallOpenings.TryGetValue(run.Wall.Id, out var list)) wallOpenings[run.Wall.Id] = list = [];
+            list.Add(new(hole, min, max, bottom, inLining));
         }
     }
 
@@ -160,6 +175,7 @@ internal sealed partial class PlanDimensions
         {
             foreach (var opening in openings)
             {
+                if (opening.InLining && !perimeter) continue;
                 if (!PlanLayout.DimensionOpening(perimeter, opening.Bottom, cutHeight)) continue;
                 if (perimeter)
                 {

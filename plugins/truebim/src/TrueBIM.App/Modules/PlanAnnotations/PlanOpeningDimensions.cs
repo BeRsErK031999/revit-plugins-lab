@@ -78,6 +78,18 @@ internal sealed partial class PlanDimensions
                 f.Station.Value < (low ? left.Value : pair.Left.Station.Value) - Tolerance &&
                 OnFace(f, run.Axis))) continue;
             int before = plan.Issues.Count;
+            // A continuous partition can span several structural bays. On the
+            // side with the lining, stop at the nearest intervening support.
+            var jamb = low ? left.Value : right.Value;
+            var near = low ? pair.Right.Station.Value : pair.Left.Station.Value;
+            var column = supports.Where(s => s.Horizontal == run.Horizontal &&
+                    PlanLayout.SeparatesJamb(jamb, near, s.Station.Value, s.Normal) &&
+                    (above ? s.Low > run.Axis && s.Low <= run.Axis + 1.5 * run.Wall.Width + Tolerance :
+                        s.High < run.Axis && s.High >= run.Axis - 1.5 * run.Wall.Width - Tolerance))
+                .OrderBy(s => Math.Abs(s.Station.Value - jamb)).FirstOrDefault();
+            if (column != null)
+                return Create([left, right, column.Station], run.Horizontal, run.Axis + (above ? offset : -offset),
+                    $"Проём от монолита · стена {run.Wall.Id}", run.Axis, keepSide: true);
             if (Create([left, right, pair.Left.Station, pair.Right.Station, outer], run.Horizontal,
                 run.Axis + (above ? offset : -offset), $"Проём и слои перегородки · стена {run.Wall.Id}",
                 run.Axis, keepSide: true))
@@ -102,6 +114,8 @@ internal sealed partial class PlanDimensions
             var a = ends.FirstOrDefault(f => Math.Abs(f.Station.Value - min) <= Tolerance);
             var b = ends.FirstOrDefault(f => Math.Abs(f.Station.Value - max) <= Tolerance);
             if (a == null || b == null) continue;
+            if (PlanLayout.IsSheetFacing(run.Wall.Name, run.Wall.Width * 304.8) &&
+                ShaftRibs(run, a.Station, b.Station)) continue;
             // For an opening in a thin enclosure prefer the end seated
             // against masonry over a short free return or a sheet edge.
             bool low = min - run.Min <= run.Max - max;

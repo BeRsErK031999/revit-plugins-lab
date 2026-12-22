@@ -254,6 +254,59 @@ public sealed class PlanLayout(double paper)
     public static bool DimensionOpening(bool perimeter, double bottom, double cut) =>
         perimeter || bottom <= cut + 0.5 / 304.8;
 
+    internal const int ExteriorSearchMm = 8;
+
+    // At a tight step the row of grid intervals may already have used up
+    // its full outward allowance. Give the overall dimension the same room
+    // beyond that row, without moving or recomputing the interval dimension.
+    public static IReadOnlyList<double>? GridTotalFallback(double gridAxis, double step, double paper) =>
+        step < 6 * paper
+            ? Enumerable.Range(ExteriorSearchMm + 1, ExteriorSearchMm).Select(i => gridAxis - step - i * paper).ToList()
+            : null;
+
+    public static bool BacksOpening(double layerLow, double layerHigh, double wallLow, double wallHigh,
+        double start, double end, double left, double right)
+    {
+        const double tolerance = 0.5 / 304.8;
+        return left >= start - tolerance && right <= end + tolerance &&
+            (Math.Abs(layerLow - wallHigh) <= tolerance || Math.Abs(layerHigh - wallLow) <= tolerance);
+    }
+
+    // At a folded corner the end of the parallel wall is the inside seam.
+    // Use the exposed face of the return only when it meets that seam.
+    public static bool WrapsCorner(double edge, double seam, double low, double high)
+    {
+        const double tolerance = 0.5 / 304.8;
+        return Math.Abs((edge < seam ? low : high) - seam) <= tolerance;
+    }
+
+    public static bool SeparatesJamb(double jamb, double lining, double support, double normal)
+    {
+        const double tolerance = 0.5 / 304.8;
+        return (jamb - support) * normal > tolerance && (support - lining) * normal > tolerance;
+    }
+
+    // Measure the first rib in full, then the same face of every equal rib.
+    // The opening must fit between two ribs with equal, non-zero clearance.
+    public static bool RibbedOpening(IReadOnlyList<(double Left, double Right)> ribs, double left, double right)
+    {
+        const double tolerance = 0.5 / 304.8;
+        if (ribs.Count < 3 || right <= left + tolerance) return false;
+        var width = ribs[0].Right - ribs[0].Left;
+        if (width <= tolerance) return false;
+        bool framed = false;
+        for (int i = 1; i < ribs.Count; i++)
+        {
+            var previous = ribs[i - 1].Right;
+            if (ribs[i].Left <= previous + tolerance ||
+                Math.Abs(ribs[i].Right - ribs[i].Left - width) > tolerance) return false;
+            var gap = left - previous;
+            if (gap > tolerance && gap < width && Math.Abs(gap - (ribs[i].Left - right)) <= tolerance)
+                framed = true;
+        }
+        return framed;
+    }
+
     // Side faces of a projecting pier are on two short perpendicular
     // returns. Isolated reveals and different projection depths must not
     // introduce extra ticks in a normal window row.
@@ -303,6 +356,17 @@ public sealed class PlanLayout(double paper)
     public static bool AboveBrickPartitionCut(string wall, double? bottom, double cut) =>
         bottom.HasValue && bottom.Value > cut + 0.5 / 304.8 &&
         MatchesFilter(wall, "перегород|partition") && MatchesFilter(wall, "кирпич|brick");
+
+    public int NearestEntrance(PlanPoint text, IReadOnlyList<PlanPoint> doors)
+    {
+        var nearby = Enumerable.Range(0, doors.Count)
+            .Select(i => (Index: i, Distance: Math.Sqrt(Math.Pow(doors[i].X - text.X, 2) +
+                Math.Pow(doors[i].Y - text.Y, 2)) / paper))
+            .OrderBy(x => x.Distance).Take(2).ToList();
+        if (nearby.Count == 0 || nearby[0].Distance > 15 ||
+            nearby.Count > 1 && nearby[1].Distance - nearby[0].Distance < 1) return -1;
+        return nearby[0].Index;
+    }
 
     public static bool PairedHoles(PlanBox a, PlanBox b, double paper)
     {

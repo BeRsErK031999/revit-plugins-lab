@@ -6,6 +6,77 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Theory]
+    [InlineData(1)]
+    [InlineData(0.5)]
+    public void TightGridTotalsCanClearBothRowsOnPaper(double paper)
+    {
+        var fallback = PlanLayout.GridTotalFallback(-12 * paper, 3 * paper, paper);
+        Assert.NotNull(fallback);
+        Assert.Equal(Enumerable.Range(24, 8).Select(x => -x * paper), fallback);
+        Assert.Null(PlanLayout.GridTotalFallback(-12 * paper, 6 * paper, paper));
+    }
+
+    [Theory]
+    [InlineData(2, 0)]
+    [InlineData(10, -1)]
+    [InlineData(10.4, -1)]
+    [InlineData(18, 1)]
+    [InlineData(36, -1)]
+    public void ApartmentTextMustBeCloseToOneUnambiguousDoor(double x, int nearest)
+    {
+        var layout = new PlanLayout(0.5);
+        Assert.Equal(nearest, layout.NearestEntrance(new(x / 2, 0), [new(0, 0), new(10, 0)]));
+        Assert.Equal(-1, layout.NearestEntrance(new(x / 2, 0), []));
+    }
+
+    [Theory]
+    [InlineData(685, 885, 1020, true)]
+    [InlineData(670, 900, 1020, false)]
+    [InlineData(685, 884, 1020, false)]
+    [InlineData(685, 885, 1030, false)]
+    [InlineData(700, 680, 1020, false)]
+    [InlineData(240, 430, 1020, false)]
+    public void ShaftOpeningRequiresEqualRibsAndMatchingSideClearances(
+        double start, double end, double last, bool expected) =>
+        Assert.Equal(expected, PlanLayout.RibbedOpening(
+            [(0, 120 / 304.8), (550 / 304.8, 670 / 304.8), (900 / 304.8, last / 304.8)],
+            start / 304.8, end / 304.8));
+
+    [Fact]
+    public void TwoRibsAloneDoNotJustifyARepeatedRow() =>
+        Assert.False(PlanLayout.RibbedOpening([(0, 1), (2, 3)], 1.1, 1.9));
+
+    [Theory]
+    [InlineData(-330, -150, -150, 100, 11000, 14200, true)]
+    [InlineData(150, 330, -100, 150, 11000, 14200, true)]
+    [InlineData(-330, -150, -149, 100, 11000, 14200, false)]
+    [InlineData(-330, -150, -150, 100, 12600, 14200, false)]
+    [InlineData(-330, -150, -150, 100, 11000, 12799, false)]
+    [InlineData(-330, -150, -330, -150, 11000, 14200, false)]
+    public void VentRequiresTouchingLayerAndOneBayAcrossBothJambs(
+        double low, double high, double wallLow, double wallHigh, double start, double end, bool expected) =>
+        Assert.Equal(expected, PlanLayout.BacksOpening(low / 304.8, high / 304.8, wallLow / 304.8, wallHigh / 304.8,
+            start / 304.8, end / 304.8, 12400 / 304.8, 12800 / 304.8));
+
+    [Theory]
+    [InlineData(-500, 185, 185, 305, true)]
+    [InlineData(36500, 35815, 35695, 35815, true)]
+    [InlineData(-500, 185, 65, 185, false)]
+    [InlineData(-500, 185, 186, 306, false)]
+    public void CornerReturnExtendsFromTheSeamInward(double edge, double seam, double low, double high, bool expected) =>
+        Assert.Equal(expected, PlanLayout.WrapsCorner(edge / 304.8, seam / 304.8, low / 304.8, high / 304.8));
+
+    [Theory]
+    [InlineData(25120, 14600, 21800, 1, true)]
+    [InlineData(14600, 25120, 21400, -1, true)]
+    [InlineData(25120, 14600, 21400, -1, false)]
+    [InlineData(10940, 14040, 14200, -1, false)]
+    [InlineData(25120, 14600, 14600, 1, false)]
+    public void OnlyAnInterveningSupportFacingTheOpeningShortensThePier(
+        double jamb, double lining, double support, double normal, bool expected) =>
+        Assert.Equal(expected, PlanLayout.SeparatesJamb(jamb / 304.8, lining / 304.8, support / 304.8, normal));
+
+    [Theory]
     [InlineData(50)]
     [InlineData(100)]
     public void ThroughDimensionPrefersSpaceForAnOpeningLeader(int scale)

@@ -12,7 +12,7 @@ internal sealed partial class PlanDimensions
                 r.Wall.GetTypeId() == sample.Wall.GetTypeId() && sides.ContainsKey(r.Wall.Id) &&
                 Math.Min(Math.Abs(r.Min - boundary), Math.Abs(r.Max - boundary)) < FacadeDepth &&
                 r.Max - r.Min < 2 * FacadeDepth)
-            .Select(r => (Left: sides[r.Wall.Id].Left.Station, Right: sides[r.Wall.Id].Right.Station,
+            .Select(r => (Run: r, Left: sides[r.Wall.Id].Left.Station, Right: sides[r.Wall.Id].Right.Station,
                 Tip: Math.Abs(r.Min - boundary) < Math.Abs(r.Max - boundary) ? r.Min : r.Max)).ToList();
         var indices = PlanLayout.PierReturns(returns.Select(p => (p.Left.Value, p.Right.Value, p.Tip)).ToList(),
             first.Value, last.Value, FacadeDepth);
@@ -36,11 +36,22 @@ internal sealed partial class PlanDimensions
                     Math.Abs((low ? r.Min : r.Max) - edge) <= r.Wall.Width + Tolerance)
                 .SelectMany(r => byWall[r.Wall.Id].Where(f => f.Horizontal == sample.Horizontal &&
                     OnFace(f, r.Axis) && (f.Station.Value - edge) * inward > r.Wall.Width + Tolerance &&
-                    (f.Station.Value - edge) * inward <= FacadeDepth))
-                .Select(f => f.Station).OrderByDescending(s => Math.Abs(s.Value - edge)).FirstOrDefault();
-            if (corner != null && (low ? stations[1].Value - corner.Value :
-                corner.Value - stations[stations.Count - 2].Value) > Tolerance)
-                stations.Insert(low ? 1 : stations.Count - 1, corner);
+                    (f.Station.Value - edge) * inward <= FacadeDepth).Select(f => (r.Axis, f.Station)))
+                .OrderByDescending(p => Math.Abs(p.Station.Value - edge)).FirstOrDefault();
+            if (corner.Station == null) continue;
+            var seam = corner.Station.Value;
+            bool MeetsRow(Run r) => r.Min <= corner.Axis + Tolerance && r.Max >= corner.Axis - Tolerance;
+            var wrap = returns.Where(p => MeetsRow(p.Run) && PlanLayout.WrapsCorner(edge, seam, p.Left.Value, p.Right.Value))
+                .Select(p => low ? p.Right : p.Left).FirstOrDefault();
+            if (wrap != null)
+            {
+                var outside = returns.Where(p => MeetsRow(p.Run)).Select(p => low ? p.Left : p.Right)
+                    .FirstOrDefault(s => Math.Abs(s.Value - edge) <= Tolerance);
+                if (outside != null) stations[low ? 0 : stations.Count - 1] = outside;
+            }
+            var end = wrap ?? corner.Station;
+            if ((low ? stations[1].Value - end.Value : end.Value - stations[stations.Count - 2].Value) > Tolerance)
+                stations.Insert(low ? 1 : stations.Count - 1, end);
         }
         return stations;
     }
@@ -72,6 +83,15 @@ internal sealed partial class PlanDimensions
         }
         var axis = run.Axis - sign * (run.Wall.Width / 2 + Math.Min(Offset, 3 * plan.Paper));
         var edge = ends.FirstOrDefault(e => Math.Abs(e.Station.Value - jamb) <= Tolerance)?.Station;
+        // Two perpendicular vents near a corner can compete for the same
+        // inside lane. A vent hosted by the outer layer can face outward.
+        OpeningRow(run, opening, jamb, [terminal], axis, label, opening.InLining ? null : edge,
+            keepSide: !opening.InLining);
+    }
+
+    private bool OpeningRow(Run run, WallOpening opening, double jamb, IReadOnlyList<Station> fixedPoints,
+        double axis, string label, Station? edge, bool keepSide)
+    {
         // A family witness follows edits to the opening. The reference type
         // alone does not identify which side it represents. Verify the actual
         // dimension in the subtransaction before accepting the plane.
@@ -83,14 +103,16 @@ internal sealed partial class PlanDimensions
             if (refs != null) candidates.AddRange(refs.Select(r => new Station(jamb, r)));
         }
         if (edge != null) candidates.Add(edge);
-        if (candidates.Count == 0) { plan.Issues.Add(label + " · нет грани проёма."); return; }
+        if (candidates.Count == 0) { plan.Issues.Add(label + " · нет грани проёма."); return false; }
         var before = plan.Issues.Count;
-        var preferred = candidates.FirstOrDefault(c => existing.Contains(Key([terminal.Reference, c.Reference])));
+        var preferred = candidates.FirstOrDefault(c =>
+            existing.Contains(Key(fixedPoints.Select(p => p.Reference).Concat([c.Reference]))));
         if (preferred != null) candidates = [preferred];
         foreach (var target in candidates)
         {
             plan.Issues.RemoveRange(before, plan.Issues.Count - before);
-            if (Create([terminal, target], run.Horizontal, axis, label, run.Axis, keepSide: true)) return;
+            if (Create(fixedPoints.Concat([target]), run.Horizontal, axis, label, run.Axis, keepSide)) return true;
         }
+        return false;
     }
 }

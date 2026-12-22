@@ -71,6 +71,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         {
             ThroughRooms(true);
             ThroughRooms(false);
+            ClosedShafts();
             ReturnDepths();
             TiePenetrations();
             beforeSections?.Invoke();
@@ -320,7 +321,9 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         bool windows = settings.Choices.Any(c => c.Rule.Role is PlanRole.Window or PlanRole.Curtain);
         var axis = boundary - FacadeOffset - (settings.WallChains ? Step : windows ? 7 * plan.Paper : 0);
         Create(ordered, horizontal, axis, "Шаги осей");
-        if (ordered.Count > 2) Create(new[] { ordered.First(), ordered.Last() }, horizontal, axis - Step, "Габарит по осям");
+        if (ordered.Count > 2)
+            Create(new[] { ordered.First(), ordered.Last() }, horizontal, axis - Step, "Габарит по осям",
+                sections: PlanLayout.GridTotalFallback(axis, Step, plan.Paper));
     }
 
     private string Key(IEnumerable<Reference> refs) => string.Join("|", refs.Select(r =>
