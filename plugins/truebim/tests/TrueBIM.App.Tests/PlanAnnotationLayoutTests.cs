@@ -6,6 +6,94 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Theory]
+    [InlineData(0, 70, 0, 70, true)]
+    [InlineData(-40, 30, -40.5, 30.5, true)]
+    [InlineData(0, 70, 1, 71, false)]
+    [InlineData(0, 70, 0, 80, false)]
+    [InlineData(0, 90, 0, 90, false)]
+    [InlineData(0, 0, 0, 0, false)]
+    [InlineData(70, 0, 70, 0, false)]
+    public void OffsetBaysNeedASheetBetweenBothFaces(double from, double to, double start, double end,
+        bool expected)
+    {
+        Assert.Equal(expected, PlanLayout.ClosesBayGap(from / 304.8, to / 304.8, 90 / 304.8,
+            start / 304.8, end / 304.8, 5, 5));
+    }
+
+    [Fact]
+    public void StripAtTheBackOfTheShaftCannotCloseTheCorridorSide()
+    {
+        Assert.False(PlanLayout.ClosesBayGap(0, 70 / 304.8, 90 / 304.8, 0, 70 / 304.8,
+            5, 5 - 180 / 304.8));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShortLabelInThroughRowFitsBetweenTheWallAndGrid(bool horizontal)
+    {
+        var layout = new PlanLayout(100);
+        PlanBox Box(double a, double b, double c, double d) =>
+            horizontal ? new(a, b, c, d) : new(b, a, d, c);
+        layout.Grid(Box(-388, -2000, -372, 2000));
+        layout.Obstacle(Box(270, -1800, 520, 1800));
+        layout.Obstacle(Box(0, -265, 270, 1200));
+        var lane = new DimensionLane(horizontal, 0, 100);
+        Assert.True(lane.Fit(layout, [-2210, 0, 270, 520, 6720], 0,
+            [705, 540, 540, 705], 415, true, through: true));
+        var text = lane.Labels[1];
+        Assert.False(layout.OverGrid(text.Bounds));
+        Assert.True(layout.Free(text.Bounds));
+        Assert.InRange(horizontal ? text.Anchor.X : text.Anchor.Y, -101, -30);
+    }
+
+    [Fact]
+    public void OnlyTheMainLineOfALocalDoorDimensionCanCrossTheCorridor()
+    {
+        var layout = new PlanLayout(1);
+        var line = new PlanBox(0, -0.18, 30, 0.18);
+        var cross = new PlanBox(10, -5, 10.36, 5);
+        layout.Dimension(line, mainLine: true, corridor: true);
+        Assert.True(layout.CanDraw(cross, mainLine: true));
+        Assert.False(layout.CanDraw(cross));
+        Assert.False(layout.CanDraw(cross.Shift(-9, 0), mainLine: true));
+        Assert.False(layout.CanDraw(line, mainLine: true));
+        layout.Reserve(new(9, -1, 11, 1));
+        Assert.False(layout.CanDraw(cross, mainLine: true));
+        var other = new PlanLayout(1);
+        other.Dimension(line, mainLine: true);
+        Assert.False(other.CanDraw(cross, mainLine: true));
+    }
+
+    [Fact]
+    public void FailedPlacementReleasesTheTemporaryClearance()
+    {
+        var layout = new PlanLayout(1);
+        var continuation = new PlanBox(0, 0, 10, 1);
+        Assert.Throws<InvalidOperationException>(() =>
+            layout.WithClearance(continuation, () => throw new InvalidOperationException()));
+        Assert.True(layout.Free(continuation));
+    }
+
+    [Fact]
+    public void TwoRowsMayShareTheSameStationBesideAStaggeredShaft()
+    {
+        var layout = new PlanLayout(100);
+        var first = new DimensionLane(true, 900, 100);
+        var continuation = new PlanBox(-8448, 982, 18, 1018);
+        Assert.True(layout.WithClearance(continuation, () =>
+            first.Fit(layout, [0, 270, 345, 870, 3210, 4860, 5360, 5610, 5940],
+                900, [540, 400, 540, 705, 705, 540, 540, 540], 415, true, through: true)));
+        Assert.True(layout.Free(continuation));
+        first.Reserve(layout, corridor: true);
+        var second = new DimensionLane(true, 1000, 100);
+        Assert.True(second.Fit(layout, [-8430, -3960, -3885, -2570, -2500, -1205, -1130, -70, 0],
+            1000, [705, 400, 705, 400, 705, 400, 705, 400], 415, true, through: true));
+        Assert.Equal(16, first.Labels.Count + second.Labels.Count);
+        Assert.All(second.Labels, t => Assert.True(layout.Free(t.Bounds)));
+    }
+
+    [Theory]
     [InlineData(-800, 4800, -800, true)]
     [InlineData(0, 5500, 5500, true)]
     [InlineData(-800, 4800, -798, false)]

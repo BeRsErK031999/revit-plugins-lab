@@ -58,7 +58,8 @@ internal static class PlanDimensionLayout
     }
 
     public static DimensionLane Arrange(PlanContext plan, Dimension dim, IReadOnlyList<double> stations,
-        bool horizontal, double axis, double? wallAxis, bool keepSide, IReadOnlyList<double>? sections)
+        bool horizontal, double axis, double? wallAxis, bool keepSide, IReadOnlyList<double>? sections,
+        bool corridor)
     {
         double paper = plan.Paper;
         var size = TextSize(plan, dim);
@@ -87,6 +88,13 @@ internal static class PlanDimensionLayout
             var origin = sections?.Contains(position) == true ? position : wallAxis ?? axis;
             if (!lane.Fit(plan.Layout, stations, origin, widths, size + 1.65 * paper, wallAxis.HasValue,
                 through: wallAxis == axis)) continue;
+            // The longitudinal section is shared with the doorway rows.
+            // Keep their clearance when the proposed position already fits.
+            if (corridor && position == axis)
+            {
+                best = lane;
+                break;
+            }
             var score = Math.Abs(position - axis) / paper;
             for (int i = 0; i < labels.Count; i++)
             {

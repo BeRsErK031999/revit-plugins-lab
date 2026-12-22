@@ -170,8 +170,9 @@ internal sealed partial class PlanDimensions
         var ends = byWall[id].Where(f => f.Horizontal == run.Horizontal).ToList();
         var cut = PlanLayout.DistinctStations(ends.Where(f => OnFace(f, run.Axis)), f => f.Station.Value);
         // Keep the doorway close enough to leave the adjacent corridor row clear.
-        bool atEnd = corridorEnds.Any(e => e.Cuts[0].Wall.Id == id);
-        double offset = (atEnd ? Math.Min(Offset, 5 * plan.Paper) : Offset) + run.Wall.Width / 2;
+        bool atEnd = corridorEnds.Any(e => e.Cuts[0].Wall.Id == id) || corridorEndWalls.Contains(id);
+        var inset = atEnd || corridorCuts.Contains(id) ? 5 : steppedPartitions.Contains(id) ? 7 : 10;
+        double offset = Math.Min(Offset, inset * plan.Paper) + run.Wall.Width / 2;
         var returns = new List<(double Limit, int Side, Station From, Station To)>();
         if (wallOpenings.TryGetValue(id, out var openings))
         {
@@ -294,6 +295,9 @@ internal sealed partial class PlanDimensions
                         .SelectMany(a => new[] { sides[a.Wall.Id].Left.Station, sides[a.Wall.Id].Right.Station })
                         .FirstOrDefault(s => Math.Abs(s.Value - near.Value) < Tolerance);
                     if (contact != null) returnFace = contact;
+                    else if (corridorCuts.Contains(id) && Math.Min(Math.Abs(near.Value - run.Min),
+                        Math.Abs(near.Value - run.Max)) <= Tolerance)
+                        returnFace = near;
                 }
                 if (returnFace != null) stations.Add(returnFace);
                 else if (cut.Count >= 3)

@@ -68,14 +68,19 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             }
             if (bounds.Count == 0) continue;
             double low = bounds.Min(), high = bounds.Max();
-            if (settings.WallChains) WallChains(horizontal, low, high);
+            if (settings.WallChains)
+            {
+                WallChains(horizontal, low, high);
+                ContinuousCorridors(horizontal);
+            }
             if (settings.Grids) GridChains(horizontal, low);
         }
         if (settings.WallChains)
         {
-            ContinuousCorridors();
             ThroughRooms(true);
             ThroughRooms(false);
+            foreach (var draw in corridorRows) draw();
+            foreach (var draw in corridorOpenings) draw();
             ClosedShafts();
             PairedPartitions();
             foreach (var approach in corridorApproaches) approach();
@@ -286,7 +291,9 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                     (Math.Abs(s.Station.Value - pair.Left.Station.Value) < Tolerance ||
                      Math.Abs(s.Station.Value - pair.Right.Station.Value) < Tolerance)))
                 perimeterWalls.Add(run.Wall.Id);
-            Openings(run, perimeter, run.Axis - low < high - run.Axis ? -1 : 1);
+            void Draw() => Openings(run, perimeter, run.Axis - low < high - run.Axis ? -1 : 1);
+            if (corridorCuts.Contains(run.Wall.Id)) corridorOpenings.Add(Draw);
+            else Draw();
         }
     }
 
@@ -353,7 +360,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
     }).OrderBy(x => x, StringComparer.Ordinal));
 
     private bool Create(IEnumerable<Station> input, bool horizontal, double axis, string label, double? wallAxis = null,
-        bool keepSide = false, IReadOnlyList<double>? sections = null)
+        bool keepSide = false, IReadOnlyList<double>? sections = null, bool corridor = false)
     {
         var ordered = PlanLayout.DistinctStations(input, s => s.Value);
         if (ordered.Count < 2) return false;
@@ -413,9 +420,9 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                 Math.Abs(Along(plan.Project(dim.Origin), horizontal) - (ordered[0].Value + ordered[1].Value) / 2) > Tolerance)
                 throw new InvalidOperationException("Опорная плоскость не совпала с гранью отверстия.");
             lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis,
-                wallAxis, keepSide, sections);
+                wallAxis, keepSide, sections, corridor);
         })) return false;
-        lane!.Reserve(plan.Layout);
+        lane!.Reserve(plan.Layout, corridor);
         existing.Add(key);
         plan.Chains++;
         return true;
