@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using KR.Rebar.Core;
 using KR.Rebar.Slabs;
@@ -25,12 +26,18 @@ namespace KR.Rebar.UI
                 Foreground=Ink("Primary"), Margin=new Thickness(0,4,0,3) };
             RegisterName("ComparisonPanel",comparePanel);
             parent.Children.Add(comparePanel);
-            Pair(content,Caption("Пропустить меньше, мм"),
+            Pair(content,HintLabel("Пропустить меньше, мм",
+                "Порог применяется к проёмам без закреплённой схемы. Если обе стороны короче указанного значения, сетки обрезаются без компенсации. Пустое поле отключает порог."),
                 Number("Frame.SkipBelow","Если обе стороны меньше порога, проём останется без обрамления. Пустое поле отключает порог."));
             content.Children.Add(Caption("Порог действует на свободные проёмы, если обе стороны меньше указанного размера. Фон обрезается всегда."));
-            content.Children.Add(Caption("Отметьте взаимозаменяемые типы одного класса стали. Проверка охватывает все свободные проёмы."));
+            var allowed=HintLabel("Типы для сравнения",
+                "Отметьте взаимозаменяемые типы одного класса стали. Плагин сравнит расход для всех проёмов без закреплённой схемы. Чтобы применить результат, нажмите «В предпросмотр».");
+            allowed.Margin=new Thickness(0,8,0,0);
+            content.Children.Add(allowed);
             candidateTypes=new ListBox { ItemsSource=typeOptions, SelectionMode=SelectionMode.Multiple,
                 MaxHeight=112, Margin=new Thickness(0,5,0,5) };
+            HelpMark.Describe(candidateTypes,allowed.Help);
+            AutomationProperties.SetName(candidateTypes,allowed.Text);
             RegisterName("AllowedTypes",candidateTypes);
             candidateTypes.SelectionChanged+=delegate { CancelComparison(); };
             content.Children.Add(candidateTypes);

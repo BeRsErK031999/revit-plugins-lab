@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using KR.Rebar.Core;
+using KR.Rebar.UI;
 
 namespace KR.Rebar.Revit2024.Area
 {
@@ -26,6 +28,10 @@ namespace KR.Rebar.Revit2024.Area
             List<BarTypeSpec> bars, AreaRequest request, AreaLayout plan, string problem)
         {
             InitializeComponent();
+            HelpMark.Describe(Systems, SystemLabel.Help);
+            HelpMark.Describe(Major, MajorLabel.Help);
+            HelpMark.Describe(ShowTop, VisibilityHelp.Text);
+            HelpMark.Describe(ShowBottom, VisibilityHelp.Text);
             slab = host;
             cover = covers;
             Request = request;
@@ -50,7 +56,7 @@ namespace KR.Rebar.Revit2024.Area
             var row = new DockPanel { Margin = new Thickness(0, 7, 0, 2) };
             enabled[i] = new CheckBox
             {
-                Content = AreaLayout.Labels[i], Width = 81, IsChecked = grid == null || grid.Enabled,
+                Content = AreaLayout.Labels[i], Width = LayerColumn.Width.Value, IsChecked = grid == null || grid.Enabled,
                 Foreground = (Brush)FindResource(i < 2 ? "TopInk" : "BottomInk")
             };
             types[i] = new ComboBox
@@ -61,9 +67,14 @@ namespace KR.Rebar.Revit2024.Area
             };
             steps[i] = new TextBox
             {
-                Text = grid == null ? "200" : grid.Step.ToString("R"), Width = 73, MaxLength = 12,
+                Text = grid == null ? "200" : grid.Step.ToString("R"), Width = StepColumn.Width.Value, MaxLength = 12,
                 IsEnabled = enabled[i].IsChecked == true, ToolTip = AreaLayout.Labels[i] + " · максимальный шаг, мм"
             };
+            HelpMark.Describe(enabled[i], LayerLabel.Help);
+            HelpMark.Describe(types[i], BarLabel.Help);
+            HelpMark.Describe(steps[i], StepLabel.Help);
+            AutomationProperties.SetName(types[i], (string)types[i].ToolTip);
+            AutomationProperties.SetName(steps[i], (string)steps[i].ToolTip);
             enabled[i].Click += Invalidate;
             types[i].SelectionChanged += Invalidate;
             steps[i].TextChanged += Invalidate;

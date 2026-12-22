@@ -14,6 +14,30 @@
     <SolidColorBrush x:Key="Success" Color="#217553"/>
     <SolidColorBrush x:Key="Caution" Color="#925B10"/>
 
+    <Style x:Key="FieldHelpTip" TargetType="ToolTip">
+        <Setter Property="HasDropShadow" Value="True"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="IsHitTestVisible" Value="False"/>
+        <Setter Property="FontFamily" Value="Segoe UI"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="MaxWidth" Value="304"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToolTip">
+                    <Border Background="White" BorderBrush="#AFC2DC" BorderThickness="1" CornerRadius="7"
+                            Padding="13,10,13,11" SnapsToDevicePixels="True">
+                        <StackPanel>
+                            <TextBlock Text="{TemplateBinding Tag}" Foreground="{StaticResource Primary}"
+                                       FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                            <TextBlock Text="{TemplateBinding Content}" Foreground="{StaticResource Ink}"
+                                       LineHeight="19" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="Card" TargetType="Border">
         <Setter Property="Background" Value="White"/>
         <Setter Property="BorderBrush" Value="{StaticResource Line}"/>

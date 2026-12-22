@@ -35,18 +35,22 @@ namespace KR.Rebar.UI
         readonly string[] gridLabels = { "Верх X", "Верх Y", "Низ X", "Низ Y" };
         readonly Dictionary<string,Control> fields = new Dictionary<string,Control>();
         StackPanel frameDetails, edgeDetails;
-        TextBlock stepCaption,cutSummary;
+        TextBlock cutSummary;
         ComboBox openingPicker;
         readonly Dictionary<int,FrameSpec> custom=new Dictionary<int,FrameSpec>();
         TextBlock assignment;
         Button resetFrame;
-        TextBlock extensionLabel, frameHelp;
+        TextBlock frameHelp;
+        HelpLabel stepCaption, extensionLabel;
         Grid stepRow;
         Expander sideEditor;
         static readonly string[] SideLabels = { "Слева", "Справа", "Снизу", "Сверху" };
         readonly Dictionary<Button,string> copyLabels=new Dictionary<Button,string>();
         readonly Dictionary<Control,object> copyBackup=new Dictionary<Control,object>();
         Button lastCopy;
+        const string BarHelp="Выберите тип арматуры из проекта. Ø обозначает диаметр стержня, Dг — диаметр загиба в мм. Если диаметры различаются, размер в скобках используется для проверки зазоров.";
+        const string LegHelp="Длина полки в мм от условного прямого угла до конца стержня. Учитывайте загиб и прямой участок после него.";
+        const string HeightHelp="Отступ от верхней и нижней граней плиты до оси, мм. Учтите больший из двух защитных слоёв и радиус стержня. Проверьте положение на разрезах.";
 
         Brush Ink(string name) { return (Brush)FindResource(name); }
         TextBlock Caption(string label)
@@ -59,7 +63,7 @@ namespace KR.Rebar.UI
         }
         void Divider(Panel panel)
         {
-            panel.Children.Add(new Border { Background=Ink("Line"), Height=1, Margin=new Thickness(0,14,0,12) });
+            panel.Children.Add(new Border { Background=Ink("Line"), Height=1, Margin=new Thickness(0,11,0,10) });
         }
         void Help(Panel panel,TextBlock text)
         {
@@ -80,8 +84,31 @@ namespace KR.Rebar.UI
             panel.Children.Add(row);
             return row;
         }
-        static Grid Pair(Panel panel, TextBlock caption, Control field)
+        static HelpLabel HintLabel(string text, string help)
         {
+            return new HelpLabel { Text=text, Help=help };
+        }
+        static FrameworkElement WithHelp(Control control, string title, string help)
+        {
+            HelpMark.Describe(control,help);
+            var row=HelpMark.Beside(control,title,help);
+            row.Margin=control.Margin;
+            control.Margin=new Thickness(0);
+            return row;
+        }
+        // The whole column shares one marker, including when a row is disabled.
+        static void InputRow(Panel panel, double[] widths, FrameworkElement[] headers, params FrameworkElement[] items)
+        {
+            for(int i=0;i<items.Length;i++)
+            {
+                var header=headers[i] as HelpLabel;
+                if(header!=null) HelpMark.Describe(items[i],header.Help);
+            }
+            Row(panel,widths,items);
+        }
+        static Grid Pair(Panel panel, HelpLabel caption, Control field)
+        {
+            HelpMark.Describe(field,caption.Help);
             return Row(panel,new[]{1.04,1.0},caption,field);
         }
         T Register<T>(string name,T c,string help) where T:Control
@@ -129,23 +156,31 @@ namespace KR.Rebar.UI
             axis.Width=84;
             DockPanel.SetDock(axis,Dock.Right);
             line.Children.Add(axis);
-            var prompt=Caption("Снаружи");
-            prompt.Margin=new Thickness(0,0,8,0);
-            prompt.ToolTip=axis.ToolTip;
+            var prompt=HintLabel("Снаружи",key=="Top"
+                ?"Выберите направление стержней, ближайших к верху плиты. Второй ряд пройдёт ниже с учётом зазора."
+                :"Выберите направление стержней, ближайших к низу плиты. Второй ряд пройдёт выше с учётом зазора.");
+            HelpMark.Describe(axis,prompt.Help);
+            prompt.Margin=new Thickness(0,0,4,0);
             DockPanel.SetDock(prompt,Dock.Right);
             line.Children.Add(prompt);
             line.Children.Add(new Border { Width=4, Height=16, Margin=new Thickness(0,0,8,0),
                 CornerRadius=new CornerRadius(2), Background=Ink(colour), VerticalAlignment=VerticalAlignment.Center });
             var title=Heading(heading);
-            title.Margin=new Thickness(0,0,10,0);
+            title.Margin=new Thickness(0,0,6,0);
             line.Children.Add(title);
             var same=CopyButton(key+"Repeat","X → Y","Скопировать тип, шаг и первую ось из X в Y",key+"X",key+"Y");
             same.Padding=new Thickness(8,2,8,2);
             same.HorizontalAlignment=HorizontalAlignment.Left;
             line.Children.Add(same);
             Fields.Children.Add(line);
-            var widths=new[]{.60,2.38,.88,1.0};
-            Row(Fields,widths,Caption("Ось"),Caption("Тип и диаметр"),Caption("Шаг"),Caption("1-я ось"));
+            var widths=new[]{.65,2.28,.88,1.05};
+            var headers=new[]{
+                HintLabel("Ось","Отметьте направления стержней в этой сетке. Оси X и Y показаны на плане. Снятый флажок исключает ряд из раскладки."),
+                HintLabel("Тип и диаметр",BarHelp),
+                HintLabel("Шаг","Расстояние между осями соседних стержней, мм. Для стержней вдоль X шаг измеряется по Y и наоборот. Шаг должен быть не меньше диаметра."),
+                HintLabel("1-я ось","Расстояние от нуля плана до оси первого стержня, мм. Измеряйте поперёк стержня. Минимальный отступ равен боковому защитному слою плюс радиус стержня.")
+            };
+            Row(Fields,widths,headers);
             foreach(string direction in new[]{"X","Y"})
             {
                 string k=key+direction;
@@ -153,7 +188,7 @@ namespace KR.Rebar.UI
                     heading+". Включить стержни вдоль "+direction);
                 c.Checked+=delegate { Changed(true); };
                 c.Unchecked+=delegate { Changed(true); };
-                Row(Fields,widths,c,TypeChoice(k+".Type"),Number(k+".Step","Шаг между осями, мм"),
+                InputRow(Fields,widths,headers,c,TypeChoice(k+".Type"),Number(k+".Step","Шаг между осями, мм"),
                     Number(k+".First","Расстояние до первой оси от начала "+(direction=="X"?"Y":"X")+", мм"));
             }
         }
@@ -161,10 +196,16 @@ namespace KR.Rebar.UI
         void BuildForm(double?[] cover)
         {
             Fields.Children.Add(Heading("Слои и отступы, мм"));
-            var col=new[]{1.0,1.0,1.0,1.0,1.0};
-            Row(Fields,col,Caption("Сверху"),Caption("Снизу"),Caption("Сбоку"),Caption("До торца"),Caption("Зазор"))
-                .Margin=new Thickness(0,10,0,2);
-            Row(Fields,col,Number("TopCover","Верхний защитный слой до поверхности стержня, мм",cover[0]),
+            var col=new[]{1.0,.95,.95,1.15,.95};
+            var headers=new[]{
+                HintLabel("Сверху","Защитный слой от верха плиты до поверхности ближайшего стержня верхней сетки, мм. Радиус стержня добавляется автоматически."),
+                HintLabel("Снизу","Защитный слой от низа плиты до поверхности ближайшего стержня нижней сетки, мм. Радиус стержня добавляется автоматически."),
+                HintLabel("Сбоку","Минимальное расстояние от боковой грани плиты до поверхности параллельного ей стержня, мм. Учитывается при проверке первой и последней осей."),
+                HintLabel("До торца","Отступ от наружного края плиты до конца фонового стержня вдоль его оси, мм. Укажите значение не меньше бокового защитного слоя."),
+                HintLabel("Зазор","Расстояние в свету между рядами X и Y одной сетки, мм. Ноль означает касание стержней. Этот зазор также учитывается при смещении обрамления.")
+            };
+            Row(Fields,col,headers).Margin=new Thickness(0,10,0,2);
+            InputRow(Fields,col,headers,Number("TopCover","Верхний защитный слой до поверхности стержня, мм",cover[0]),
                 Number("BottomCover","Нижний защитный слой до поверхности стержня, мм",cover[1]),
                 Number("SideCover","Боковой защитный слой до поверхности стержня, мм",cover[2]),
                 Number("EndCover","От края плиты до торца фоновых стержней, мм",cover[2]),
@@ -177,12 +218,12 @@ namespace KR.Rebar.UI
             Fields.Children.Add(copy);
             Divider(Fields);
             Mesh("Bottom","Нижняя сетка","BottomInk");
+            const string groupHelp="Одинаковые прямые стержни с постоянным шагом будут одним элементом Revit. Разрезанные ряды проверяются отдельно.";
             var group=Register("GroupBars",new CheckBox{ Content="Объединять ряды в массивы Revit",
-                Background=Ink("Primary"),Margin=new Thickness(0,12,0,0) },
-                "Одинаковые прямые стержни с постоянным шагом будут одним элементом Revit. Разрезанные ряды проверяются отдельно.");
+                Background=Ink("Primary"),Margin=new Thickness(0,12,0,0) },groupHelp);
             group.Checked+=delegate { Changed(false); };
             group.Unchecked+=delegate { Changed(false); };
-            Fields.Children.Add(group);
+            Fields.Children.Add(WithHelp(group,"Массивы Revit",groupHelp));
             Help(Fields,Caption("Первую ось отсчитывайте от нуля на плане. Для стержней вдоль X шаг измеряется по Y и наоборот. Остаток остаётся у дальнего края."));
             BuildPerimeter();
             if(slab.Opening!=null) BuildOpening(cover[2]);
@@ -200,20 +241,26 @@ namespace KR.Rebar.UI
                 Background=Ink("FrameInk"), Margin=new Thickness(0,12,0,12) },"Обрамить наружный контур плиты");
             enabled.Checked+=delegate { Changed(true); };
             enabled.Unchecked+=delegate { Changed(true); };
-            EdgeFields.Children.Add(enabled);
+            EdgeFields.Children.Add(WithHelp(enabled,"П-скобы по контуру",
+                "Добавляет скобы по всем четырём наружным сторонам плиты. Полки направлены внутрь. Обрамление проёмов задаётся отдельно."));
             edgeDetails=new StackPanel();
             EdgeFields.Children.Add(edgeDetails);
-            Pair(edgeDetails,Caption("Тип скобы"),TypeChoice("Edge.Type"));
-            Pair(edgeDetails,Caption("От торца до оси"),Number("Edge.Offset","От торца до оси скобы, мм"));
-            Pair(edgeDetails,Caption("Длина полки"),Number("Edge.Extension","Длина полки внутрь плиты, мм"));
+            Pair(edgeDetails,HintLabel("Тип скобы",BarHelp),TypeChoice("Edge.Type"));
+            Pair(edgeDetails,HintLabel("От торца до оси",
+                "Расстояние от торца плиты до оси вертикальной части скобы, мм. Минимальный отступ равен боковому защитному слою плюс радиус стержня."),
+                Number("Edge.Offset","От торца до оси скобы, мм"));
+            Pair(edgeDetails,HintLabel("Длина полки",LegHelp),Number("Edge.Extension","Длина полки внутрь плиты, мм"));
             var follow=Register("Edge.FollowMesh",new CheckBox { Content="Брать шаг из сеток",
                 Background=Ink("Primary"), Margin=new Thickness(0,8,0,6) },
                 "У каждого торца используется меньший из шагов верхних и нижних стержней, подходящих к торцу.");
             follow.Checked+=delegate { Changed(true); };
             follow.Unchecked+=delegate { Changed(true); };
-            edgeDetails.Children.Add(follow);
-            Pair(edgeDetails,Caption("Шаг вдоль края"),Number("Edge.Step","Шаг П-образных скоб, мм"));
-            Pair(edgeDetails,Caption("До оси по высоте"),Number("Edge.ZInset","От поверхности плиты до оси полки, мм"));
+            edgeDetails.Children.Add(WithHelp(follow,"Шаг из сеток",
+                "На каждом торце скобы повторяют меньший шаг подходящих к нему стержней сеток. Включите ряды по X и Y или снимите флажок и задайте шаг вручную."));
+            Pair(edgeDetails,HintLabel("Шаг вдоль края",
+                "Расстояние между осями соседних скоб вдоль торца плиты, мм. Шаг должен быть не меньше диаметра. Для ввода снимите флажок «Брать шаг из сеток»."),
+                Number("Edge.Step","Шаг П-образных скоб, мм"));
+            Pair(edgeDetails,HintLabel("До оси по высоте",HeightHelp),Number("Edge.ZInset","От поверхности плиты до оси полки, мм"));
             Help(EdgeFields,Caption("Полки направлены внутрь плиты. На двух противоположных торцах они смещены по высоте на диаметр и зазор. Проверьте углы на плане и форму на разрезах."));
         }
 
@@ -221,8 +268,15 @@ namespace KR.Rebar.UI
         {
             var hole=slab.Opening;
             HolePage.Content=slab.Openings.Count==1?"Проём":"Проёмы · "+slab.Openings.Count;
-            OpeningFields.Children.Add(Heading(slab.Openings.Count==1?"Проём в плите, мм":"Сечения через проём"));
             openingPicker=new ComboBox { Margin=new Thickness(0,7,0,0), ToolTip="Через какой проём провести разрезы" };
+            if(slab.Openings.Count==1) OpeningFields.Children.Add(Heading("Проём в плите, мм"));
+            else
+            {
+                const string sectionHelp="Выбор проёма меняет разрезы и сведения о его обрамлении. Чтобы закрепить за ним отдельную схему, нажмите «Для выбранного».";
+                OpeningFields.Children.Add(HelpMark.Beside(Heading("Сечения через проём"),"Выбор проёма",sectionHelp));
+                HelpMark.Describe(openingPicker,sectionHelp);
+                AutomationProperties.SetName(openingPicker,"Проём для разрезов");
+            }
             RegisterName("SectionHole",openingPicker);
             int number=0;
             foreach(var r in slab.Openings) openingPicker.Items.Add(string.Format("№{0}    {1:0.##} × {2:0.##} мм",++number,r.X1-r.X0,r.Y1-r.Y0));
@@ -241,21 +295,27 @@ namespace KR.Rebar.UI
             limits.Margin=new Thickness(0,6,0,12);
             OpeningFields.Children.Add(limits);
             OpeningFields.Children.Add(cutSummary);
-            Pair(OpeningFields,Caption("Защитный слой у проёма"),Number("OpeningCover","От грани проёма до металла фоновой сетки, мм",sideCover));
+            Pair(OpeningFields,HintLabel("Защитный слой у проёма",
+                "Расстояние от края проёма до поверхности стержня, мм. Определяет обрезку сеток и минимальный отступ обрамления для всех проёмов."),
+                Number("OpeningCover","От грани проёма до металла фоновой сетки, мм",sideCover));
             Divider(OpeningFields);
-            OpeningFields.Children.Add(Heading(number>1?"Общая схема обрамления":"Обрамление"));
+            const string schemeHelp="Сетки обрезаются во всех режимах. Выберите прямые стержни, П-скобы или компенсацию по площади прерванных стержней As. Вариант «Нет» оставляет проём без обрамления.";
+            OpeningFields.Children.Add(HelpMark.Beside(Heading(number>1?"Общая схема обрамления":"Обрамление"),"Схема обрамления",schemeHelp));
             var choice=Choice("Frame","Схема обрамления проёма",new[]{"Без обрамления","Прямые стержни","П-образные скобы","Компенсация"},"FrameChoice");
+            HelpMark.Describe(choice,schemeHelp);
             choice.Margin=new Thickness(0,10,0,12);
             OpeningFields.Children.Add(choice);
             frameDetails=new StackPanel();
             OpeningFields.Children.Add(frameDetails);
-            Pair(frameDetails,Caption("Тип арматуры"),TypeChoice("Frame.Type"));
-            Pair(frameDetails,Caption("До оси от края проёма"),Number("Frame.Offset","До оси обрамления от грани проёма, мм"));
-            extensionLabel=Caption("Выпуск за угол");
+            Pair(frameDetails,HintLabel("Тип арматуры",BarHelp),TypeChoice("Frame.Type"));
+            Pair(frameDetails,HintLabel("До оси от края проёма",
+                "Отступ от грани проёма до ближайшей оси обрамления, мм. Минимум равен защитному слою у проёма плюс радиус стержня. Для каждой стороны можно задать свой отступ."),
+                Number("Frame.Offset","До оси обрамления от грани проёма, мм"));
+            extensionLabel=HintLabel("Выпуск за угол",ExtensionHelp);
             Pair(frameDetails,extensionLabel,Number("Frame.Extension","Длина выпуска за угол или полки скобы, мм"));
-            stepCaption=Caption("Шаг скоб");
+            stepCaption=HintLabel("Шаг скоб",StirrupStepHelp);
             stepRow=Pair(frameDetails,stepCaption,Number("Frame.Step","Шаг осей обрамления, мм"));
-            Pair(frameDetails,Caption("До оси по высоте"),Number("Frame.ZInset","От верха и низа плиты до оси обрамления, мм"));
+            Pair(frameDetails,HintLabel("До оси по высоте",HeightHelp),Number("Frame.ZInset","От верха и низа плиты до оси обрамления, мм"));
             var sides=new StackPanel();
             sideEditor=new Expander{ Header="Настроить стороны проёма", Content=sides,
                 Margin=new Thickness(0,8,0,3), Foreground=Ink("Primary") };
@@ -263,11 +323,15 @@ namespace KR.Rebar.UI
             BuildComparison(frameDetails);
             sides.Children.Add(Caption("Пустое поле берёт значение из общей схемы. Стороны указаны на плане."));
             var columns=new[]{1.0,1.0,1.2};
-            Row(sides,columns,Caption("Сторона"),Caption("До оси"),Caption("Выпуск / полка"));
+            var headers=new FrameworkElement[]{Caption("Сторона"),
+                HintLabel("До оси","Отступ от выбранной стороны проёма до оси обрамления, мм. Оставьте поле пустым, чтобы взять общий отступ."),
+                HintLabel("Выпуск / полка","Выпуск за угол или длина полки скобы только для этой стороны, мм. Оставьте поле пустым, чтобы взять общую длину.")
+            };
+            Row(sides,columns,headers);
             for(int i=0;i<4;i++)
             {
                 string key="Frame.Side"+i;
-                Row(sides,columns,Caption(SideLabels[i]),
+                InputRow(sides,columns,headers,Caption(SideLabels[i]),
                     Number(key+".Offset",SideLabels[i]+". От края проёма до оси, мм"),
                     Number(key+".Extension",SideLabels[i]+". Выпуск прямого стержня или полка скобы, мм"));
             }
@@ -389,6 +453,17 @@ namespace KR.Rebar.UI
             Refresh();
         }
 
+        const string ExtensionHelp="Длина, на которую прямой стержень выходит за каждый угол проёма, мм. Отсчитывается вдоль стороны от угла до конца стержня.";
+        const string StirrupStepHelp="Расстояние между осями скоб вдоль каждой стороны проёма, мм. Шаг должен быть не меньше диаметра скобы.";
+        const string CompensationStepHelp="Расстояние между осями параллельных стержней компенсации, мм. Отсчитывается поперёк стороны проёма от первого ряда. Задайте не меньше диаметра стержня.";
+        void SetFrameLabel(HelpLabel label,string field,string text,string help)
+        {
+            if(label.Text==text)return;
+            label.Text=text;
+            label.Help=help;
+            HelpMark.Describe(fields[field],help);
+        }
+
         void ActivateFields()
         {
             foreach(string k in groups)
@@ -408,8 +483,8 @@ namespace KR.Rebar.UI
             frameDetails.Visibility=mode>0?Visibility.Visible:Visibility.Collapsed;
             comparePanel.Visibility=mode==3?Visibility.Visible:Visibility.Collapsed;
             stepRow.Visibility=mode>=2?Visibility.Visible:Visibility.Collapsed;
-            stepCaption.Text=mode==3?"Шаг соседних рядов":"Шаг скоб";
-            extensionLabel.Text=mode==2?"Длина полки":"Выпуск за угол";
+            SetFrameLabel(stepCaption,"Frame.Step",mode==3?"Шаг соседних рядов":"Шаг скоб",mode==3?CompensationStepHelp:StirrupStepHelp);
+            SetFrameLabel(extensionLabel,"Frame.Extension",mode==2?"Длина полки":"Выпуск за угол",mode==2?LegHelp:ExtensionHelp);
             frameHelp.Text=mode<0?"Выберите схему обрамления. Вариант без обрамления требует явного выбора."
                 :mode==0?"Сетки будут обрезаны по границам проёма с учётом защитного слоя. Дополнительные стержни не создаются."
                 :mode==1?"Выпуск отсчитывается от угла проёма. Ряд Y смещается к середине плиты на диаметр и зазор."

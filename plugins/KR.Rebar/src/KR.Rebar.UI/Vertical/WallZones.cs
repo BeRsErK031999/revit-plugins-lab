@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Xml.Linq;
 using KR.Rebar.Core;
@@ -30,21 +29,28 @@ namespace KR.Rebar.UI.Vertical
 
         void ZoneFieldsPanel()
         {
-            var zone = Toggle(extra, "Зоны усиления на обеих гранях");
+            var zone = Toggle(extra, "Зоны усиления на обеих гранях",
+                "Добавляет стержни внутри прямоугольных участков на обеих гранях стены. Снимите флажок, чтобы исключить все зоны из схемы.");
             var tools = new DockPanel { Margin = new Thickness(0, 6, 0, 6) };
-            AutomationProperties.SetName(zoneChoice, "Выбранная зона");
             Place(tools, removeZone, Dock.Right);
             Place(tools, addZone, Dock.Right);
-            tools.Children.Add(zoneChoice);
+            tools.Children.Add(WithHelp(zoneChoice, "Выбранная зона",
+                "Выберите зону в списке или на фасаде. Направление, границы и шаг ниже относятся только к ней. «Убрать» удаляет выбранную зону."));
             zone.Children.Add(tools);
             direction = Switch(new[] { "Вертикальные", "Горизонтальные" });
             direction.Changed += delegate { if (!loadingZone) Queue(); };
-            zone.Children.Add(direction);
-            Field("x0", "Левая граница X", Math.Round(shape.Length * .2), zone);
-            Field("x1", "Правая граница X", Math.Round(shape.Length * .8), zone);
-            Field("z0", "Нижняя граница Z", Math.Round(shape.Height * .2), zone);
-            Field("z1", "Верхняя граница Z", Math.Round(shape.Height * .8), zone);
-            Field("step", "Максимальный шаг", 100, zone);
+            zone.Children.Add(WithHelp(direction, "Направление усиления",
+                "Вертикальные стержни идут по высоте стены, горизонтальные — вдоль стены. Тип берётся из настроек основных стержней выбранного направления."));
+            Field("x0", "Левая граница X", Math.Round(shape.Length * .2),
+                "Расстояние от левого края стены на фасаде до начала зоны, мм. Учитывайте защитный слой у торца.", zone);
+            Field("x1", "Правая граница X", Math.Round(shape.Length * .8),
+                "Расстояние от того же левого края стены до конца зоны, мм. Укажите значение больше левой границы.", zone);
+            Field("z0", "Нижняя граница Z", Math.Round(shape.Height * .2),
+                "Высота низа зоны от основания стены, мм. Учитывайте защитный слой у основания.", zone);
+            Field("z1", "Верхняя граница Z", Math.Round(shape.Height * .8),
+                "Высота верха зоны от основания стены, мм. Укажите значение больше нижней границы и оставьте защитный слой сверху.", zone);
+            Field("step", "Максимальный шаг", 100,
+                "Предельный шаг дополнительных стержней только в этой зоне, мм. Для вертикальных стержней шаг отсчитывается вдоль X, для горизонтальных — по Z.", zone);
             drafts.Add(new Draft());
             CaptureZone();
             DisplayZone(0);

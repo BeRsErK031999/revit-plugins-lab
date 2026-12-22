@@ -49,6 +49,9 @@ namespace KR.Rebar.UI
                 typeIndices[key]=typeIndices.ContainsKey(key)?-1:i;
             }
             InitializeComponent();
+            HelpMark.Describe(SeeTop,VisibilityHelp.Text);
+            HelpMark.Describe(SeeBottom,VisibilityHelp.Text);
+            HelpMark.Describe(SeeFrame,VisibilityHelp.Text);
             accent=Ink("Primary"); muted=Ink("Muted"); error=Ink("Danger");
             success=Ink("Success"); warning=Ink("Caution");
             var screen=SystemParameters.WorkArea;

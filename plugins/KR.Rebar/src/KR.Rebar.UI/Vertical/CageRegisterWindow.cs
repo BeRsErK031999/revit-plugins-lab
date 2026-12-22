@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
@@ -54,7 +55,11 @@ namespace KR.Rebar.UI.Vertical
             var tools = new WrapPanel();
             AddTop(panel, tools);
             name.Text = "ТЗА-" + (rows.Count + 1);
-            tools.Children.Add(name);
+            const string nameTitle = "Имя группы ТЗА";
+            const string nameHelp = "Введите уникальное имя длиной до 72 символов. Для новой группы нажмите «Создать ТЗА». Чтобы сменить имя, сначала выберите строку, измените текст и нажмите «Переименовать».";
+            AutomationProperties.SetName(name, nameTitle);
+            HelpMark.Describe(name, nameHelp);
+            tools.Children.Add(HelpMark.Beside(name, nameTitle, nameHelp));
             tools.Children.Add(Command("Создать ТЗА", CageAction.Create, "По выделению. Если оно пустое, Revit предложит выбрать элементы."));
             tools.Children.Add(Command("Переименовать", CageAction.Rename, "Изменить имя выбранного ТЗА"));
             tools.Children.Add(Command("Заменить состав", CageAction.Change, "Заново выбрать все элементы этой группы"));
@@ -73,11 +78,18 @@ namespace KR.Rebar.UI.Vertical
             DockPanel.SetDock(hint, Dock.Bottom);
             panel.Children.Add(hint);
             var view = new GridView { AllowsColumnReorder = false };
-            Column(view, "Группа", "Name", 150);
-            Column(view, "Шт.", "Count", 55);
-            Column(view, "Схема", "Profile", 104);
-            Column(view, "Состояние модели", "Status", 196);
-            Column(view, "ID элементов", "Members", 290);
+            const string groupHelp = "Выберите строку, чтобы изменить группу, настроить её армирование или выделить элементы в Revit.";
+            Column(view, "Группа", "Name", 150, groupHelp);
+            Column(view, "Шт.", "Count", 64,
+                "Число колонн или пилонов в сохранённой группе, включая элементы, которые сейчас недоступны.");
+            Column(view, "Схема", "Profile", 104,
+                "Показывает, сохранены ли настройки армирования в локальном реестре. Наличие стержней проверяйте по состоянию модели.");
+            Column(view, "Состояние модели", "Status", 196,
+                "Результат проверки состава группы и наличия арматуры в Revit. Статус «Требует сверки» означает, что нужно сопоставить модель с сохранённой схемой.");
+            Column(view, "ID элементов", "Members", 281,
+                "Номера элементов в текущем проекте Revit. Прочерк означает, что элемент не найден или больше не подходит для армирования.");
+            AutomationProperties.SetName(list, "Группы ТЗА");
+            HelpMark.Describe(list, groupHelp);
             list.View = view;
             list.SelectionMode = SelectionMode.Single;
             list.ItemsSource = rows;
@@ -95,9 +107,13 @@ namespace KR.Rebar.UI.Vertical
             panel.Children.Add(child);
         }
 
-        static void Column(GridView view, string title, string property, double width)
+        static void Column(GridView view, string title, string property, double width, string help)
         {
-            view.Columns.Add(new GridViewColumn { Header = title, Width = width, DisplayMemberBinding = new Binding(property) });
+            var caption = new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis };
+            var header = HelpMark.Beside(caption, title, help);
+            AutomationProperties.SetName(header, title);
+            view.Columns.Add(new GridViewColumn { Header = header, Width = width, DisplayMemberBinding = new Binding(property) });
         }
 
         Button Command(string title, CageAction action, string tip)

@@ -1,6 +1,7 @@
 <Window x:Class="KR.Rebar.UI.IsoFields.IsoWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:KR.Rebar.UI"
         Title="KR.Rebar    /    Изополя ЛИРА" Width="1190" Height="840" MinWidth="980" MinHeight="650"
         WindowStartupLocation="CenterOwner" Background="#F3F6FA" FontFamily="Segoe UI" FontSize="13"
         Foreground="#182433" UseLayoutRounding="True" ShowInTaskbar="False" Language="ru-RU">
@@ -12,7 +13,9 @@
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                     <Button Name="OpenFile" Content="Открыть ASP или CSV" Click="Open" Style="{StaticResource PrimaryButton}"/>
+                    <ui:HelpMark Title="Исходные данные" Text="Откройте результат полного армирования ASP или таблицу As с координатами. Контрольный отчёт ЛИРА подключается отдельно после открытия ASP."/>
                     <Button Name="Export" Content="Выгрузить…" Margin="8,0,0,0" Click="Save" IsEnabled="False"/>
+                    <ui:HelpMark Title="Формат выгрузки" Text="PNG сохраняет текущую карту с легендой, DXF — все отметки одного направления, CSV — сверенные данные этажа. В режиме всего расчёта доступен ZIP со всеми картами."/>
                 </StackPanel>
                 <StackPanel>
                     <TextBlock Text="Изополя ЛИРА" Foreground="{StaticResource Primary}" FontSize="22" FontWeight="SemiBold"/>
@@ -30,8 +33,11 @@
                         <Button Name="Place" Content="На план" IsEnabled="False" Click="Accept" Margin="8,0"/>
                         <Button Name="Write" Content="Записать 4 сетки" IsEnabled="False" Click="Accept" Style="{StaticResource PrimaryButton}"/>
                     </StackPanel>
-                    <CheckBox Name="Reviewed" Content="Сверил отметку, угол, оси и единицы As" VerticalAlignment="Center"
-                              Checked="ReviewedChanged" Unchecked="ReviewedChanged"/>
+                    <StackPanel Name="ReviewLine" Orientation="Horizontal">
+                        <CheckBox Name="Reviewed" Content="Сверил отметку, угол, оси и единицы As" VerticalAlignment="Center"
+                                  Checked="ReviewedChanged" Unchecked="ReviewedChanged"/>
+                        <ui:HelpMark Title="Проверка перед записью" Text="Сравните привязку с планом по двум удалённым точкам и проверьте верх, низ и единицы As. Подтверждение потребуется заново после изменения параметров раскладки."/>
+                    </StackPanel>
                 </DockPanel>
             </StackPanel>
         </Border>
@@ -46,7 +52,8 @@
                             <TextBlock Name="FirstStep" Text="01    Совмещение" Style="{StaticResource Heading}"/>
                             <TextBlock Name="FileInfo" Text="Выберите выгрузку армирования" TextTrimming="CharacterEllipsis"
                                        Foreground="{StaticResource Muted}" Margin="0,7,0,0"/>
-                            <TextBlock Name="LevelTitle" Text="Отметка ЛИРА, мм  →  верх плиты" Style="{StaticResource Caption}" Margin="0,12,0,4"/>
+                            <ui:HelpLabel x:Name="LevelTitle" Text="Отметка ЛИРА, мм  →  верх плиты" Margin="0,10,0,3" Title="Высота расчётного слоя"
+                                          Help="Выберите Z горизонтальных элементов в ЛИРА, в мм. Этот уровень совместится с верхом плиты. Проверьте разницу между расчётной плоскостью и верхней гранью."/>
                             <ComboBox Name="Level" SelectionChanged="RegistrationChanged"/>
                             <StackPanel Name="Placement">
                             <TextBlock Text="Координаты отмеченного угла в ЛИРА, мм" Style="{StaticResource Caption}" Margin="0,10,0,4"/>
@@ -54,34 +61,39 @@
                                 <Button DockPanel.Dock="Right" Name="Minimum" Content="По краю" Click="ToEdge" Margin="6,0,0,0"
                                         ToolTip="Совместить край всей выбранной отметки с началом плиты. Сверьте угол по осям модели."/>
                                 <UniformGrid Columns="2">
-                                    <DockPanel><TextBlock Text="X  " VerticalAlignment="Center"/><TextBox Name="OriginX" Text="0" TextChanged="RegistrationChanged"/></DockPanel>
-                                    <DockPanel><TextBlock Text="  Y  " VerticalAlignment="Center"/><TextBox Name="OriginY" Text="0" TextChanged="RegistrationChanged"/></DockPanel>
+                                    <DockPanel><ui:HelpLabel Text="X" Title="Координата X, мм" Help="Введите X угла, отмеченного кружком на карте, в осях ЛИРА. «По краю» берёт границу всего этажа. Проверьте, совпадает ли она с углом плиты."/><TextBox Name="OriginX" Text="0" TextChanged="RegistrationChanged"/></DockPanel>
+                                    <DockPanel Margin="5,0,0,0"><ui:HelpLabel Text="Y" Title="Координата Y, мм" Help="Введите Y того же угла в осях ЛИРА. Укажите координату со знаком относительно начала расчётной модели."/><TextBox Name="OriginY" Text="0" TextChanged="RegistrationChanged"/></DockPanel>
                                 </UniformGrid>
                             </DockPanel>
-                            <TextBlock Text="Локальная ось X плиты в ЛИРА" Style="{StaticResource Caption}" Margin="0,10,0,4"/>
+                            <ui:HelpLabel Text="Локальная ось X плиты в ЛИРА" Margin="0,8,0,3"
+                                          Help="Укажите, куда направлена ось X плиты в расчётной модели. При повороте на 90° или 270° плагин меняет местами поля X и Y."/>
                             <ComboBox Name="Turn" SelectedIndex="0" SelectionChanged="RegistrationChanged">
                                 <ComboBoxItem>+X     ·     0°</ComboBoxItem>
                                 <ComboBoxItem>+Y     ·     90°</ComboBoxItem>
                                 <ComboBoxItem>−X     ·     180°</ComboBoxItem>
                                 <ComboBoxItem>−Y     ·     270°</ComboBoxItem>
                             </ComboBox>
-                            <TextBlock Name="Axes" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,9,0,0"/>
+                            <ui:HelpLabel x:Name="Axes" Title="Привязка плиты в Revit" Margin="0,9,0,0"
+                                          Help="Сверьте координаты отмеченного угла и отметку верха плиты. Две пары чисел ниже показывают направления локальных осей плиты в координатах Revit."/>
                             </StackPanel>
                             <StackPanel Name="CheckAsp" Visibility="Collapsed">
                                 <Separator Margin="0,10"/>
-                                <TextBlock Text="Сверка ASP с таблицей ЛИРА" FontWeight="SemiBold"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="Сверка ASP с таблицей ЛИРА" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <ui:HelpMark Title="Проверка всех отметок" Text="Выберите штатный CSV «Арматура в элементах → в пластинах» для того же расчёта. Плагин сверит четыре As по номерам КЭ. Элементы с повёрнутыми осями останутся серыми."/>
+                                </StackPanel>
                                 <Button Content="Сверить весь расчёт по CSV…" Click="CompareTable" Margin="0,6,0,4"/>
                                 <TextBlock Text="Или проверьте один КЭ на этой отметке" Style="{StaticResource Caption}"/>
                                 <TextBlock Name="HintId" TextWrapping="Wrap" Style="{StaticResource Caption}" Margin="0,4,0,6"/>
                                 <DockPanel>
-                                    <TextBlock Text="КЭ  " VerticalAlignment="Center"/><TextBox Name="ElementNumber" Width="80"/>
+                                    <ui:HelpLabel Text="КЭ" Title="Номер конечного элемента" Help="Введите номер из таблицы ЛИРА на выбранной отметке. Для сверки нужны четыре значения As, отличающиеся друг от друга более чем на 0,02 см²/м."/><TextBox Name="ElementNumber" Width="68"/>
                                     <Button Content="Сверить 4 значения" Click="Verify" Margin="8,0,0,0"/>
                                 </DockPanel>
                                 <UniformGrid Columns="4" Margin="0,6,0,0">
-                                    <StackPanel><TextBlock Text="Верх X" Style="{StaticResource Caption}"/><TextBox Name="TX"/></StackPanel>
-                                    <StackPanel><TextBlock Text="Верх Y" Style="{StaticResource Caption}"/><TextBox Name="TY"/></StackPanel>
-                                    <StackPanel><TextBlock Text="Низ X" Style="{StaticResource Caption}"/><TextBox Name="BX"/></StackPanel>
-                                    <StackPanel><TextBlock Text="Низ Y" Style="{StaticResource Caption}"/><TextBox Name="BY"/></StackPanel>
+                                    <StackPanel Margin="0,0,3,0"><ui:HelpLabel Text="Верх X" Title="Верх X · AS2" Help="Из таблицы ЛИРА возьмите полную требуемую площадь сверху вдоль X для указанного КЭ, в см²/м."/><TextBox Name="TX"/></StackPanel>
+                                    <StackPanel Margin="0,0,3,0"><ui:HelpLabel Text="Верх Y" Title="Верх Y · AS4" Help="Введите полную площадь верхней арматуры вдоль Y из отчёта ЛИРА по тому же КЭ, в см²/м."/><TextBox Name="TY"/></StackPanel>
+                                    <StackPanel Margin="0,0,3,0"><ui:HelpLabel Text="Низ X" Title="Низ X · AS1" Help="Введите требуемую площадь нижней арматуры вдоль X из отчёта ЛИРА по тому же КЭ, в см²/м."/><TextBox Name="BX"/></StackPanel>
+                                    <StackPanel><ui:HelpLabel Text="Низ Y" Title="Низ Y · AS3" Help="Введите требуемую площадь нижней арматуры вдоль Y из отчёта ЛИРА по тому же КЭ, в см²/м."/><TextBox Name="BY"/></StackPanel>
                                 </UniformGrid>
                             </StackPanel>
                         </StackPanel>
@@ -89,13 +101,14 @@
                     <Border Style="{StaticResource Card}" Padding="14" Margin="0,10,0,0">
                         <StackPanel>
                             <TextBlock Text="02    Шкала As, см²/м" Style="{StaticResource Heading}"/>
-                            <TextBlock Text="Авто или 6 границ через пробел" Style="{StaticResource Caption}" Margin="0,8,0,4"/>
+                            <ui:HelpLabel Text="Авто или 6 границ через пробел" Title="Границы цветовой шкалы" Margin="0,6,0,3"
+                                          Help="Для одинаковых цветов на разных планах задайте шесть возрастающих границ в см²/м, например 2 4 6 8 10 12. Пустое поле включает автоматический подбор. На шаг арматуры шкала не влияет."/>
                             <DockPanel>
                                 <Button DockPanel.Dock="Right" Content="Авто" Click="Auto" Margin="6,0,0,0"/>
-                                <TextBox Name="Limits" TextChanged="StyleChanged" ToolTip="Например, 2 4 6 8 10 12"/>
+                                <TextBox Name="Limits" TextChanged="StyleChanged"/>
                             </DockPanel>
                             <DockPanel Margin="0,10,0,0">
-                                <TextBlock Text="Насыщенность" VerticalAlignment="Center"/>
+                                <ui:HelpLabel Text="Насыщенность" Help="Уменьшите значение, чтобы лучше видеть линии плана под цветной заливкой. При 100 % заливка непрозрачна."/>
                                 <TextBlock DockPanel.Dock="Right" Width="38" Text="{Binding Value,ElementName=Alpha,StringFormat={}{0:0}%}"/>
                                 <Slider Name="Alpha" Minimum="20" Maximum="100" Value="65" TickFrequency="5" IsSnapToTickEnabled="True"
                                         ValueChanged="StyleChanged" Margin="8,0"/>
@@ -105,12 +118,14 @@
                     <Border Name="Settings" Style="{StaticResource Card}" Padding="14" Margin="0,10,0,0">
                         <StackPanel>
                             <TextBlock Text="03    Сетки по изополям" Style="{StaticResource Heading}"/>
-                            <TextBlock Name="Covers" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8"/>
+                            <ui:HelpLabel x:Name="Covers" Title="Защитные слои из Revit" Margin="0,8"
+                                          Help="Расстояния от граней плиты до поверхности арматуры в миллиметрах. Плагин берёт их из свойств плиты. Если вместо числа стоит вопросительный знак, уточните защитный слой в модели."/>
+                            <ui:HelpLabel Text="Тип стержня" Margin="0,0,0,3" Help="Один тип для всех четырёх сеток. Номинальный диаметр определяет площадь сечения, модельный — положение оси с учётом защитного слоя."/>
                             <ComboBox Name="BarType" SelectionChanged="ParameterChanged"/>
                             <UniformGrid Columns="3" Margin="0,8,0,10">
-                                <StackPanel Margin="0,0,5,0"><TextBlock Style="{StaticResource Caption}" Text="Фон, мм"/><TextBox Name="Pitch" Text="200" TextChanged="ParameterChanged"/></StackPanel>
-                                <StackPanel Margin="0,0,5,0"><TextBlock Style="{StaticResource Caption}" Text="Мин., мм"/><TextBox Name="MinPitch" Text="75" TextChanged="ParameterChanged"/></StackPanel>
-                                <StackPanel><TextBlock Style="{StaticResource Caption}" Text="Зазор, мм"/><TextBox Name="Gap" Text="2" TextChanged="ParameterChanged"/></StackPanel>
+                                <StackPanel Margin="0,0,5,0"><ui:HelpLabel Text="Фон, мм" Title="Фоновый шаг" Help="Наибольшее расстояние между осями соседних стержней. На участках с повышенной потребностью As шаг уменьшается."/><TextBox Name="Pitch" Text="200" TextChanged="ParameterChanged"/></StackPanel>
+                                <StackPanel Margin="0,0,5,0"><ui:HelpLabel Text="Мин., мм" Title="Минимальный шаг" Help="Нижний предел расстояния между осями. Если даже при этом шаге арматуры недостаточно, подбор остановится. Проверьте диаметр и ограничения проекта."/><TextBox Name="MinPitch" Text="75" TextChanged="ParameterChanged"/></StackPanel>
+                                <StackPanel><ui:HelpLabel Text="Зазор, мм" Title="Зазор между рядами" Help="Свободное расстояние по высоте между поверхностями стержней X и Y у одной грани. Ноль означает касание стержней."/><TextBox Name="Gap" Text="2" TextChanged="ParameterChanged"/></StackPanel>
                             </UniformGrid>
                             <TextBlock Text="Шаг по максимуму As в полосе. X снаружи на обеих гранях. Без обрамлений, стыков и анкеровки."
                                        Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,0"/>
@@ -121,15 +136,20 @@
             </DockPanel>
             <Border Grid.Column="1" Style="{StaticResource Card}" Padding="14">
                 <DockPanel>
-                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10" LastChildFill="False">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                             <Button Content="−" Click="ZoomOut" Style="{StaticResource Square}"/>
                             <Button Content="Вписать" Click="Fit" Margin="4,0"/>
                             <Button Content="+" Click="ZoomIn" Style="{StaticResource Square}"/>
                         </StackPanel>
                         <ComboBox Name="Layer" Width="118" SelectionChanged="StyleChanged"/>
-                        <CheckBox Name="Labels" Content="Значения" Margin="12,0" IsChecked="True" Checked="StyleChanged" Unchecked="StyleChanged"/>
+                        <ui:HelpMark Title="Отображаемая сетка" Text="Выберите грань и направление для просмотра. На плане показывается одно поле. Подбор одновременно учитывает все четыре поля As."/>
+                        <CheckBox Name="Labels" Content="Значения" Margin="10,0,0,0" IsChecked="True" Checked="StyleChanged" Unchecked="StyleChanged"/>
+                        <ui:HelpMark Title="Подписи As" Text="Показывает на карте значения в см²/м. Чтобы узнать значение в конкретной точке, щёлкните по ней даже при скрытых подписях."/>
+                        <StackPanel Name="BarsLine" Orientation="Horizontal" Margin="10,0,0,0">
                         <CheckBox Name="Bars" Content="Стержни" IsEnabled="False" Checked="BarsChanged" Unchecked="BarsChanged"/>
+                        <ui:HelpMark Title="Предпросмотр стержней" Text="После подбора наложите стержни выбранной сетки на карту. Переключатель меняет только предпросмотр. В PNG и подложку на плане линии стержней не входят."/>
+                        </StackPanel>
                     </DockPanel>
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
                         <TextBlock Name="PointInfo" TextWrapping="Wrap" Style="{StaticResource Caption}"/>

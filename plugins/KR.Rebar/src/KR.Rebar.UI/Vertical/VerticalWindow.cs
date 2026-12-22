@@ -141,9 +141,21 @@ namespace KR.Rebar.UI.Vertical
                 FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center };
         }
 
-        void Heading(string label)
+        // Keep selectors stretched. The mark occupies a separate column and never covers the control.
+        static DockPanel WithHelp(FrameworkElement control, string title, string help)
         {
-            var title = Text(label, "Primary", 15, true);
+            var row = new DockPanel();
+            AutomationProperties.SetName(control, title);
+            HelpMark.Describe(control, help);
+            Place(row, new HelpMark(title, help) { Margin = new Thickness(5, 0, 0, 0) }, Dock.Right);
+            row.Children.Add(control);
+            return row;
+        }
+
+        void Heading(string label, string help = null)
+        {
+            FrameworkElement title = Text(label, "Primary", 15, true);
+            if (help != null) title = HelpMark.Beside(title, label, help);
             title.Margin = new Thickness(0, 10, 0, 5);
             options.Children.Add(title);
         }
@@ -156,16 +168,18 @@ namespace KR.Rebar.UI.Vertical
             options.Children.Add(note);
         }
 
-        void Field(string key, string label, double initial, Panel panel = null)
+        void Field(string key, string label, double initial, string help, Panel panel = null)
         {
             var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
             var box = new TextBox { Width = 96, Text = initial.ToString("0.###", CultureInfo.CurrentCulture), Tag = label,
                 MaxLength = 12, TextAlignment = TextAlignment.Right };
             AutomationProperties.SetName(box, label);
+            HelpMark.Describe(box, help);
             inputs.Add(key, box);
             box.TextChanged += delegate { Queue(); };
             box.GotKeyboardFocus += delegate { box.SelectAll(); };
             Place(row, box, Dock.Right);
+            Place(row, new HelpMark(label, help) { Margin = new Thickness(0, 0, 5, 0) }, Dock.Right);
             var caption = Text(label, "Ink");
             caption.TextWrapping = TextWrapping.Wrap;
             caption.Margin = new Thickness(0, 0, 5, 0);
@@ -173,8 +187,9 @@ namespace KR.Rebar.UI.Vertical
             (panel ?? options).Children.Add(row);
         }
 
-        void Types(ComboBox input, IReadOnlyList<BarTypeSpec> types, double diameter, string label)
+        void Types(ComboBox input, IReadOnlyList<BarTypeSpec> types, double diameter, string label, string help)
         {
+            Heading(label, help);
             // Controls.xaml presents the selection as text. Retain the identity
             // by index so equal display names never collapse into the same type.
             input.ItemsSource = types.Select(t => string.Format(CultureInfo.CurrentCulture,
@@ -184,6 +199,7 @@ namespace KR.Rebar.UI.Vertical
             input.Margin = new Thickness(0, 0, 0, 4);
             input.SelectionChanged += delegate { Queue(); };
             AutomationProperties.SetName(input, label);
+            HelpMark.Describe(input, help);
             options.Children.Add(input);
         }
 
@@ -193,14 +209,15 @@ namespace KR.Rebar.UI.Vertical
                 { Height = 34, Style = (Style)Resources["Choice"], SelectedIndex = 0 };
         }
 
-        StackPanel Toggle(CheckBox control, string label)
+        StackPanel Toggle(CheckBox control, string label, string help)
         {
             var nested = new StackPanel { Visibility = Visibility.Collapsed };
             control.Content = label;
-            control.Margin = new Thickness(0, 5, 0, 0);
             control.Checked += delegate { nested.Visibility = Visibility.Visible; Queue(); };
             control.Unchecked += delegate { nested.Visibility = Visibility.Collapsed; Queue(); };
-            options.Children.Add(control);
+            var row = WithHelp(control, label, help);
+            row.Margin = new Thickness(0, 5, 0, 0);
+            options.Children.Add(row);
             options.Children.Add(nested);
             return nested;
         }
@@ -208,51 +225,72 @@ namespace KR.Rebar.UI.Vertical
         void BuildOptions(IReadOnlyList<BarTypeSpec> types, double? cover)
         {
             Heading("Геометрия · мм");
-            Field("cover", "Защитный слой", cover ?? 30);
-            Field("extension", "Общий выпуск над верхом", 0);
+            Field("cover", "Защитный слой", cover ?? 30,
+                "Расстояние от поверхности бетона до наружной поверхности ближайшей арматуры, мм. Проверьте значение по проекту.");
+            Field("extension", "Общий выпуск над верхом", 0,
+                "На сколько миллиметров основные стержни выступают над верхней гранью. Ноль оставляет защитный слой. Для отдельных стержней выпуск можно изменить на плане.");
             Note((cover.HasValue ? "Слой из модели." : "Уточните слой по проекту.") +
                 " При нулевом выпуске стержни заканчиваются под защитным слоем.");
-            Heading(cage ? "Продольные стержни" : "Вертикальные стержни");
-            Types(main, types, cage ? 16 : 12, "Продольная арматура");
+            Types(main, types, cage ? 16 : 12, cage ? "Продольные стержни" : "Вертикальные стержни", cage
+                ? "Тип и диаметр продольных стержней по периметру сечения. Список берётся из текущего проекта Revit."
+                : "Тип и диаметр вертикальных стержней на обеих гранях стены. Тот же тип используется для вертикального усиления зон.");
             if (cage)
             {
-                Field("nx", "Вдоль X, шт. на грань", 3);
-                Field("ny", "Вдоль Y, шт. на грань", 3);
+                Field("nx", "Вдоль X, шт. на грань", 3,
+                    "Число продольных стержней на каждой грани вдоль местной оси X, включая два угловых. Введите целое число от 2 до 100.");
+                Field("ny", "Вдоль Y, шт. на грань", 3,
+                    "Число продольных стержней на каждой грани вдоль местной оси Y. Угловые стержни общие для двух граней. Введите целое число от 2 до 100.");
                 Note("Количество включает угловые стержни.");
             }
-            else Field("main", "Максимальный шаг", 200);
+            else Field("main", "Максимальный шаг", 200,
+                "Предельное расстояние между осями вертикальных стержней вдоль стены, мм. При равномерной раскладке фактический шаг может быть меньше.");
 
-            Heading(cage ? "Поперечная арматура" : "Горизонтальные стержни");
-            Types(cross, types, cage ? 8 : 10, "Поперечная арматура");
-            Field("cross", "Максимальный шаг", 200);
+            Types(cross, types, cage ? 8 : 10, cage ? "Поперечная арматура" : "Горизонтальные стержни", cage
+                ? "Тип и диаметр хомутов или парных скоб из проекта Revit. Этот же тип используется для П-связей."
+                : "Тип и диаметр горизонтальных стержней на обеих гранях стены. Этот же тип используется для горизонтального усиления зон и П-связей.");
+            Field("cross", "Максимальный шаг", 200, cage
+                ? "Предельный шаг рядов хомутов или парных скоб по высоте, мм. В зонах учащения действует отдельный шаг."
+                : "Предельное расстояние между осями горизонтальных стержней по высоте стены, мм. При равномерной раскладке фактический шаг может быть меньше.");
             if (cage)
             {
                 ties = Switch(new[] { "Хомут", "Парные П-скобы" });
                 ties.Margin = new Thickness(0, 4, 0, 4);
-                options.Children.Add(ties);
+                options.Children.Add(WithHelp(ties, "Форма поперечной арматуры",
+                    "Хомут охватывает сечение по периметру. Две встречные П-скобы перекрываются вдоль X и смещены друг относительно друга по высоте."));
                 var paired = new StackPanel { Visibility = Visibility.Collapsed };
-                Field("lap", "Нахлёст по X", 150, paired);
+                Field("lap", "Нахлёст по X", 150,
+                    "Длина общего участка полок двух встречных скоб вдоль местной оси X, мм. Проверьте по проекту, что нахлёст помещается между загибами.", paired);
                 options.Children.Add(paired);
                 ties.Changed += delegate { paired.Visibility = ties.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed; Queue(); };
                 Note("Формы без крюков. Для скоб задайте проектный нахлёст и проверьте разбежку по высоте.");
                 Heading("Учащение хомутов");
-                Field("bottom", "Длина зоны снизу", 0);
-                Field("top", "Длина зоны сверху", 0);
-                Field("pitch", "Шаг в зонах", 100);
+                Field("bottom", "Длина зоны снизу", 0,
+                    "Высота участка учащения вверх от первого ряда поперечной арматуры, мм. Ноль отключает нижнюю зону.");
+                Field("top", "Длина зоны сверху", 0,
+                    "Высота участка учащения вниз от последнего ряда поперечной арматуры, мм. Ноль отключает верхнюю зону.");
+                Field("pitch", "Шаг в зонах", 100,
+                    "Предельный шаг поперечной арматуры в нижней и верхней зонах, мм. Укажите значение не больше основного шага. При двух нулевых длинах поле не используется.");
             }
             else
             {
                 Note("Обе грани. Вертикальная арматура снаружи, горизонтальная внутри.");
                 Heading("Локальное усиление");
                 if (shape.Openings.Count > 0)
-                    Field("tail", "Выпуск за проём", 300, Toggle(border, "Обрамить проёмы прямыми"));
+                    Field("tail", "Выпуск за проём", 300,
+                        "На сколько миллиметров стержни обрамления выходят за края проёма. Проверьте расстояние до торцов стены и соседних проёмов.",
+                        Toggle(border, "Обрамить проёмы прямыми",
+                            "Добавляет прямые стержни по краям проёмов на обеих гранях стены. Для проёма от основания нижний стержень не создаётся."));
                 ZoneFieldsPanel();
             }
             Heading("Поперечные связи");
-            var links = Toggle(pins, "П-связи промежуточных пар");
-            Field("pinEvery", "Интервал по X, пар", 2, links);
-            Field("pinRows", "Интервал по высоте, рядов", 2, links);
-            Field("pinTail", "Длина полки от оси", 70, links);
+            var links = Toggle(pins, "П-связи промежуточных пар",
+                "Соединяет П-образными связями промежуточные пары основных стержней на противоположных гранях. Крайние пары пропускаются.");
+            Field("pinEvery", "Интервал по X, пар", 2,
+                "Частота связей вдоль X, от 1 до 10. При 1 связь ставится на каждой промежуточной паре, при 2 — через одну, начиная с первой.", links);
+            Field("pinRows", "Интервал по высоте, рядов", 2,
+                "Частота связей между рядами поперечной арматуры, от 1 до 10. При 1 используется каждый промежуток, при 2 — каждый второй.", links);
+            Field("pinTail", "Длина полки от оси", 70,
+                "Расстояние вдоль X от оси перемычки П-связи до конца полки, мм. Полка должна охватывать основной стержень и помещаться до соседней связи.", links);
             var reminder = Text("Связи из поперечной арматуры между рядами. Форма из трёх отрезков без крюков.", "Muted", 12);
             reminder.TextWrapping = TextWrapping.Wrap;
             links.Children.Add(reminder);
@@ -268,14 +306,16 @@ namespace KR.Rebar.UI.Vertical
                 preview.SelectView(views.SelectedIndex);
                 editor.Visibility = views.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
             };
-            Place(panel, views, Dock.Top);
+            Place(panel, WithHelp(views, "Вид схемы", cage
+                ? "Переключает проекцию предпросмотра. На плане можно выбрать отдельные стержни и задать их выпуски."
+                : "На плане можно задать выпуски отдельных стержней. На фасаде можно выбрать зону усиления для редактирования."), Dock.Top);
             var legend = new WrapPanel { Margin = new Thickness(0, 8, 0, 4) };
             Layer(legend, "Main", cage ? "Продольные" : "Вертикальные", "#235FB8");
             Layer(legend, cage ? "Tie" : "Cross", cage ? "Хомуты / скобы" : "Горизонтальные", "#128370");
             if (!cage && shape.Openings.Count > 0) Layer(legend, "Border", "Проёмы", "#BE6B13");
             if (!cage) Layer(legend, "Extra", "Зоны", "#7A4BC4");
             Layer(legend, "Pin", "П-связи", "#B94676");
-            Place(panel, legend, Dock.Top);
+            Place(panel, WithHelp(legend, "Видимость арматуры", VisibilityHelp), Dock.Top);
             Place(panel, editor, Dock.Top);
             var hint = Text("Вкладка «План» — выпуски по стержням   ·   Колесо — масштаб   ·   Двойной щелчок — вписать", "Muted", 12);
             hint.TextWrapping = TextWrapping.Wrap;
@@ -304,9 +344,14 @@ namespace KR.Rebar.UI.Vertical
             selected.Foreground = Brush("Primary");
             row.Children.Add(selected);
             var edit = new TextBox { Width = 70, Text = "0", MaxLength = 10, TextAlignment = TextAlignment.Right };
-            AutomationProperties.SetName(edit, "Индивидуальный выпуск, мм");
-            row.Children.Add(edit);
-            row.Children.Add(Text(" мм  ", "Muted"));
+            const string releaseTitle = "Индивидуальный выпуск, мм";
+            const string releaseHelp = "Выберите точки на плане и нажмите «Назначить». Указанная длина заменит общий выпуск для этих стержней. «Сбросить все» вернёт общий выпуск для всех стержней.";
+            AutomationProperties.SetName(edit, releaseTitle);
+            HelpMark.Describe(edit, releaseHelp);
+            var value = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 6, 0) };
+            value.Children.Add(edit);
+            value.Children.Add(HelpMark.Beside(Text(" мм", "Muted"), releaseTitle, releaseHelp));
+            row.Children.Add(value);
             assign.Content = "Назначить";
             reset.Content = "Сбросить все";
             reset.Margin = new Thickness(6, 0, 0, 0);
@@ -340,11 +385,14 @@ namespace KR.Rebar.UI.Vertical
                 Padding = new Thickness(10, 8, 10, 8), Child = box, Visibility = Visibility.Collapsed };
         }
 
+        const string VisibilityHelp = "Флажки показывают или скрывают группы стержней только в предпросмотре. Состав арматуры для размещения в Revit не изменится.";
+
         void Layer(Panel row, string group, string title, string color)
         {
             var button = new CheckBox { Content = title, IsChecked = true, Margin = new Thickness(0, 0, 14, 0),
-                ToolTip = "Только видимость. Состав размещаемой арматуры не изменится.",
+                ToolTip = VisibilityHelp,
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)) };
+            HelpMark.Describe(button, VisibilityHelp);
             button.Checked += delegate { preview.Toggle(group, true); };
             button.Unchecked += delegate { preview.Toggle(group, false); };
             row.Children.Add(button);

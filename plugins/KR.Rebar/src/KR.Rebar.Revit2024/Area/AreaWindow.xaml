@@ -33,9 +33,11 @@
             <Border Style="{StaticResource Card}" Padding="14" Margin="0,0,12,0">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="0,0,4,0">
-                        <TextBlock Text="Тип области" Style="{StaticResource Caption}"/>
+                        <ui:HelpLabel Name="SystemLabel" Text="Тип области"
+                                      Help="Выберите тип армирования по площади из проекта Revit. Он применяется ко всей области. Типы стержней задайте отдельно для каждого слоя."/>
                         <ComboBox Name="Systems" Margin="0,4,0,12" AutomationProperties.Name="Тип области армирования"/>
-                        <TextBlock Text="Главное направление" Style="{StaticResource Caption}"/>
+                        <ui:HelpLabel Name="MajorLabel" Text="Главное направление"
+                                      Help="Выберите локальную ось плиты, которую Revit примет за главное направление. Вторая ось станет поперечной. Значения X и Y в таблице сохранятся."/>
                         <ComboBox Name="Major" Margin="0,4,0,14" AutomationProperties.Name="Главное направление">
                             <ComboBoxItem Content="Вдоль X плиты"/>
                             <ComboBoxItem Content="Вдоль Y плиты"/>
@@ -45,11 +47,19 @@
                                     ToolTip="Скопировать оба слоя верхней сетки в нижнюю"/>
                             <TextBlock Text="Фоновые сетки" Style="{StaticResource Heading}"/>
                         </DockPanel>
-                        <DockPanel Margin="0,8,0,0">
-                            <TextBlock Text="Слой" Width="81" Style="{StaticResource Caption}"/>
-                            <TextBlock DockPanel.Dock="Right" Text="Шаг до, мм" Width="73" Style="{StaticResource Caption}"/>
-                            <TextBlock Text="Тип стержня" Style="{StaticResource Caption}"/>
-                        </DockPanel>
+                        <Grid Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Name="LayerColumn" Width="81"/>
+                                <ColumnDefinition/>
+                                <ColumnDefinition Name="StepColumn" Width="86"/>
+                            </Grid.ColumnDefinitions>
+                            <ui:HelpLabel Name="LayerLabel" Text="Слой"
+                                          Help="Отметьте хотя бы один слой. Верх и низ задают сетку, X и Y указывают направление стержней на плане плиты."/>
+                            <ui:HelpLabel Grid.Column="1" Name="BarLabel" Text="Тип стержня"
+                                          Help="Выберите тип и диаметр арматуры для этого слоя. По диаметру плагин проверяет шаг и размещение слоёв в толще плиты."/>
+                            <ui:HelpLabel Grid.Column="2" Name="StepLabel" Text="Шаг до, мм" Title="Максимальный шаг"
+                                          Help="Задайте предельное расстояние между осями стержней в миллиметрах, больше диаметра и до 10 000 мм включительно. Фактический шаг может быть меньше."/>
+                        </Grid>
                         <StackPanel Name="Rows"/>
                         <Border Background="{StaticResource BlueWash}" CornerRadius="6" Padding="10" Margin="0,10,0,0">
                             <StackPanel>
@@ -66,7 +76,9 @@
                 <DockPanel>
                     <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,5">
                         <CheckBox Name="ShowTop" IsChecked="True" Foreground="{StaticResource TopInk}" Content="Верх" Margin="0,0,14,0" Click="ToggleLayers"/>
-                        <CheckBox Name="ShowBottom" IsChecked="True" Foreground="{StaticResource BottomInk}" Content="Низ" Margin="0,0,16,0" Click="ToggleLayers"/>
+                        <CheckBox Name="ShowBottom" IsChecked="True" Foreground="{StaticResource BottomInk}" Content="Низ" Click="ToggleLayers"/>
+                        <ui:HelpMark Name="VisibilityHelp" Title="Видимость сеток" Margin="2,0,12,0"
+                                     Text="Флажки скрывают верхнюю и нижнюю сетки только в предпросмотре. Чтобы исключить слой из модели, снимите флажок в таблице слева."/>
                         <Button Style="{StaticResource Square}" Content="−" Click="ZoomOut" ToolTip="Уменьшить"/>
                         <Button Style="{StaticResource Square}" Content="+" Click="ZoomIn" ToolTip="Увеличить"/>
                         <Button Content="Вписать" Click="Fit"/>

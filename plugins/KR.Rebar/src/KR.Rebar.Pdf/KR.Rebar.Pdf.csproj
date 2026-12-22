@@ -8,6 +8,7 @@
     <PackageReference Include="PDFsharp-GDI" Version="6.2.3" />
     <Reference Include="System.Drawing"/>
     <Page Include="..\KR.Rebar.UI\Controls.xaml" Link="Controls.xaml" />
+    <Compile Include="..\KR.Rebar.UI\HelpMark.cs" Link="HelpMark.cs" />
   </ItemGroup>
   <!-- Keep PDFsharp and its dependency graph entirely outside Revit's process. -->
   <Target Name="EmbedRuntime" BeforeTargets="PrepareResourceNames" DependsOnTargets="ResolveReferences">

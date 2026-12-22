@@ -136,6 +136,7 @@ static class WindowTests
     static WeakReference Cycle(int i)
     {
         var w=NewWindow(slab);w.Show();w.SetValues(State());
+        HelpTests.CheckFirstUse(w);
         Check(!((Button)w.FindName("ApplyButton")).IsEnabled,"Apply enabled during debounce");
         w.Close();
         return new WeakReference(w);
@@ -174,6 +175,10 @@ static class WindowTests
             w.SetValues(v); WaitFor(w);
             Check(w.Current.Bars.Count==100 && Math.Abs(w.Current.Bars.Sum(b=>b.Length)-460000)<.001,"Wrong plan");
             Save(w,Path.Combine(folder,"preview.png"));
+            var readyPlan=w.Current;
+            HelpTests.Inspect(w,10);
+            Pump(200);
+            Check(ReferenceEquals(w.Current,readyPlan),"Hover triggered recalculation");
             var path=Path.Combine(folder,"roundtrip.xml");
             Profile.Save(path,w.Values());
             w.SetValues(Profile.Read(path)); WaitFor(w);
@@ -290,14 +295,17 @@ static class WindowTests
             Pump(75);
             Check(w.Current==old && ((ScrollViewer)w.FindName("HoleScroll")).IsVisible,"View change rebuilt layout");
             Save(w,Path.Combine(folder,"framing.png"));
+            var lengthMark=HelpTests.Inspect(w,7,"Длина полки");
             var mode=(ChoiceBar)w.FindName("Frame");
             mode.SelectedIndex=1; WaitFor(w); w.UpdateLayout();
+            HelpTests.CheckChanged(lengthMark,"Выпуск за угол");
             Check(!((TextBox)w.FindName("Frame_Step")).IsVisible && w.Current.Bars.Count==118,"Straight frame fields");
             mode.SelectedIndex=0; WaitFor(w); w.UpdateLayout();
             Check(!((TextBox)w.FindName("Frame_Offset")).IsVisible && w.Current.Bars.Count==110,"Disabled frame fields");
             mode.SelectedIndex=2; WaitFor(w);
             w.Width=960; w.Height=620; Pump(60);
             Save(w,Path.Combine(folder,"compact.png"));
+            HelpTests.Inspect(w,7);
             ((RadioButton)w.FindName("MeshPage")).IsChecked=true;
             v["Frame.Extension"]="5"; w.SetValues(v); Pump(200);
             Check(w.Current!=null && !w.Current.IsValid && !((Button)w.FindName("ApplyButton")).IsEnabled,"Impossible U leg");
@@ -314,6 +322,8 @@ static class WindowTests
             ((CheckBox)rc.FindName("Lap")).IsChecked=true;
             Check(((TextBlock)rc.FindName("Result")).Text.Contains("627"),"Lap");
             Save(rc,Path.Combine(folder,"reference.png"));
+            rc.Width=rc.MinWidth;rc.Height=rc.MinHeight;
+            HelpTests.Inspect(rc,8);
             var detail=(TextBlock)rc.FindName("Result");
             var lap=(CheckBox)rc.FindName("Lap");
             ((ComboBox)rc.FindName("ActionType")).SelectedIndex=1;
@@ -363,6 +373,7 @@ static class WindowTests
                 "Side controls drive preview");
             Check(!((TextBox)w.FindName("Edge_Step")).IsEnabled,"Ignore inactive manual step");
             Save(w,Path.Combine(folder,"side-settings.png"));
+            HelpTests.Inspect(w,8);
             ((Expander)w.FindName("ComparisonPanel")).IsExpanded=true;
             var threshold=(TextBox)w.FindName("Frame_SkipBelow");
             threshold.Text="601"; WaitFor(w);
@@ -384,8 +395,10 @@ static class WindowTests
             Check(!use.IsEnabled,"Changed inputs cancel comparison");
             ((RadioButton)w.FindName("EdgePage")).IsChecked=true;Pump(20);
             Save(w,Path.Combine(folder,"perimeter.png"));
+            HelpTests.Inspect(w,2);
             w.Close();
             IsoWindowTests.Run();
+            Console.WriteLine("PASS WPF help, compact layouts, mode changes, focus and tooltip reuse");
             DensePreview();
             for(int i=0;i<5;i++){Cycle(i);Pump(2);}
             long before=ManagedBytes();

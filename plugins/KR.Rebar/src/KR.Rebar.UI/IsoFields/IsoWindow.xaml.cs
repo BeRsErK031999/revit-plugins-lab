@@ -62,6 +62,8 @@ namespace KR.Rebar.UI.IsoFields
                 steelBlock="";
                 Host.Text="Весь расчёт    /    исходные оси и отметки ЛИРА    /    без изменений в Revit";
                 FirstStep.Text="01    Просмотр этажа";LevelTitle.Text="Отметка ЛИРА, мм";
+                LevelTitle.Help="Выберите высоту Z в исходных координатах ЛИРА. На карте появятся горизонтальные элементы этого уровня. В DXF войдут все отметки.";
+                ReviewLine.Visibility=BarsLine.Visibility=Visibility.Collapsed;
                 Placement.Visibility=Settings.Visibility=Calculate.Visibility=Bars.Visibility=Visibility.Collapsed;
                 Write.Visibility=Place.Visibility=Reviewed.Visibility=Visibility.Collapsed;
             }
@@ -322,15 +324,23 @@ namespace KR.Rebar.UI.IsoFields
                 Row(s.Label,s.PeakRequired.ToString("0.##"),s.ProvidedAtPeak.ToString("0.##"),
                     string.Format("{0:0.#}–{1:0.#}",s.MinPitch,s.MaxPitch),s.Bars.ToString());
         }
+        static readonly string[] ColumnHelp={
+            "Грань плиты и направление стержней в локальных осях. У обеих граней ряд X расположен ближе к наружной поверхности.",
+            "Наибольшая требуемая площадь арматуры на метр ширины в этом направлении, в см²/м.",
+            "Площадь на метр, которую обеспечивает выбранная раскладка в зоне максимальной потребности, в см²/м.",
+            "Наименьший и наибольший фактические шаги между осями стержней этой сетки.",
+            "Количество отдельных стержней с учётом подрезки у проёмов. В Revit одинаковые стержни могут быть объединены в массив."
+        };
         void Row(params string[] values)
         {
             int row=Report.RowDefinitions.Count;
             Report.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
             for(int i=0;i<values.Length;i++)
             {
-                var cell=new TextBlock{Text=values[i],FontSize=12,Margin=new Thickness(0,1,3,1)};
-                if(row==0)cell.Foreground=(Brush)FindResource("Muted");
-                Grid.SetRow(cell,row);Grid.SetColumn(cell,i);Report.Children.Add(cell);
+                FrameworkElement item=row==0 ? (FrameworkElement)new HelpLabel
+                    { Text=values[i], Help=ColumnHelp[i] } :
+                    new TextBlock{Text=values[i],FontSize=12,Margin=new Thickness(0,1,3,1)};
+                Grid.SetRow(item,row);Grid.SetColumn(item,i);Report.Children.Add(item);
             }
         }
         void DrawBars()

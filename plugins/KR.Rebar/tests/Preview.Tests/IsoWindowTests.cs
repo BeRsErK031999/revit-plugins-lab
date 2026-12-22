@@ -139,6 +139,18 @@ internal static class IsoWindowTests
             Until(w,()=>w.Raster!=null,"restore labels");
 
             Calculate(w,true);
+            w.Width=w.MinWidth; w.Height=w.MinHeight;
+            var raster=w.Raster;
+            HelpTests.Inspect(w,20);
+            // Exercise the optional ASP controls on the small CSV fixture
+            // without treating the fixture itself as an ASP file.
+            var validation=Part<StackPanel>(w,"CheckAsp");
+            validation.Visibility=Visibility.Visible;
+            HelpTests.Inspect(w,26);
+            Part<TextBox>(w,"BY").BringIntoView();
+            HelpTests.Inspect(w,26);
+            validation.Visibility=Visibility.Collapsed;
+            Check(w.Raster==raster && w.Steel!=null,"Help changed field preview");
             reviewed.IsChecked=true;
             Check(write.IsEnabled && place.IsEnabled,"Review did not enable write");
             reviewed.IsChecked=false;
@@ -167,6 +179,7 @@ internal static class IsoWindowTests
                 var open=all.LoadFile(file);
                 Until(all,()=>open.IsCompleted,"whole file preview");
                 open.GetAwaiter().GetResult();
+                HelpTests.Inspect(all,7,"Высота расчётного слоя");
                 Check(all.Map!=null && all.Map.Patches.Count==2 && all.Raster!=null &&
                     !Part<Button>(all,"Calculate").IsEnabled && !Part<Button>(all,"Place").IsVisible &&
                     Part<Button>(all,"Export").IsEnabled,"Whole file mode");

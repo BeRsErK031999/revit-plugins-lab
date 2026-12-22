@@ -1,6 +1,7 @@
 <Window x:Class="KR.Rebar.Revit2024.Sheets.PlaceWindow"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:ui="clr-namespace:KR.Rebar.UI;assembly=KR.Rebar.UI"
  Title="KR.Rebar · На лист" Width="948" Height="685" MinWidth="790" MinHeight="525"
  WindowStartupLocation="CenterOwner" ShowInTaskbar="False" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13"
  Foreground="#182433" Background="#F5F7FA" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
@@ -27,16 +28,25 @@
                 <Border Style="{StaticResource Card}">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="16,14">
-                            <TextBlock Text="Лист назначения" Style="{StaticResource Heading}"/>
+                            <StackPanel Orientation="Horizontal">
+                              <TextBlock Text="Лист назначения" Style="{StaticResource Heading}" VerticalAlignment="Center"/>
+                              <ui:HelpMark Title="Лист назначения" Text="Выберите существующий лист для новых видов и спецификаций. На предпросмотре занятые места будут выделены серым."/>
+                            </StackPanel>
                             <ComboBox Name="Sheet" Margin="0,10" IsTextSearchEnabled="True"/>
-                            <TextBlock Text="Отступ снизу под штамп, мм" Style="{StaticResource Hint}"/>
+                            <ui:HelpLabel Text="Отступ снизу под штамп, мм" Margin="0,8,0,3" Help="Высота полосы вдоль нижнего края листа, которую нужно оставить свободной. Введите целое число от 5 мм."/>
                             <TextBox Name="Footer" Text="60" MaxLength="3"/>
                             <TextBlock Text="Поля слева 20 мм, сверху и справа 10 мм. Зазор между видами 5 мм." Style="{StaticResource Hint}"/>
                             <Separator Margin="0,10"/>
                             <TextBlock Text="Разрезы конструкции" Style="{StaticResource Heading}"/>
-                            <CheckBox Name="Front" Content="Вдоль конструкции" Margin="0,8,0,0"/>
-                            <CheckBox Name="Across" Content="Поперёк конструкции"/>
-                            <TextBlock Text="Масштаб новых разрезов" Style="{StaticResource Hint}"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                              <CheckBox Name="Front" Content="Вдоль конструкции" VerticalAlignment="Center"/>
+                  <ui:HelpMark Title="Продольный разрез" Text="Разрез пройдёт через середину конструкции вдоль стены, по локальной оси X колонны или по оси X модели для плиты."/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                              <CheckBox Name="Across" Content="Поперёк конструкции" VerticalAlignment="Center"/>
+                  <ui:HelpMark Title="Поперечный разрез" Text="Разрез пройдёт через середину конструкции перпендикулярно продольному разрезу. Для плиты это направление оси Y модели."/>
+                            </StackPanel>
+                <ui:HelpLabel Text="Масштаб новых разрезов" Margin="0,8,0,3" Help="Масштаб меняется только у новых разрезов. В масштабе 1:100 изображение вдвое уже, чем в масштабе 1:50."/>
                             <ComboBox Name="Scale" SelectedIndex="2">
                                 <ComboBoxItem Content="1 : 10"/><ComboBoxItem Content="1 : 20"/>
                                 <ComboBoxItem Content="1 : 50"/><ComboBoxItem Content="1 : 100"/>
@@ -48,12 +58,16 @@
                 <Border Grid.Column="2" Style="{StaticResource Card}">
                     <Grid Margin="16,14">
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                        <TextBlock Text="Виды и образцы спецификаций" Style="{StaticResource Heading}"/>
+                        <StackPanel Orientation="Horizontal">
+                          <TextBlock Text="Виды и образцы спецификаций" Style="{StaticResource Heading}" VerticalAlignment="Center"/>
+                          <ui:HelpMark Title="Что разместить" Text="Отметьте нужные виды и образцы спецификаций. За один раз можно разместить до 40 объектов, включая новые разрезы."/>
+                        </StackPanel>
                         <DockPanel Grid.Row="1" Margin="0,10">
-                            <ComboBox Name="Kind" Width="164" SelectedIndex="0">
+                            <ComboBox Name="Kind" Width="150" AutomationProperties.Name="Показать в списке" SelectedIndex="0">
                                 <ComboBoxItem Content="Все"/><ComboBoxItem Content="Виды"/><ComboBoxItem Content="Спецификации"/><ComboBoxItem Content="Отмеченные"/>
                             </ComboBox>
-                            <TextBlock Margin="12,0,8,0" Text="Поиск" Style="{StaticResource Caption}"/>
+                            <ui:HelpMark Title="Показать в списке" Text="Оставьте в списке только виды, спецификации или отмеченные позиции. Скрытые позиции сохраняют свои отметки."/>
+                            <ui:HelpLabel Text="Поиск" Margin="10,0,6,0" Help="Введите часть названия вида или спецификации. Чтобы вернуть весь список, очистите поиск и выберите «Все»."/>
                             <TextBox Name="Search"/>
                         </DockPanel>
                         <ListBox Name="Choices" Grid.Row="2" BorderBrush="{StaticResource Line}" VirtualizingStackPanel.VirtualizationMode="Recycling"
@@ -75,7 +89,7 @@
                             </ListBox.ItemTemplate>
                         </ListBox>
                         <StackPanel Grid.Row="3">
-                            <TextBlock Text="Отбор в копиях спецификаций" Style="{StaticResource Hint}"/>
+                            <ui:HelpLabel Text="Отбор в копиях спецификаций" Margin="0,8,0,3" Help="Оставьте фильтры образца или ограничьте состав копии по марке конструкции, видам листа либо тексту в поле. Образец не изменится."/>
                             <ComboBox Name="Filter" SelectedIndex="0">
                                 <ComboBoxItem Content="Сохранить отбор образца"/>
                                 <ComboBoxItem Content="Добавить отбор по марке конструкции"/>
@@ -84,8 +98,8 @@
                             </ComboBox>
                             <Grid Name="TextFilter" Visibility="Collapsed">
                                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                                <StackPanel><TextBlock Text="Поле" Style="{StaticResource Hint}"/><TextBox Name="Field"/></StackPanel>
-                                <StackPanel Grid.Column="2"><TextBlock Text="Равно" Style="{StaticResource Hint}"/><TextBox Name="FilterValue"/></StackPanel>
+                                <StackPanel><ui:HelpLabel Text="Поле" Title="Поле спецификации" Margin="0,8,0,3" Help="Введите название параметра или заголовок столбца. В каждой выбранной спецификации должно быть ровно одно такое поле."/><TextBox Name="Field"/></StackPanel>
+                                <StackPanel Grid.Column="2"><ui:HelpLabel Text="Равно" Title="Значение фильтра" Margin="0,8,0,3" Help="Введите текст целиком. В копию попадут строки, где значение выбранного поля равно этому тексту."/><TextBox Name="FilterValue"/></StackPanel>
                             </Grid>
                         </StackPanel>
                         <TextBlock Grid.Row="4" Style="{StaticResource Hint}" Text="Виды копируются с детализацией, спецификации дублируются. Легенды размещаются повторно. Образцы сохраняются."/>

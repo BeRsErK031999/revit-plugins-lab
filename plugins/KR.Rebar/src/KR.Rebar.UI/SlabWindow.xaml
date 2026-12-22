@@ -87,10 +87,14 @@
                                         </StackPanel>
                                     </Button>
                                 </StackPanel>
-                                <WrapPanel VerticalAlignment="Center" ToolTip="Видимость в предпросмотре. Для исключения стержней измените настройки слева">
+                                <WrapPanel VerticalAlignment="Center">
                                     <CheckBox x:Name="SeeTop" Background="{StaticResource TopInk}" IsChecked="True" Content="Верх" Margin="0,0,16,0"/>
                                     <CheckBox x:Name="SeeBottom" Background="{StaticResource BottomInk}" IsChecked="True" Content="Низ" Margin="0,0,16,0"/>
-                                    <CheckBox x:Name="SeeFrame" Background="{StaticResource FrameInk}" IsChecked="True" Content="Обрамление"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <CheckBox x:Name="SeeFrame" Background="{StaticResource FrameInk}" IsChecked="True" Content="Обрамление"/>
+                                        <ui:HelpMark x:Name="VisibilityHelp" Title="Видимость в предпросмотре" Margin="2,0,0,0"
+                                                     Text="Эти флажки показывают и скрывают сетки и обрамление на плане и разрезах. В модель попадут все стержни, включённые в настройках слева."/>
+                                    </StackPanel>
                                 </WrapPanel>
                             </DockPanel>
                         </Border>
