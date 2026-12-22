@@ -31,12 +31,13 @@ internal sealed partial class PlanDimensions
         }
     }
 
-    private void ReturnDepths()
+    private void ReturnDepths(bool atCorridorEnd)
     {
         foreach (var run in runs.Where(r => mainWalls.Contains(r.Wall.Id) && sides.ContainsKey(r.Wall.Id) &&
             !perimeterWalls.Contains(r.Wall.Id) && !measuredWalls.Contains(r.Wall.Id) &&
             !withOpenings.Contains(r.Wall.Id) && !penetrations.Any(p => p.Run == r) &&
-            r.Max - r.Min > FacadeDepth && r.Wall.Width < 100 / 304.8))
+            r.Max - r.Min > FacadeDepth && r.Wall.Width < 100 / 304.8 &&
+            corridorEnds.Any(e => e.Cuts.Contains(r)) == atCorridorEnd))
         {
             var mid = (run.Max + run.Min) / 2;
             var opposite = OppositeReturn(run, mid);

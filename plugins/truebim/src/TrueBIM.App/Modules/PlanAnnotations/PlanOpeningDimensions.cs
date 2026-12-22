@@ -21,7 +21,7 @@ internal sealed partial class PlanDimensions
     // Measure the projection of a shaft return from the partition to
     // the outer face of its lining. Never mistake the sheet thickness
     // for the depth or invent an endpoint at the wall centre line.
-    private void ShaftReturns()
+    private void ShaftReturns(bool shortFolds)
     {
         var frames = runs.Where(r => sides.ContainsKey(r.Wall.Id) &&
             PlanLayout.IsSheetFacing(r.Wall.Name, r.Wall.Width * 304.8)).ToList();
@@ -42,6 +42,15 @@ internal sealed partial class PlanDimensions
                     Math.Min(Math.Abs(r.Min - run.Axis), Math.Abs(r.Max - run.Axis)) < Tolerance);
                 if (fold == null) continue;
                 var tip = low ? sides[fold.Wall.Id].Right.Station : sides[fold.Wall.Id].Left.Station;
+                // A short folded return can share the witness of the end
+                // of a screen. A free shelf placed first can seal this gap.
+                var enclosing = frames.Any(r => r.Horizontal == run.Horizontal && r != run &&
+                    r.Max - r.Min > FacadeDepth &&
+                    Math.Abs(r.Axis - (fold.Min + fold.Max - run.Axis)) <= Tolerance &&
+                    Math.Min(Math.Abs(r.Min - fold.Axis), Math.Abs(r.Max - fold.Axis)) <= Tolerance);
+                bool early = corridorReturns.Contains(run.Wall.Id) ||
+                    enclosing && Math.Abs(tip.Value - contact.Value) <= 3 * plan.Paper;
+                if (shortFolds != early) break;
                 var sign = (fold.Min + fold.Max) / 2 < run.Axis ? 1 : -1;
                 Create([contact, tip], run.Horizontal, run.Axis + sign * 4 * plan.Paper,
                     $"Выступ зашивки · стена {run.Wall.Id}", run.Axis);
@@ -104,6 +113,17 @@ internal sealed partial class PlanDimensions
 
     private readonly HashSet<ElementId> dimensionedSheets = [];
     private readonly List<Action> localTies = [];
+
+    // At a flush junction use the intersecting wall, not the cut face
+    // of the opening's own host. Never move the datum to a nearby layer.
+    private Station? FlushReturn(Run run, Station terminal) => runs
+        .Where(r => r.Horizontal != run.Horizontal && sides.ContainsKey(r.Wall.Id) &&
+            Math.Min(Math.Abs(r.Min - run.Axis), Math.Abs(r.Max - run.Axis)) <= run.Wall.Width + r.Wall.Width / 2 &&
+            (r.Max - r.Min > FacadeDepth || mainWalls.Contains(r.Wall.Id) &&
+                PlanLayout.IsSheetFacing(run.Wall.Name, run.Wall.Width * 304.8) && r.Max - r.Min > r.Wall.Width))
+        .OrderByDescending(r => mainWalls.Contains(r.Wall.Id))
+        .SelectMany(r => new[] { sides[r.Wall.Id].Left.Station, sides[r.Wall.Id].Right.Station })
+        .FirstOrDefault(s => Math.Abs(s.Value - terminal.Value) <= Tolerance);
 
     private void TiePenetrations(bool shaftRows)
     {
@@ -181,6 +201,25 @@ internal sealed partial class PlanDimensions
             var clear = Math.Abs(jamb.Value - datum.Value);
             if (clear > 1500 / 304.8 || clear < Tolerance) continue;
             var inset = run.Wall.Width / 2 + 5 * plan.Paper;
+            bool sheet = PlanLayout.IsSheetFacing(run.Wall.Name, run.Wall.Width * 304.8);
+            if (datum.Reference.ElementId == id && clear <= 3 * plan.Paper &&
+                (!sheet || clear < max - min - Tolerance && run.Max - run.Min <= 2 * FacadeDepth))
+            {
+                var support = FlushReturn(run, datum);
+                // Stacked openings with coincident edges have no unique
+                // family witness in plan. Retain the ordinary cut-face tie.
+                var matching = wallOpenings[id].Where(o => !o.InLining &&
+                    Math.Abs(o.Min - min) <= Tolerance && Math.Abs(o.Max - max) <= Tolerance).ToList();
+                // A narrow duct screen can end without a perpendicular wall.
+                // Its terminal face still gives an unambiguous local datum.
+                if (matching.Count == 1 && (support != null || run.Wall.Width < 100 / 304.8 &&
+                    !sheet && run.Max - run.Min <= 2 * FacadeDepth))
+                {
+                    OpeningRow(run, matching[0], jamb.Value, [support ?? datum], run.Axis + inset,
+                        $"Отверстие у торца · стена {id}", jamb, keepSide: false);
+                    continue;
+                }
+            }
             // A tie back to the same wall can close the last route out of
             // a tight recess. Place it after the opening shelves.
             void Draw() => Create([datum, jamb], run.Horizontal, run.Axis + inset,

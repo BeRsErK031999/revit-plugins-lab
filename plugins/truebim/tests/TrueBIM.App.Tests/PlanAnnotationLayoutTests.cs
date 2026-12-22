@@ -6,6 +6,95 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Theory]
+    [InlineData(-800, 4800, -800, true)]
+    [InlineData(0, 5500, 5500, true)]
+    [InlineData(-800, 4800, -798, false)]
+    [InlineData(-800, 5500, 5500, false)]
+    [InlineData(-800, 4700, -800, false)]
+    public void LongerSheetMustFoldAtItsOpenEnd(double start, double end, double turn, bool expected)
+    {
+        Assert.Equal(expected, PlanLayout.FoldedCover(0, 4800 / 304.8, start / 304.8,
+            end / 304.8, 12.5 / 304.8, [turn / 304.8]));
+    }
+
+    [Fact]
+    public void CorridorEndNeedsTheSameCapAtBothPartitionTips()
+    {
+        Assert.True(PlanLayout.CorridorCap(5, 11, 6, 6, 5, 11, 6));
+        Assert.False(PlanLayout.CorridorCap(5, 11, 6, 6.01, 5, 11, 6));
+        Assert.False(PlanLayout.CorridorCap(5, 11, 6, 6, 5, 12, 6));
+        Assert.False(PlanLayout.CorridorCap(5, 5, 6, 6, 5, 5, 6));
+    }
+
+    [Theory]
+    [InlineData(true, 50)]
+    [InlineData(false, 270)]
+    public void ShortTieCanTerminateOnAnExistingWitnessButNotCrossAnUnrelatedLine(bool horizontal, int span)
+    {
+        var layout = new PlanLayout(100);
+        var main = new DimensionLane(horizontal, 900, 100);
+        Assert.True(main.Fit(layout, [0, 1700], 0, [700], 415, true));
+        main.Reserve(layout);
+        bool Fits(double a, double b) => new DimensionLane(horizontal, 350, 100)
+            .Fit(layout, [a, b], 0, [400], 415, true);
+        Assert.True(Fits(-span, 0));
+        Assert.False(Fits(-span / 2.0, span / 2.0));
+        Assert.False(Fits(-span - 10, -10));
+        Assert.False(Fits(-400, 0));
+        layout.Reserve(PlanBox.Around(main.Point(-span / 2.0, 350), 20, 20));
+        Assert.False(Fits(-span, 0));
+    }
+
+    [Fact]
+    public void ATextLeaderCannotBeSharedAsAWitness()
+    {
+        var layout = new PlanLayout(100);
+        layout.Dimension(new(-18, 30, 18, 900));
+        Assert.False(new DimensionLane(true, 400, 100).Fit(layout, [-140, 0], 0, [540], 415, true));
+    }
+
+    [Theory]
+    [InlineData(50, 140, true)]
+    [InlineData(50, 180, false)]
+    [InlineData(100, 180, true)]
+    [InlineData(100, 270, true)]
+    public void SharingAtTheOtherEndUsesPaperScale(double paper, double span, bool expected)
+    {
+        var layout = new PlanLayout(paper);
+        var main = new DimensionLane(true, 10 * paper, paper);
+        Assert.True(main.Fit(layout, [-20 * paper, 0], 0, [7 * paper], 4 * paper, true));
+        main.Reserve(layout);
+        var tie = new DimensionLane(true, 4 * paper, paper);
+        Assert.Equal(expected, tie.Fit(layout, [0, span], 0, [5.4 * paper], 4 * paper, true));
+    }
+
+    [Fact]
+    public void PierThicknessFitsBetweenADoorWitnessAndAShortReturnAtHalfStep()
+    {
+        var layout = new PlanLayout(100);
+        layout.Dimension(new(-18, -50, 18, 1100), witness: true);
+        layout.Reserve(new(504, 90, 989, 700));
+        layout.Obstacle(new(-900, -900, 1100, 75));
+        bool Fits(double section) => new DimensionLane(false, section, 100)
+            .Fit(layout, [0, 75], section, [400], 415, true, through: true);
+        Assert.False(Fits(416));
+        Assert.True(Fits(466));
+        Assert.False(Fits(516));
+    }
+
+    [Fact]
+    public void CorridorPartitionRowKeepsBothEdgesOfTheOffsetBacking()
+    {
+        double[] points = [0, 115, 190, 2915, 2990, 4390, 4640];
+        var layout = new PlanLayout(100);
+        var row = new DimensionLane(true, 0, 100);
+        Assert.True(row.Fit(layout, points, 0, [540, 400, 705, 400, 705, 540], 415, true, through: true));
+        Assert.Equal(points.Length - 1, row.Labels.Count);
+        for (var i = 0; i < row.Labels.Count; i++)
+            Assert.DoesNotContain(row.Labels.Skip(i + 1), l => l.Bounds.Intersects(row.Labels[i].Bounds));
+    }
+
+    [Theory]
     [InlineData(1130, 4465, true)]
     [InlineData(1130.5, 4464.5, true)]
     [InlineData(1130.501, 4464.5, false)]

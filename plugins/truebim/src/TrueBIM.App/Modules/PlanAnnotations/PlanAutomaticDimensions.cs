@@ -169,7 +169,9 @@ internal sealed partial class PlanDimensions
         var id = run.Wall.Id;
         var ends = byWall[id].Where(f => f.Horizontal == run.Horizontal).ToList();
         var cut = PlanLayout.DistinctStations(ends.Where(f => OnFace(f, run.Axis)), f => f.Station.Value);
-        double offset = Offset + run.Wall.Width / 2;
+        // Keep the doorway close enough to leave the adjacent corridor row clear.
+        bool atEnd = corridorEnds.Any(e => e.Cuts[0].Wall.Id == id);
+        double offset = (atEnd ? Math.Min(Offset, 5 * plan.Paper) : Offset) + run.Wall.Width / 2;
         var returns = new List<(double Limit, int Side, Station From, Station To)>();
         if (wallOpenings.TryGetValue(id, out var openings))
         {
@@ -494,8 +496,13 @@ internal sealed partial class PlanDimensions
                     var pier = new[] { 0.94, 0.06, 0.8, 0.2, 0.5 }
                         .Select(t => run.Min + t * (run.Max - run.Min)).Where(p => SolidAt(run, p))
                         .DefaultIfEmpty(cross).First();
+                    // A nearby return can leave less than a paper millimetre
+                    // between its label and the door witness. Sample both
+                    // half steps, but never move into the opening.
+                    var near = new[] { pier - 0.5 * plan.Paper, pier + 0.5 * plan.Paper }
+                        .Where(x => SolidAt(run, x)).ToList();
                     if (Create([pair.Left.Station, pair.Right.Station], horizontal, pier,
-                        $"Толщина у проёма · стена {run.Wall.Id}", pier)) done.Add(run.Wall.Id);
+                        $"Толщина у проёма · стена {run.Wall.Id}", pier, sections: near)) done.Add(run.Wall.Id);
                 }
             }
             if (missing.Count > 0)

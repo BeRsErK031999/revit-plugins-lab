@@ -33,6 +33,7 @@ public sealed class PlanLayout(double paper)
     private readonly List<PlanBox> lines = [];
     private readonly List<PlanBox> dimensions = [];
     private readonly HashSet<PlanBox> mainLines = [];
+    private readonly HashSet<PlanBox> witnesses = [];
     private readonly List<(PlanPoint From, PlanPoint To)> boundaries = [];
     private readonly List<(PlanPoint From, PlanPoint To)> leaders = [];
 
@@ -40,16 +41,33 @@ public sealed class PlanLayout(double paper)
     public static PlanBox ElevationFrame(double paper) => new(-6 * paper, 0, 6 * paper, 5 * paper);
     public void Obstacle(PlanBox box) => model.Add(box);
     public void Stroke(PlanBox box) => lines.Add(box);
-    public void Dimension(PlanBox line, bool mainLine = false)
+    public void Dimension(PlanBox line, bool mainLine = false, bool witness = false)
     {
         dimensions.Add(line);
         if (mainLine) mainLines.Add(line);
+        if (witness) witnesses.Add(line);
         Stroke(line);
     }
 
     public bool CanDraw(PlanBox line, bool through = false) => Clear(line) &&
         !dimensions.Any(d => line.Intersects(d) && !(through && mainLines.Contains(d) && CrossesMiddle(line, d)))
         && !leaders.Any(l => Crosses(l.From, l.To, line));
+
+    // Two dimensions to the same face may use the same extension line.
+    // The short row can end on this line, never run through it. Do not
+    // treat a neighbouring tick, main line or text leader as an extension.
+    internal bool CanTie(PlanBox line, PlanBox first, PlanBox last) => Clear(line) &&
+        !dimensions.Any(d => line.Intersects(d) && !(witnesses.Contains(d) &&
+            (Shared(first, d) || Shared(last, d)))) &&
+        !leaders.Any(l => Crosses(l.From, l.To, line));
+
+    private bool Shared(PlanBox a, PlanBox b)
+    {
+        if (!a.Intersects(b)) return false;
+        bool horizontal = a.Right - a.Left > a.Top - a.Bottom;
+        if (horizontal != (b.Right - b.Left > b.Top - b.Bottom)) return false;
+        return Math.Abs(horizontal ? a.Bottom - b.Bottom : a.Left - b.Left) < 1e-6 * paper;
+    }
 
     // Two perpendicular through dimensions can cross in open space, as
     // long as neither the labels, leaders, tick ends nor witnesses touch.
@@ -324,6 +342,25 @@ public sealed class PlanLayout(double paper)
             sheetEnd <= sheetStart) return false;
         return Math.Abs(sheetStart - from) <= tolerance && Math.Abs(sheetEnd - to) <= tolerance ||
             Math.Abs(sheetStart - left) <= thickness + tolerance && Math.Abs(sheetEnd - right) <= thickness + tolerance;
+    }
+
+    public static bool FoldedCover(double left, double right, double start, double end,
+        double thickness, IEnumerable<double> folds)
+    {
+        const double tolerance = 0.5 / 304.8 + 1e-9;
+        if (right <= left || thickness <= 0 || end <= start) return false;
+        bool low = start < left - thickness && Math.Abs(end - right) <= thickness + tolerance;
+        bool high = end > right + thickness && Math.Abs(start - left) <= thickness + tolerance;
+        return (low || high) && folds.Any(x => Math.Abs((low ? start : end) - x) <= tolerance);
+    }
+
+    public static bool CorridorCap(double first, double second, double firstTip, double secondTip,
+        double start, double end, double axis)
+    {
+        const double tolerance = 0.5 / 304.8 + 1e-9;
+        return first + tolerance < second && Math.Abs(start - first) <= tolerance &&
+            Math.Abs(end - second) <= tolerance && Math.Abs(axis - firstTip) <= tolerance &&
+            Math.Abs(axis - secondTip) <= tolerance;
     }
 
     public static bool ShaftEndFits(double previous, double projection, double edge, double back, double far) =>
@@ -611,6 +648,7 @@ public readonly record struct PlanDimensionText(PlanPoint Anchor, double Width, 
 
 public sealed class DimensionLane(bool horizontal, double axis, double paper)
 {
+    private int witnessCount;
     public double Axis => axis;
     public List<PlanBox> Lines { get; } = [];
     public List<PlanDimensionText> Labels { get; } = [];
@@ -623,7 +661,7 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
 
     public void Reserve(PlanLayout layout)
     {
-        for (int i = 0; i < Lines.Count; i++) layout.Dimension(Lines[i], i == 0);
+        for (int i = 0; i < Lines.Count; i++) layout.Dimension(Lines[i], i == 0, i > 0 && i <= witnessCount);
         foreach (var label in Labels) layout.Reserve(label.Bounds.Expand(0.35 * paper));
     }
 
@@ -648,8 +686,12 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
             var start = wallAxis + Math.Sign(axis - wallAxis) * Math.Min(0.5 * paper, Math.Abs(axis - wallAxis));
             foreach (var s in stations) AddLine(Point(s, start), Point(s, axis));
         }
-        if (!layout.CanDraw(Lines[0], through) || Lines.Skip(1).Any(line => !layout.CanDraw(line))) return false;
-        var witnessCount = Lines.Count - 1;
+        witnessCount = Lines.Count - 1;
+        if (witnessCount == 2 && stations[1] - stations[0] <= 3 * paper)
+        {
+            if (Lines.Any(l => !layout.CanTie(l, Lines[1], Lines[2]))) return false;
+        }
+        else if (!layout.CanDraw(Lines[0], through) || Lines.Skip(1).Any(line => !layout.CanDraw(line))) return false;
         // A run of short spans may only have room on the side opposite
         // the witnesses. Keep the labels in order and fan out their leaders
         // together so a middle number cannot take the last free position.

@@ -73,18 +73,26 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         }
         if (settings.WallChains)
         {
+            ContinuousCorridors();
             ThroughRooms(true);
             ThroughRooms(false);
             ClosedShafts();
             PairedPartitions();
-            ReturnDepths();
+            foreach (var approach in corridorApproaches) approach();
+            ReturnDepths(atCorridorEnd: false);
             TiePenetrations(shaftRows: false);
+            ShaftReturns(shortFolds: true);
+            if (corridorEnds.Count > 0)
+            {
+                DrawCorridorEnds();
+                ReturnDepths(atCorridorEnd: true);
+            }
             beforeSections?.Invoke();
             foreach (var draw in localTies) draw();
             InteriorInsulation();
             CrossWalls(firstPass: true);
             CrossWalls(firstPass: false);
-            ShaftReturns();
+            ShaftReturns(shortFolds: false);
         }
     }
 
