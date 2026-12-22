@@ -15,6 +15,11 @@ namespace KR.Rebar.Revit2024
         // existing bar. Final verification still checks every physical position.
         private static bool RestoreCoverOffsets(Element host, NativeBar bar, XYZ[] target)
         {
+            return RestoreBarOffsets(host, bar, target, null);
+        }
+
+        private static bool RestoreBarOffsets(Element host, NativeBar bar, XYZ[] target, HashSet<string> cageTies)
+        {
             if (bar == null || bar.GetHostId() != host.Id || !bar.IsRebarShapeDriven()) return false;
             IList<Curve> actual = Centreline(bar, target.Length > 2);
             try
@@ -27,10 +32,19 @@ namespace KR.Rebar.Revit2024
                 using (var manager = bar.GetRebarConstraintsManager())
                 {
                     if (manager == null) return false;
+                    // Revit may release the bend constraint on the second handle
+                    // as soon as the first one is rebound. Inspect both up front.
+                    var bends = cageTies != null && target.Length == 2
+                        ? CageBendHandles(host, manager, cageTies) : null;
                     foreach (var handle in manager.GetAllHandles())
                     using (handle)
                     {
                         if (handle.GetHandleType() == RebarHandleType.OutOfPlaneExtent) continue;
+                        if (bends != null && bends.Contains(handle.GetHandleType()))
+                        {
+                            adjusted |= RestorePylonPlane(host, manager, handle, target, vertices);
+                            continue;
+                        }
                         using (var constraint = manager.GetCurrentConstraintOnHandle(handle))
                         {
                             if (constraint == null || !constraint.IsToCover() || constraint.NumberOfTargets != 1) continue;
@@ -79,6 +93,47 @@ namespace KR.Rebar.Revit2024
                 Math.Abs(Mm(target[1].Z - target[0].Z)) > CheckMm ||
                 Math.Abs(Mm(actual[1].Z - actual[0].Z)) > CheckMm) return false;
 
+            return RestoreOwnPlane(host, manager, handle, target[0], new XYZ(0, 0, dz), true);
+        }
+
+        private static HashSet<RebarHandleType> CageBendHandles(Element host, RebarConstraintsManager manager,
+            HashSet<string> cageTies)
+        {
+            var bends = new HashSet<RebarHandleType>();
+            foreach (var handle in manager.GetAllHandles())
+            using (handle)
+            {
+                var kind = handle.GetHandleType();
+                if (kind != RebarHandleType.RebarPlane && kind != RebarHandleType.Edge) continue;
+                using (var constraint = manager.GetCurrentConstraintOnHandle(handle))
+                {
+                    if (constraint == null || !constraint.IsToOtherRebar() || constraint.NumberOfTargets != 1 ||
+                        !constraint.TargetIsBarBend()) continue;
+                    var tie = constraint.GetTargetElement(0) as NativeBar;
+                    if (tie != null && tie.GetHostId() == host.Id && cageTies.Contains(tie.UniqueId))
+                        bends.Add(kind);
+                }
+            }
+            return bends;
+        }
+
+        private static bool RestorePylonPlane(Element host, RebarConstraintsManager manager,
+            RebarConstrainedHandle handle, XYZ[] target, XYZ[] actual)
+        {
+            // Only a rigid lateral displacement of a straight vertical axis is eligible.
+            // A changed termination or a tilt must still fail the geometry check.
+            XYZ axis = target[1] - target[0];
+            if (Mm(Math.Sqrt(axis.X * axis.X + axis.Y * axis.Y)) > CheckMm) return false;
+            int first = (actual[0].Z < actual[1].Z) == (target[0].Z < target[1].Z) ? 0 : 1;
+            XYZ delta = target[0] - actual[first];
+            if (Math.Abs(Mm(delta.Z)) > CheckMm ||
+                Mm(delta.DistanceTo(target[1] - actual[1 - first])) > CheckMm) return false;
+            return RestoreOwnPlane(host, manager, handle, target[0], delta, false);
+        }
+
+        private static bool RestoreOwnPlane(Element host, RebarConstraintsManager manager,
+            RebarConstrainedHandle handle, XYZ target, XYZ delta, bool horizontal)
+        {
             var candidates = manager.GetConstraintCandidatesForHandle(handle, host.Id);
             try
             {
@@ -94,19 +149,22 @@ namespace KR.Rebar.Revit2024
                     var reference = candidate.GetTargetHostFaceReference(0);
                     if (reference == null) continue;
                     var face = host.GetGeometryObjectFromReference(reference) as PlanarFace;
-                    if (face == null || Math.Abs(face.FaceNormal.Z) < 1 - 1e-9) continue;
-                    double depth = (face.Origin.Z - target[0].Z) * face.FaceNormal.Z;
+                    if (face == null) continue;
+                    XYZ n = face.FaceNormal;
+                    if (horizontal ? Math.Abs(n.Z) < 1 - 1e-9 : Math.Abs(n.Z) > 1e-9) continue;
+                    double shift = n.DotProduct(delta);
+                    if (Math.Abs(Mm(shift)) <= CheckMm) continue;
+                    double depth = horizontal ? (face.Origin.Z - target.Z) * n.Z : (face.Origin - target).DotProduct(n);
                     if (depth < 0) continue;
                     if (closest != null && Math.Abs(Mm(depth - distance)) <= CheckMm) { ambiguous = true; continue; }
                     if (depth >= distance) continue;
                     closest = candidate;
                     distance = depth;
-                    correction = face.FaceNormal.Z * dz;
+                    correction = shift;
                     ambiguous = false;
                 }
                 if (closest == null || ambiguous) return false;
-                // Candidate offsets describe the current axis relative to this
-                // slab, not relative to the foreign cover that captured the bar.
+                // Candidate offsets already refer to the current axis on our host.
                 closest.SetDistanceToTargetCover(closest.GetDistanceToTargetCover() + correction);
                 manager.SetPreferredConstraintForHandle(handle, closest);
                 return true;

@@ -234,12 +234,25 @@ namespace KR.Rebar.Revit2024
             {
                 bool adjusted = false;
                 foreach (var c in pending)
+                {
+                    // A wall used as a pylon can snap new corner bars to bends of
+                    // the closed ties in this cage. Never take over another cage.
+                    HashSet<string> ties = null;
+                    if (c.Host.Cage && c.Host.Element is Wall)
+                        foreach (var pair in c.Paths)
+                            if (pair.Value.Points.Count == 5)
+                            {
+                                if (ties == null) ties = new HashSet<string>();
+                                ties.Add(final[c][pair.Key]);
+                            }
                     foreach (var pair in c.Paths)
                     {
                         if (c.Kept.ContainsKey(pair.Key)) continue;
                         var bar = doc.GetElement(final[c][pair.Key]) as NativeBar;
-                        adjusted |= RestoreCoverOffsets(c.Host.Element, bar, pair.Value.Points.Select(c.Host.World).ToArray());
+                        adjusted |= RestoreBarOffsets(c.Host.Element, bar, pair.Value.Points.Select(c.Host.World).ToArray(),
+                            pair.Value.Group == "Main" ? ties : null);
                     }
+                }
                 if (adjusted) doc.Regenerate();
                 var schema = VerticalSchema(true);
                 foreach (var c in pending)
