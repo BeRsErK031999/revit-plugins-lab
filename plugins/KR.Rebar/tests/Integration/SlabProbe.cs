@@ -103,7 +103,7 @@ namespace KR.Rebar.Revit2024
             placementMs = Apply(floor, slab, first, baseline);
             placementCommitMs = RebarWriter.LastCommitMilliseconds;
             WriteState placed = State(floor, 100);
-            CheckActual(floor, type, 100, 460000);
+            CheckActual(floor, slab, first, type, 100, 460000);
 
             stage = "повтор";
             repeatMs = Apply(floor, slab, first, placed);
@@ -111,12 +111,12 @@ namespace KR.Rebar.Revit2024
             Require(placed.Fingerprint == State(floor, 100).Fingerprint, "Повтор изменил стержни или их идентификаторы.");
             stage = "откат неполного обновления";
             CheckFault(floor, slab, next, placed);
-            CheckActual(floor, type, 100, 460000);
+            CheckActual(floor, slab, first, type, 100, 460000);
             stage = "обновление";
             updateMs = Apply(floor, slab, next, placed);
             updateCommitMs = RebarWriter.LastCommitMilliseconds;
             WriteState updated = State(floor, 96);
-            CheckActual(floor, type, 96, 436800);
+            CheckActual(floor, slab, next, type, 96, 436800);
             Require(placed.IdByPath.Values.Intersect(updated.IdByPath.Values).Count() == 84,
                 "Обновление должно оставить 84 исходных стержня, заменить 16 на 12.");
 
@@ -184,9 +184,21 @@ namespace KR.Rebar.Revit2024
                 return new HashSet<string>(collector.OfClass(typeof(NativeBar)).Select(b => b.UniqueId));
         }
 
-        private static void CheckActual(Floor floor, BarTypeSpec type, int count, double expectedLength)
+        private static XYZ AxisPoint(SlabSnapshot slab, PointMm point)
+        {
+            var p = slab.ToWorld(point);
+            return new XYZ(p.X / 304.8, p.Y / 304.8, p.Z / 304.8);
+        }
+
+        private static void CheckActual(Floor floor, SlabSnapshot slab, LayoutPlan plan,
+                                        BarTypeSpec type, int count, double expectedLength)
         {
             double length = 0;
+            // A translation to the cover of a neighbouring host changes neither
+            // length nor quantity. Match each physical axis exactly once, in either direction.
+            var axes = plan.Bars.Select(p => new[] { AxisPoint(slab, p.Points[0]),
+                                                    AxisPoint(slab, p.Points[1]) }).ToList();
+            const double tolerance = 0.01 / 304.8;
             using (var host = RebarHostData.GetRebarHostData(floor))
             {
                 var bars = host.GetRebarsInHost();
@@ -200,11 +212,18 @@ namespace KR.Rebar.Revit2024
                     try
                     {
                         Require(curves.Count == 1 && curves[0] is Line, "Ожидался прямой стержень.");
+                        XYZ a = curves[0].GetEndPoint(0), b = curves[0].GetEndPoint(1);
+                        int match = axes.FindIndex(pair =>
+                            (a.DistanceTo(pair[0]) <= tolerance && b.DistanceTo(pair[1]) <= tolerance) ||
+                            (b.DistanceTo(pair[0]) <= tolerance && a.DistanceTo(pair[1]) <= tolerance));
+                        Require(match >= 0, "Ось стержня " + bar.Id.Value + " не совпала с планом в пределах 0,01 мм.");
+                        axes.RemoveAt(match);
                         length += UnitUtils.ConvertFromInternalUnits(curves[0].Length, UnitTypeId.Millimeters);
                     }
                     finally { foreach (Curve c in curves) c.Dispose(); }
                 }
             }
+            Require(axes.Count == 0, "В модели отсутствуют оси из плана.");
             Require(Math.Abs(length - expectedLength) < 0.1, "Суммарная длина осей отличается от ожидаемой.");
         }
 

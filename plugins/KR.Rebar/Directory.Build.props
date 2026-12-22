@@ -6,7 +6,7 @@
     <Prefer32Bit>false</Prefer32Bit>
     <Deterministic>true</Deterministic>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>0.2.1</Version>
+    <Version>0.2.2</Version>
     <RevitDir Condition="'$(RevitDir)' == ''">$(ProgramW6432)\Autodesk\Revit 2024</RevitDir>
     <DefaultItemExcludes>$(DefaultItemExcludes);**\.local\**</DefaultItemExcludes>
   </PropertyGroup>

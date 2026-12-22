@@ -17,14 +17,16 @@ namespace KR.Rebar.Revit2024
 {
     public sealed class App : IExternalApplication
     {
+        const string TabName="KR.Rebar";
+        readonly RibbonTabLogo tabLogo=new RibbonTabLogo(TabName);
         internal static EditSession Active;
         public Result OnStartup(UIControlledApplication host)
         {
             try
             {
                 if (host.ControlledApplication.VersionNumber!="2024") return Result.Failed;
-                host.CreateRibbonTab("KR.Rebar");
-                var bars=host.CreateRibbonPanel("KR.Rebar","Армирование");
+                host.CreateRibbonTab(TabName);
+                var bars=host.CreateRibbonPanel(TabName,"Армирование");
                 Add<SlabCommand>(bars,"Плиты","Сетки, проёмы и торцы. План и два сечения.",null);
                 Add<Area.AreaCommand>(bars,"По площади","Создать систему армирования по площади на свободной плите.",
                     "M5 5 H27 V27 H5 Z M5 13 L13 5 M5 21 L21 5 M7 27 L27 7 M15 27 L27 15 M23 27 L27 23");
@@ -34,12 +36,12 @@ namespace KR.Rebar.Revit2024
                     "M10 3 V29 M16 3 V29 M22 3 V29 M7 6 H25 V9 H7 Z M7 14 H25 V17 H7 Z M7 22 H25 V25 H7 Z");
                 Add<Vertical.RegistryCommand>(bars,"Реестр\nТЗА","Выбрать группу и открыть именованную схему армирования.",
                     "M4 5 H28 V27 H4 Z M4 11 H28 M4 17 H28 M4 22 H28 M11 11 V27 M20 11 V27");
-                var control=host.CreateRibbonPanel("KR.Rebar","Проверка");
+                var control=host.CreateRibbonPanel(TabName,"Проверка");
                 Add<ReferenceCommand>(control,"Справочник\nЖБ","Площадь по шагу и количеству, анкеровка и нахлёст.",
                     "M4 6 L16 9 28 6 V25 L16 28 4 25 Z M16 9 V28 M8 12 L12 13 M8 17 L12 18 M20 13 L25 12 M20 18 L25 17");
                 Add<Team.Rebar3DCommand>(control,"Арматура\n3D","Видимость арматуры в активном 3D-виде.",
                     "M4 10 L16 4 28 10 16 16 Z M4 10 V22 L16 28 28 22 V10 M16 16 V28 M10 7 L22 13 V25");
-                var sheets=host.CreateRibbonPanel("KR.Rebar","Чертежи и выпуск");
+                var sheets=host.CreateRibbonPanel(TabName,"Чертежи и выпуск");
                 Add<Sheets.SheetsCommand>(sheets,"Листы\nи виды","Нумерация, копирование и проверка названий.",
                     "M6 4 H22 V24 H6 Z M10 9 H18 M10 14 H18 M10 19 H15 M12 28 H26 V9");
                 Add<Sheets.DetailCommand>(sheets,"Оформление\nКЖ","Оси и размеры конструкций на виде.",
@@ -50,7 +52,7 @@ namespace KR.Rebar.Revit2024
                     "M9 10 V4 H23 V10 M8 23 H4 V11 H28 V23 H24 M9 17 H23 V28 H9 Z M12 21 H20 M12 24 H20 M23 14 H25");
                 Add<PdfCommand>(sheets,"Обновить\nPDF","Заменить страницы в копии готового комплекта.",
                     "M6 4 H20 L26 10 V28 H6 Z M20 4 V10 H26 M10 16 H22 L18 12 M22 22 H10 L14 26");
-                var team=host.CreateRibbonPanel("KR.Rebar","Работа в команде");
+                var team=host.CreateRibbonPanel(TabName,"Работа в команде");
                 Add<Team.TeamCommand>(team,"Команда\nи чат","Время работы, участники, сообщения и запросы синхронизации.",
                     "M4 6 H28 V22 H15 L8 28 V22 H4 Z M9 12 H23 M9 17 H18");
                 Add<Team.LogCommand>(team,"Журнал","История действий и диагностика версии.",
@@ -58,6 +60,8 @@ namespace KR.Rebar.Revit2024
                 try { Team.TeamSession.Start(host); }
                 catch(Exception e) { Log.Error("team.start",e); }
                 host.ControlledApplication.DocumentClosing+=OnClosing;
+                try { tabLogo.Schedule(host); }
+                catch(Exception e) { Log.Error("ribbon.logo.start",e); }
                 return Result.Succeeded;
             }
             catch(Exception e) { Log.Error("startup",e); return Result.Failed; }
@@ -99,6 +103,8 @@ namespace KR.Rebar.Revit2024
         }
         public Result OnShutdown(UIControlledApplication host)
         {
+            try { tabLogo.Detach(); }
+            catch(Exception e) { Log.Error("ribbon.logo.stop",e); }
             try { Team.TeamSession.Stop(host); }
             catch(Exception e){Log.Error("team.stop",e);}
             try { host.ControlledApplication.DocumentClosing-=OnClosing; if(Active!=null)Active.Stop(); }

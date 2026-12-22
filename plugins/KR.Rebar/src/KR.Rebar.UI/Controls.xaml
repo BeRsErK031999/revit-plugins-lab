@@ -102,7 +102,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
-                    <Border CornerRadius="5" BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}"
+                    <Border CornerRadius="6" BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}"
                             Background="{TemplateBinding Background}">
                         <Grid>
                             <TextBlock Name="Empty" Foreground="#8795A8" Margin="8,0" VerticalAlignment="Center" Text="—" Visibility="Collapsed"/>
@@ -147,7 +147,7 @@
                 <ControlTemplate TargetType="ComboBox">
                     <Grid>
                         <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                CornerRadius="5" BorderThickness="1">
+                                CornerRadius="6" BorderThickness="1">
                             <Grid Margin="8,0">
                                 <Path Data="M0 0 L4 4 8 0" Stroke="{StaticResource Muted}" StrokeThickness="1.5"
                                       VerticalAlignment="Center" HorizontalAlignment="Right"/>
@@ -165,7 +165,7 @@
                                IsOpen="{TemplateBinding IsDropDownOpen}">
                             <Border Margin="0,2" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
                                     MaxHeight="{TemplateBinding MaxDropDownHeight}" Background="White"
-                                    BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="5">
+                                    BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6">
                                 <ScrollViewer VerticalScrollBarVisibility="Auto" CanContentScroll="True"><ItemsPresenter/></ScrollViewer>
                             </Border>
                         </Popup>

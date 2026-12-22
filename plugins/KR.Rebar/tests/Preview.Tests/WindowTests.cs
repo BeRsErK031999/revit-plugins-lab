@@ -146,10 +146,25 @@ static class WindowTests
             w.SetValues(Profile.Read(path)); WaitFor(w);
             Check(w.Current.Bars.Count==100,"Profile roundtrip");
             var xType=(ComboBox)w.FindName("TopX_Type");
+            Check(xType.SelectedItem.ToString().StartsWith("Ø12") &&
+                  xType.ToolTip.ToString().Contains("А500С") &&
+                  w.Values()["TopX.Type"]==Profile.Describe(steel),"Diameter or saved type changed");
+            Check(TextSearch.GetTextPath(xType)=="ProfileName","Keyboard lookup by original type lost");
             xType.IsDropDownOpen=true; Pump(60);
             Check(xType.IsDropDownOpen && xType.ItemContainerGenerator.ContainerFromIndex(1)!=null,"Empty type dropdown");
             xType.IsDropDownOpen=false;
             var topStep=(TextBox)w.FindName("TopX_Step");
+            for(int i=0;i<20;i++)topStep.Text=i%2==0?"125":"180";
+            Check(w.Current==null && !((Button)w.FindName("ApplyButton")).IsEnabled,"Stale write during typing");
+            xType.SelectedIndex=1;
+            WaitFor(w);
+            long newest=w.Current.Revision;
+            Pump(100);
+            Check(w.Current.Revision==newest && w.Values()["TopX.Type"]==Profile.Describe(trim) &&
+                  w.Current.Bars.Any(b=>b.Group=="TopX") &&
+                  w.Current.Bars.Where(b=>b.Group=="TopX").All(b=>b.Type.Key==trim.Key),
+                  "Cancelled keystroke overwrote the latest selected type");
+            xType.SelectedIndex=0;
             topStep.Text="250"; WaitFor(w);
             Click(w,"TopRepeat"); WaitFor(w);
             Check(w.Values()["TopY.Step"]=="250" && w.Values()["BottomX.Step"]=="200","X to Y");

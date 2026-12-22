@@ -42,6 +42,10 @@ namespace KR.Rebar.UI
             new List<BarPath>(), new List<BarPath>(), new List<BarPath>() };
         readonly bool[] ordered = new bool[5];
         readonly List<Mark>[] marks = { new List<Mark>(), new List<Mark>() };
+        // Both section passes run sequentially on this surface's dispatcher.
+        // Reuse the buffers without retaining a previous plan's bar references.
+        readonly List<Mark> candidates = new List<Mark>();
+        readonly Dictionary<string, double> nearest = new Dictionary<string, double>(StringComparer.Ordinal);
         readonly View[] sections = new View[2];
         DrawingGroup sectionDrawing;
         Size sectionSize;
@@ -223,8 +227,8 @@ namespace KR.Rebar.UI
         {
             double station = Station(x);
             var h = FocusHole;
-            var nearest = new Dictionary<string, double>();
-            var candidates = new List<Mark>();
+            nearest.Clear();
+            candidates.Clear();
             foreach (var b in plan.Bars)
             {
                 PointMm p = b.Points[0], q = b.Points[1];
@@ -257,6 +261,8 @@ namespace KR.Rebar.UI
                 if (Math.Abs(Length(m.Bar.Points[0], !x) - station) <= nearest[key] + 1e-7)
                     result.Add(m);
             }
+            candidates.Clear();
+            nearest.Clear();
         }
 
         static void Text(DrawingContext dc, string value, double x, double y, double size,

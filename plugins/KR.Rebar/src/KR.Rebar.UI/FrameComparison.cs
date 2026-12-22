@@ -29,7 +29,7 @@ namespace KR.Rebar.UI
                 Number("Frame.SkipBelow","Если обе стороны меньше порога, проём останется без обрамления. Пустое поле отключает порог."));
             content.Children.Add(Caption("Порог действует на свободные проёмы, если обе стороны меньше указанного размера. Фон обрезается всегда."));
             content.Children.Add(Caption("Отметьте взаимозаменяемые типы одного класса стали. Проверка охватывает все свободные проёмы."));
-            candidateTypes=new ListBox { ItemsSource=typeNames, SelectionMode=SelectionMode.Multiple,
+            candidateTypes=new ListBox { ItemsSource=typeOptions, SelectionMode=SelectionMode.Multiple,
                 MaxHeight=112, Margin=new Thickness(0,5,0,5) };
             RegisterName("AllowedTypes",candidateTypes);
             candidateTypes.SelectionChanged+=delegate { CancelComparison(); };
@@ -70,7 +70,7 @@ namespace KR.Rebar.UI
             var job=comparison=new CancellationTokenSource();
             try
             {
-                var options=types.Where((t,i)=>candidateTypes.SelectedItems.Contains(typeNames[i])).ToArray();
+                var options=types.Where((t,i)=>candidateTypes.SelectedItems.Contains(typeOptions[i])).ToArray();
                 if(options.Length==0) { comparisonResult.Text="Отметьте допустимые типы арматуры.";return; }
                 if(options.Any(t=>typeIndices[Profile.Describe(t)]<0))
                 { comparisonResult.Text="Есть неоднозначные имена типов. Исключите их из сравнения.";return; }

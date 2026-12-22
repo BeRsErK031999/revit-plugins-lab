@@ -13,7 +13,23 @@ namespace KR.Rebar.UI
     // The form is built once. Changing the page or zoom never invalidates a layout.
     public partial class SlabWindow
     {
-        readonly string[] typeNames;
+        // Keep keyboard lookup by name and the original XML representation.
+        // A narrow field should still show the diameter for long Revit names.
+        sealed class TypeOption
+        {
+            public string ProfileName { get; private set; }
+            readonly string label;
+            public TypeOption(BarTypeSpec type)
+            {
+                ProfileName=Profile.Describe(type);
+                var size="Ø"+type.Diameter.ToString("0.###");
+                if(Math.Abs(type.NominalDiameter-type.Diameter)>.0005)
+                    size="Ø"+type.NominalDiameter.ToString("0.###")+" (модель "+size+")";
+                label=size+"   "+type.Name+"   Dг"+type.BendDiameter.ToString("0.###");
+            }
+            public override string ToString() { return label; }
+        }
+        readonly TypeOption[] typeOptions;
         readonly Dictionary<string,int> typeIndices;
         readonly string[] groups = { "TopX", "TopY", "BottomX", "BottomY" };
         readonly string[] gridLabels = { "Верх X", "Верх Y", "Низ X", "Низ Y" };
@@ -80,7 +96,7 @@ namespace KR.Rebar.UI
         {
             var box=Register(field,new TextBox(),help);
             if(value.HasValue) box.Text=value.Value.ToString("0.######");
-            box.TextChanged+=delegate { Changed(false); };
+            box.TextChanged+=delegate { Changed(false,true); };
             box.GotKeyboardFocus+=delegate { box.SelectAll(); };
             return box;
         }
@@ -94,8 +110,9 @@ namespace KR.Rebar.UI
         ComboBox TypeChoice(string field)
         {
             const string help="Тип арматуры, диаметр стержня и диаметр загиба, мм";
-            var c=Register(field,new ComboBox { ItemsSource=typeNames, SelectedIndex=-1,
+            var c=Register(field,new ComboBox { ItemsSource=typeOptions, SelectedIndex=-1,
                 IsSynchronizedWithCurrentItem=false, IsTextSearchEnabled=true },help);
+            TextSearch.SetTextPath(c,"ProfileName");
             c.SelectionChanged+=delegate
             {
                 c.ToolTip=c.SelectedItem==null ? help : c.SelectedItem+"\n"+help;

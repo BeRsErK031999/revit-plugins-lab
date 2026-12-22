@@ -35,7 +35,7 @@ namespace KR.Rebar.UI
             if (pending != null) { pending.Cancel(); pending = null; }
         }
 
-        public async Task Rebuild(SlabSettings input, Action<LayoutPlan> show)
+        public async Task Rebuild(SlabSettings input, Action<LayoutPlan> show, bool typing=true)
         {
             if (closed) return;
             if (pending!=null || Current!=null) Invalidate();
@@ -45,7 +45,11 @@ namespace KR.Rebar.UI
             var timer = Stopwatch.StartNew();
             try
             {
-                await Task.Delay(40, token);
+                // Batch keystrokes, but do not delay a complete profile or a toggle.
+                // Yield first so a newer change in this dispatcher turn can cancel us.
+                if (typing) await Task.Delay(40, token);
+                else await Task.Yield();
+                token.ThrowIfCancellationRequested();
                 var start = timer.Elapsed.TotalMilliseconds;
                 LayoutPlan plan = await Task.Run(() => SlabEngine.Build(slab, input, token, mine),token);
                 if (closed || plan.Revision != revision || plan.HostKey != slab.Key || token.IsCancellationRequested) return;

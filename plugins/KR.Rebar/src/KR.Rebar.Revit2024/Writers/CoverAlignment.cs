@@ -33,8 +33,17 @@ namespace KR.Rebar.Revit2024
                         if (handle.GetHandleType() == RebarHandleType.OutOfPlaneExtent) continue;
                         using (var constraint = manager.GetCurrentConstraintOnHandle(handle))
                         {
-                            if (constraint == null || !constraint.IsToCover() || constraint.NumberOfTargets != 1 ||
-                                constraint.GetTargetElement(0).Id != host.Id) continue;
+                            if (constraint == null || !constraint.IsToCover() || constraint.NumberOfTargets != 1) continue;
+                            var owner = constraint.GetTargetElement(0);
+                            if (owner == null) continue;
+                            if (owner.Id != host.Id)
+                            {
+                                // The host can be correct even though the constraint references
+                                // another floor or wall. Never change that element or its cover.
+                                if (host is Floor && target.Length == 2)
+                                    adjusted |= RestoreSlabPlane(host, manager, handle, target, vertices);
+                                continue;
+                            }
                             var reference = constraint.GetTargetHostFaceReference(0);
                             var face = host.GetGeometryObjectFromReference(reference) as PlanarFace;
                             if (face == null) continue;
@@ -56,6 +65,53 @@ namespace KR.Rebar.Revit2024
                 return adjusted;
             }
             finally { foreach (var c in actual) c.Dispose(); }
+        }
+
+        private static bool RestoreSlabPlane(Element host, RebarConstraintsManager manager,
+            RebarConstrainedHandle handle, XYZ[] target, XYZ[] actual)
+        {
+            // A straight single bar is driven by its plane, a distributed row by
+            // its edge. Neither the distribution extent nor either end is moved.
+            var kind = handle.GetHandleType();
+            if (kind != RebarHandleType.RebarPlane && kind != RebarHandleType.Edge) return false;
+            double dz = target[0].Z - actual[0].Z;
+            if (Math.Abs(Mm(dz)) <= CheckMm ||
+                Math.Abs(Mm(target[1].Z - target[0].Z)) > CheckMm ||
+                Math.Abs(Mm(actual[1].Z - actual[0].Z)) > CheckMm) return false;
+
+            var candidates = manager.GetConstraintCandidatesForHandle(handle, host.Id);
+            try
+            {
+                RebarConstraint closest = null;
+                double distance = double.PositiveInfinity;
+                double correction = 0;
+                bool ambiguous = false;
+                foreach (var candidate in candidates)
+                {
+                    if (!candidate.IsToCover() || candidate.NumberOfTargets != 1) continue;
+                    var owner = candidate.GetTargetElement(0);
+                    if (owner == null || owner.Id != host.Id) continue;
+                    var reference = candidate.GetTargetHostFaceReference(0);
+                    if (reference == null) continue;
+                    var face = host.GetGeometryObjectFromReference(reference) as PlanarFace;
+                    if (face == null || Math.Abs(face.FaceNormal.Z) < 1 - 1e-9) continue;
+                    double depth = (face.Origin.Z - target[0].Z) * face.FaceNormal.Z;
+                    if (depth < 0) continue;
+                    if (closest != null && Math.Abs(Mm(depth - distance)) <= CheckMm) { ambiguous = true; continue; }
+                    if (depth >= distance) continue;
+                    closest = candidate;
+                    distance = depth;
+                    correction = face.FaceNormal.Z * dz;
+                    ambiguous = false;
+                }
+                if (closest == null || ambiguous) return false;
+                // Candidate offsets describe the current axis relative to this
+                // slab, not relative to the foreign cover that captured the bar.
+                closest.SetDistanceToTargetCover(closest.GetDistanceToTargetCover() + correction);
+                manager.SetPreferredConstraintForHandle(handle, closest);
+                return true;
+            }
+            finally { foreach (var candidate in candidates) candidate.Dispose(); }
         }
     }
 }

@@ -41,10 +41,13 @@ namespace KR.Rebar.UI
             this.types=types;
             this.trace=trace;
             vm=new SlabViewModel(slab,blockReason,trace);
-            typeNames=types.Select(Profile.Describe).ToArray();
+            typeOptions=types.Select(t=>new TypeOption(t)).ToArray();
             typeIndices=new Dictionary<string,int>(StringComparer.Ordinal);
-            for(int i=0;i<typeNames.Length;i++)
-                typeIndices[typeNames[i]]=typeIndices.ContainsKey(typeNames[i])?-1:i;
+            for(int i=0;i<typeOptions.Length;i++)
+            {
+                var key=typeOptions[i].ProfileName;
+                typeIndices[key]=typeIndices.ContainsKey(key)?-1:i;
+            }
             InitializeComponent();
             accent=Ink("Primary"); muted=Ink("Muted"); error=Ink("Danger");
             success=Ink("Success"); warning=Ink("Caution");
@@ -267,7 +270,11 @@ namespace KR.Rebar.UI
                 if(control is TextBox) map[pair.Key]=((TextBox)control).Text;
                 else if(control is CheckBox) map[pair.Key]=On(pair.Key)?"1":"0";
                 else if(control is ChoiceBar) map[pair.Key]=((ChoiceBar)control).SelectedValue;
-                else map[pair.Key]=((Selector)control).SelectedItem as string ?? "";
+                else
+                {
+                    var option=((Selector)control).SelectedItem as TypeOption;
+                    map[pair.Key]=option==null?"":option.ProfileName;
+                }
             }
             return map;
         }
@@ -363,12 +370,12 @@ namespace KR.Rebar.UI
             StatusMark.Foreground=Brushes.White;
             StatusMark.Text=color==success?"✓":color==error || color==warning?"!":"i";
         }
-        void Changed(bool structure)
+        void Changed(bool structure,bool typing=false)
         {
             if(pause || closed || busy || stale)return;
             ForgetCopy();
             if(structure)ActivateFields();
-            Refresh();
+            Refresh(typing);
         }
         void ClearTotals()
         {
@@ -382,7 +389,7 @@ namespace KR.Rebar.UI
             Message("Пересчёт раскладки…",muted);
             ClearTotals();
         }
-        async void Refresh()
+        async void Refresh(bool typing=false)
         {
             CancelComparison();
             vm.Invalidate();
@@ -396,7 +403,7 @@ namespace KR.Rebar.UI
                 var input=ReadSettings();
                 // Keep the last complete drawing steady for short edits. Apply is already disabled.
                 if(!progress.IsEnabled)progress.Start();
-                await vm.Rebuild(input,plan=>Present(plan,input));
+                await vm.Rebuild(input,plan=>Present(plan,input),typing);
             }
             catch(FormatException e)
             {
