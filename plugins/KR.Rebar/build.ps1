@@ -64,6 +64,8 @@ try {
         'docs/team.md' = 'docs\team.md'
         'docs/vertical.md' = 'docs\vertical.md'
         'docs/area.md' = 'docs\area.md'
+        'docs/isofields.md' = 'docs\isofields.md'
+        'examples/As-5400x3800.csv' = 'examples\As-5400x3800.csv'
         'docs/reference.md' = 'docs\reference.md'
         'docs/third-party.md' = 'docs\third-party.md'
         'payload/KR.Rebar.Pdf.exe' = $pdf

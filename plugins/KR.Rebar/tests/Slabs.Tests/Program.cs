@@ -59,6 +59,10 @@ namespace KR.Rebar.Slabs.Tests
 
         private static void RunTests()
         {
+            Verify("LIRA ASP input and independent control", IsoFields.AspTests.Run);
+            Verify("Spatial DXF output and elevation legends", IsoFields.IsoDxfTests.Run);
+            Verify("As units, registration, mesh integrity and source locking", IsoTests.Run);
+            Verify("Strip projection and spacing from four As fields", IsoSteelTests.Run);
             Verify("Openings, compensation and slab edges", ContourTests.Run);
             Verify("Area geometry and preview integrity", AreaTests.Run);
             Verify("Vertical reinforcement", VerticalTests.Run);

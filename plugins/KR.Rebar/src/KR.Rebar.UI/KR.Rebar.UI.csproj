@@ -7,5 +7,6 @@
     <ProjectReference Include="..\KR.Rebar.Core\KR.Rebar.Core.csproj" />
     <ProjectReference Include="..\KR.Rebar.Slabs\KR.Rebar.Slabs.csproj" />
     <Reference Include="System.Xml.Linq" />
+    <Reference Include="System.IO.Compression" />
   </ItemGroup>
 </Project>

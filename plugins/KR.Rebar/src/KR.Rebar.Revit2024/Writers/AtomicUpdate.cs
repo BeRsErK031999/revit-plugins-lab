@@ -8,7 +8,13 @@ namespace KR.Rebar.Revit2024
     // geometry before sealing the ownership records in the same group.
     internal sealed class AtomicUpdate : IFailuresPreprocessor, ITransactionFinalizer
     {
-        private const string Caption = "KR.Rebar — армирование";
+        private readonly string caption, buildTitle, stampTitle;
+
+        internal AtomicUpdate() : this("KR.Rebar — армирование","Разместить стержни","Проверить и отметить стержни") { }
+        internal AtomicUpdate(string groupTitle, string buildTitle, string stampTitle)
+        {
+            caption = groupTitle; this.buildTitle = buildTitle; this.stampTitle = stampTitle;
+        }
         private static AtomicUpdate pending;
         private TransactionGroup group;
         private Transaction step;
@@ -20,13 +26,13 @@ namespace KR.Rebar.Revit2024
         internal void Run(Document doc, Action build, Action stamp, Action verify)
         {
             if (IsPending) throw new InvalidOperationException("Revit завершает предыдущую операцию.");
-            group = new TransactionGroup(doc, Caption);
+            group = new TransactionGroup(doc, caption);
             try
             {
                 if (group.Start() != TransactionStatus.Started)
                     throw new InvalidOperationException("Не удалось начать группу транзакций.");
-                Execute(doc, "Разместить стержни", build);
-                Execute(doc, "Проверить и отметить стержни", stamp);
+                Execute(doc, buildTitle, build);
+                Execute(doc, stampTitle, stamp);
                 verify();
                 commits.Start();
                 var result = group.Assimilate();

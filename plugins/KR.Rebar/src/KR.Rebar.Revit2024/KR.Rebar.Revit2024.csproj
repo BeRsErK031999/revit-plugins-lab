@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
     <EmbeddedResource Include="truebim-shift.png" LogicalName="TrueBIM.TabLogo.png" />
     <Compile Condition="'$(IntegrationProbe)' == 'true'" Include="..\..\tests\Integration\SlabProbe.cs" Link="SlabProbe.cs" />
     <ProjectReference Include="..\KR.Rebar.Core\KR.Rebar.Core.csproj" />

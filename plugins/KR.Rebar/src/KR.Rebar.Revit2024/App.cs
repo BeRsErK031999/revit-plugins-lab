@@ -28,6 +28,8 @@ namespace KR.Rebar.Revit2024
                 host.CreateRibbonTab(TabName);
                 var bars=host.CreateRibbonPanel(TabName,"Армирование");
                 Add<SlabCommand>(bars,"Плиты","Сетки, проёмы и торцы. План и два сечения.",null);
+                Add<IsoFields.IsoCommand>(bars,"Изополя\nЛИРА","Загрузить требуемую As из ЛИРА-САПР, наложить поле на план или подобрать сетки плиты.",
+                    "M3 7 L12 4 21 7 29 4 V25 L21 28 12 25 3 28 Z M12 4 V25 M21 7 V28 M3 17 C10 6 18 28 29 14");
                 Add<Area.AreaCommand>(bars,"По площади","Создать систему армирования по площади на свободной плите.",
                     "M5 5 H27 V27 H5 Z M5 13 L13 5 M5 21 L21 5 M7 27 L27 7 M15 27 L27 15 M23 27 L27 23");
                 Add<Vertical.WallCommand>(bars,"Стены","Сетки, проёмы и локальное усиление стен.",
@@ -151,7 +153,7 @@ namespace KR.Rebar.Revit2024
     [Transaction(TransactionMode.Manual)]
     public sealed class SlabCommand : IExternalCommand
     {
-        sealed class OnlyFloor : ISelectionFilter
+        internal sealed class OnlyFloor : ISelectionFilter
         {
             public bool AllowElement(Element e){return e is Floor;}
             public bool AllowReference(Reference r,XYZ p){return false;}

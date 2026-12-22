@@ -385,6 +385,7 @@ static class WindowTests
             ((RadioButton)w.FindName("EdgePage")).IsChecked=true;Pump(20);
             Save(w,Path.Combine(folder,"perimeter.png"));
             w.Close();
+            IsoWindowTests.Run();
             DensePreview();
             for(int i=0;i<5;i++){Cycle(i);Pump(2);}
             long before=ManagedBytes();
