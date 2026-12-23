@@ -1,5 +1,6 @@
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Events;
+using TrueBIM.App.Modules.ActivityContext;
 using TrueBIM.App.Modules.BimTools.FamilyManager.UI;
 using TrueBIM.App.Modules.ScheduleColumnCollapse.Services;
 using TrueBIM.App.Modules.ViewVisibility.UI;
@@ -14,6 +15,7 @@ namespace TrueBIM.App;
 public sealed class App : IExternalApplication
 {
     private const string TabName = "TrueBIM";
+    private readonly RevitActivityMonitor activity = new();
     private Action? syncSection;
     private void OnSectionIdle(object? sender, IdlingEventArgs args) => syncSection?.Invoke();
     private static readonly RibbonTabLogo TabLogo = new(TabName);
@@ -76,6 +78,7 @@ public sealed class App : IExternalApplication
         RegisterFamilyManagerPane(application);
         // Revit can still replace the tab headers during startup, including on the home screen.
         application.Idling += OnFirstIdle;
+        activity.Start(application);
         return Result.Succeeded;
 
         void OnFirstIdle(object? sender, IdlingEventArgs args)
@@ -87,6 +90,7 @@ public sealed class App : IExternalApplication
 
     public Result OnShutdown(UIControlledApplication application)
     {
+        activity.Stop(application);
 #if REVIT2024_OR_GREATER && NET48
         Commands.SumParametersCommand.Shutdown();
 #endif
