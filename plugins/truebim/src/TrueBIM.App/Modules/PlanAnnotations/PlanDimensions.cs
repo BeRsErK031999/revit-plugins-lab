@@ -27,7 +27,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
     private double FacadeDepth => 1000 / 304.8;
     private double cutHeight;
 
-    private sealed record Station(double Value, Reference Reference);
+    private sealed record Station(double Value, Reference Reference, Reference? Preferred = null);
     private sealed record WallFace(ElementId Wall, bool Horizontal, Station Station, PlanarFace Face);
     private sealed record Run(Wall Wall, bool Horizontal, double Axis, double Min, double Max);
 
@@ -92,6 +92,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                 DrawCorridorEnds();
                 ReturnDepths(atCorridorEnd: true);
             }
+            foreach (var draw in corridorPiers) draw();
             beforeSections?.Invoke();
             foreach (var draw in localTies) draw();
             InteriorInsulation();
@@ -360,10 +361,34 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
     }).OrderBy(x => x, StringComparer.Ordinal));
 
     private bool Create(IEnumerable<Station> input, bool horizontal, double axis, string label, double? wallAxis = null,
-        bool keepSide = false, IReadOnlyList<double>? sections = null, bool corridor = false)
+        bool keepSide = false, IReadOnlyList<double>? sections = null, bool corridor = false,
+        bool fixedSection = false)
     {
         var ordered = PlanLayout.DistinctStations(input, s => s.Value);
         if (ordered.Count < 2) return false;
+        if (corridor)
+        {
+            // A change of source must not put a second chain over a
+            // previous run. Keep the references of the existing dimension.
+            if (ExistingCorridor(ordered, horizontal, axis) is { } placed) ordered = placed;
+            else if (ordered.Any(s => s.Preferred != null))
+            {
+                var preferred = ordered.Select(s => new Station(s.Value, s.Preferred ?? s.Reference)).ToList();
+                int before = plan.Issues.Count;
+                if (Write(preferred)) return true;
+                plan.Issues.RemoveRange(before, plan.Issues.Count - before);
+                plan.Issues.Add(label + " · Revit отклонил выбранные опоры, проверены исходные грани.");
+            }
+        }
+        return Write(ordered);
+
+        bool Write(List<Station> points) => WriteDimension(points, horizontal, axis, label, wallAxis,
+            keepSide, sections, corridor, fixedSection);
+    }
+
+    private bool WriteDimension(List<Station> ordered, bool horizontal, double axis, string label,
+        double? wallAxis, bool keepSide, IReadOnlyList<double>? sections, bool corridor, bool fixedSection)
+    {
         var key = Key(ordered.Select(s => s.Reference));
         if (existing.Contains(key))
         {
@@ -415,12 +440,16 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             bool Equal(IEnumerable<double?> measures) => measures.Zip(expected, PlanLayout.Matches).All(x => x);
             if (values.Length != expected.Count || (!Equal(values) && !Equal(values.Reverse())))
                 throw new InvalidOperationException("Длины сегментов не совпали с привязками.");
+            if (corridor && dim.Segments.Cast<DimensionSegment>().OrderBy(s => Along(plan.Project(s.Origin), horizontal))
+                .Where((s, i) => Math.Abs(Along(plan.Project(s.Origin), horizontal) -
+                    (ordered[i].Value + ordered[i + 1].Value) / 2) > Tolerance).Any())
+                throw new InvalidOperationException("Границы коридорной цепочки сместились.");
             // Equal unsigned lengths could also describe a reflected pair.
             if (ordered.Count == 2 && ordered.Any(s => Doc.GetElement(s.Reference.ElementId) is FamilyInstance) &&
                 Math.Abs(Along(plan.Project(dim.Origin), horizontal) - (ordered[0].Value + ordered[1].Value) / 2) > Tolerance)
                 throw new InvalidOperationException("Опорная плоскость не совпала с гранью отверстия.");
             lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis,
-                wallAxis, keepSide, sections, corridor);
+                wallAxis, keepSide, sections, corridor, fixedSection);
         })) return false;
         lane!.Reserve(plan.Layout, corridor);
         existing.Add(key);

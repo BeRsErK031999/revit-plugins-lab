@@ -494,7 +494,17 @@ internal sealed partial class PlanDimensions
                     .All(w => SolidAt(w, x));
                 // A failed long tie must not hide the thickness of a door
                 // pier. Keep the missing tie in the report for the designer.
-                if (tied && withOpenings.Contains(run.Wall.Id))
+                if (tied && !withOpenings.Contains(run.Wall.Id) && wallOpenings.ContainsKey(run.Wall.Id) &&
+                    run.Wall.Width <= plan.Paper && plan.Layout.NearCorridor(plan.Project(At(run.Axis, cross, horizontal))))
+                {
+                    // Even when a shelf blocks the long tie to the frame,
+                    // the solid end of the partition can still give its width.
+                    var edges = sides[run.Wall.Id];
+                    if (sections.Count > 0 && Create([edges.Left.Station, edges.Right.Station], horizontal, cross,
+                        $"Толщина у отверстия · стена {run.Wall.Id}", cross, sections: sections, fixedSection: true))
+                        done.Add(run.Wall.Id);
+                }
+                else if (tied && withOpenings.Contains(run.Wall.Id))
                 {
                     var pair = sides[run.Wall.Id];
                     var pier = new[] { 0.94, 0.06, 0.8, 0.2, 0.5 }

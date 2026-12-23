@@ -6,6 +6,68 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Theory]
+    [InlineData(0, 0, 1)]
+    [InlineData(0.5, 11, 1)]
+    [InlineData(-0.5, -11, 1)]
+    [InlineData(0.51, 0, -1)]
+    [InlineData(0, 11.01, -1)]
+    public void CorridorSourceRequiresMatchingCoordinatesAndBand(double shift, double distance, int expected)
+    {
+        double[] target = [0, 2, 3, 5, 7, 9];
+        double[] portion = [2, 3, 5 + shift / 304.8, 7];
+        Assert.Equal(expected, PlanLayout.CorridorMatch(target, portion, distance, 1));
+    }
+
+    [Fact]
+    public void CorridorSourceDoesNotBridgeMissingTicksOrMatchByLengthAlone()
+    {
+        double[] target = [0, 2, 3, 5, 7, 9];
+        Assert.Equal(-1, PlanLayout.CorridorMatch(target, [0, 2, 5, 7], 0, 1));
+        Assert.Equal(-1, PlanLayout.CorridorMatch(target, [12, 13, 15, 17], 0, 1));
+        Assert.Equal(-1, PlanLayout.CorridorMatch(target, [2, 3, 5], 0, 1));
+        Assert.Equal(-1, PlanLayout.CorridorMatch(target, [7, 5, 3, 2], 0, 1));
+    }
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    public void FoldLabelNeedsClearSpaceBesideTheCorridor(bool corridor, bool grid, bool expected)
+    {
+        var layout = new PlanLayout(100);
+        layout.Dimension(new(-2000, -1500, 2000, -1464), mainLine: true, corridor: corridor);
+        layout.Obstacle(new(-2000, -2000, 15, 2000));
+        layout.Obstacle(new(480, -2000, 2000, 2000));
+        if (grid) layout.Grid(new(180, -2000, 196, 2000));
+        var lane = new DimensionLane(false, 0, 100);
+        Assert.Equal(expected, lane.Fit(layout, [-45, 45], -217.5, [400], 415, true));
+        if (expected)
+        {
+            var label = Assert.Single(lane.Labels);
+            Assert.Equal(new PlanPoint(455, 0), label.Anchor);
+            Assert.True(layout.Free(label.Bounds.Expand(20)));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OpeningAtTheDoorPierGetsFirstChoiceWithoutReservingSimulationLabels(bool horizontal)
+    {
+        var layout = new PlanLayout(1);
+        layout.DoorPier(new(0, 0), horizontal);
+        var label = new PlanBox(-2.5, -1.2, 2.5, 4.2);
+        var hole = new PlanBox(-0.7, -1.8, 0.7, 1.8);
+        var near = horizontal ? hole.Shift(12, 0.7) : hole.Shift(0.7, 12);
+        var tight = new PlanBox(-2.5, -0.25, 2.5, 3.6);
+        var order = layout.OpeningOrder([(hole.Shift(-50, 50), label), (hole.Shift(-10, -10), label), (near, label)],
+            [tight, tight, tight]);
+        Assert.Equal(2, order[0]);
+        Assert.Equal(new[] { 0, 1, 2 }, order.OrderBy(i => i).ToArray());
+        Assert.True(layout.Free(new(-100, -100, 100, 100)));
+    }
+
+    [Theory]
     [InlineData(0, 70, 0, 70, true)]
     [InlineData(-40, 30, -40.5, 30.5, true)]
     [InlineData(0, 70, 1, 71, false)]

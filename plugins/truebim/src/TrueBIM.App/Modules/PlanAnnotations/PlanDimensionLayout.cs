@@ -59,7 +59,7 @@ internal static class PlanDimensionLayout
 
     public static DimensionLane Arrange(PlanContext plan, Dimension dim, IReadOnlyList<double> stations,
         bool horizontal, double axis, double? wallAxis, bool keepSide, IReadOnlyList<double>? sections,
-        bool corridor)
+        bool corridor, bool fixedSection = false)
     {
         double paper = plan.Paper;
         var size = TextSize(plan, dim);
@@ -77,6 +77,14 @@ internal static class PlanDimensionLayout
             candidates = candidates.Concat(candidates.Select(p =>
                 p + Math.Sign(p - wallAxis.Value) * (0.5 * paper + 1e-9)));
         if (sections != null) candidates = candidates.Concat(sections).Distinct();
+        if (widths.Count == 1 && wallAxis.HasValue && axis != wallAxis &&
+            stations[1] - stations[0] < 2 * paper && plan.Layout.NearCorridor(plan.Project(labels[0].Origin)))
+        {
+            // Fit a tick and a centred leader in the gap at the fold.
+            var inset = (size + 1.65 * paper) / 2 + 0.1 * paper;
+            candidates = candidates.Concat(new[] { wallAxis.Value + inset, wallAxis.Value - inset });
+        }
+        if (fixedSection) candidates = sections ?? new[] { axis };
         foreach (var position in candidates)
         {
             // A long section must stay inside the range where the walls

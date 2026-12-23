@@ -235,7 +235,13 @@ internal sealed class PlanMarks(PlanContext plan)
                 var label = OpeningBox(tag, x.Bounds!.Value.Shift(-head.X, -head.Y));
                 return (plan.Bounds(x.Item.Host)!.Value, label);
             }).ToArray();
-            ordered = plan.Layout.OpeningOrder(shelves).Select(i => ordered[i]).ToList();
+            var compact = ordered.Select(x =>
+            {
+                var tag = (IndependentTag)x.Item.Tag;
+                var head = plan.Project(tag.TagHeadPosition);
+                return OpeningBox(tag, x.Bounds!.Value.Shift(-head.X, -head.Y), compact: true);
+            }).ToArray();
+            ordered = plan.Layout.OpeningOrder(shelves, compact).Select(i => ordered[i]).ToList();
         }
 #endif
         foreach (var (item, bounds) in ordered)

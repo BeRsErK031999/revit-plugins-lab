@@ -8,6 +8,7 @@ internal sealed partial class PlanDimensions
     private readonly HashSet<ElementId> corridorFronts = [];
     private readonly List<Action> corridorApproaches = [];
     private readonly List<Action> corridorRows = [];
+    private readonly List<Action> corridorPiers = [];
     private readonly List<Action> corridorOpenings = [];
     private readonly HashSet<ElementId> corridorCuts = [];
     private readonly HashSet<ElementId> corridorEndWalls = [];
@@ -291,8 +292,39 @@ internal sealed partial class PlanDimensions
         var offsetFacing = backing != null && Math.Abs((dir > 0 ? sides[backing.Wall.Id].Left :
             sides[backing.Wall.Id].Right).Station.Value - (dir > 0 ? sides[cuts.Last().Wall.Id].Left :
             sides[cuts.Last().Wall.Id].Right).Station.Value) > Tolerance;
-        return Schedule(() => SplitCorridor(end, side, outer, dir, row, cuts, near.Value, 7, offsetFacing ? 14 : 13)
-            || DrawSpan(end, side, outer, row, cuts));
+        return Schedule(() =>
+        {
+            if (!SplitCorridor(end, side, outer, dir, row, cuts, near.Value, 7, offsetFacing ? 14 : 13)
+                && !DrawSpan(end, side, outer, row, cuts)) return false;
+            corridorPiers.Add(() => DoorPier(partition, cuts[1], dir));
+            return true;
+        });
+    }
+
+    // At a door between the approach partitions a shelf can use either
+    // side, but the thickness must stay on the solid pier by the return.
+    private void DoorPier(Run partition, Run next, int dir)
+    {
+        var start = (dir > 0 ? sides[next.Wall.Id].Right : sides[next.Wall.Id].Left).Station.Value;
+        var end = (dir > 0 ? sides[partition.Wall.Id].Left : sides[partition.Wall.Id].Right).Station.Value;
+        foreach (var run in runs.Where(r => r.Horizontal != partition.Horizontal &&
+                     withOpenings.Contains(r.Wall.Id) && !measuredWalls.Contains(r.Wall.Id) &&
+                     mainWalls.Contains(r.Wall.Id) && r.Wall.Width <= next.Wall.Width + Tolerance &&
+                     Math.Abs(r.Min - Math.Min(start, end)) <= Tolerance &&
+                     Math.Abs(r.Max - Math.Max(start, end)) <= Tolerance))
+        {
+            if (!sides.TryGetValue(run.Wall.Id, out var pair)) continue;
+            var section = end - dir * Math.Min(0.35 * plan.Paper, run.Wall.Width / 2);
+            if (!OnFace(pair.Left, section) || !OnFace(pair.Right, section)) continue;
+            var before = plan.Issues.Count;
+            if (Create([pair.Left.Station, pair.Right.Station], !run.Horizontal, section,
+                    $"Толщина у проёма · стена {run.Wall.Id}", section, fixedSection: true))
+            {
+                measuredWalls.Add(run.Wall.Id);
+                plan.Layout.DoorPier(plan.Project(At(run.Axis, section, !run.Horizontal)), !run.Horizontal);
+            }
+            else plan.Issues.RemoveRange(before, plan.Issues.Count - before);
+        }
     }
 
     private Station? OpeningEdge(Run cover, WallOpening opening, int dir) =>
@@ -386,6 +418,7 @@ internal sealed partial class PlanDimensions
     private bool SplitCorridor(CorridorSection end, int side, double outer, int dir, List<Station> row,
         List<Run> cuts, double joint, int mainOffset, int approachOffset)
     {
+        row = CorridorWitnesses(row, end.Wall.Horizontal, outer, side, mainOffset, approachOffset, dir);
         var main = row.Where(s => (s.Value - joint) * dir >= -Tolerance).ToList();
         var other = row.Where(s => (s.Value - joint) * dir <= Tolerance).ToList();
         var near = cuts.Where(r => (r.Axis - joint) * dir > 0).ToList();

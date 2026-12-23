@@ -41,7 +41,7 @@ internal sealed record PlanSettings(List<TagChoice> Choices, string ApartmentPar
     bool SelectionOnly, bool Grids, bool WallChains, bool PickChain, DimensionType? DimensionType,
     double Offset, double Spacing, ViewPlan? Sample, bool RepeatDimensions, bool EveryFloor, string FacadeFilter,
     bool Details = false, bool Revisions = false, bool EntryNumbers = false,
-    bool BelowPartitionCut = false, bool PairSlabOpenings = false);
+    bool BelowPartitionCut = false, bool PairSlabOpenings = false, ViewPlan? CorridorSource = null);
 
 internal static class PlanRules
 {
