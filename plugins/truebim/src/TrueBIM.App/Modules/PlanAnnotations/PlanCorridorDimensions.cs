@@ -15,6 +15,7 @@ internal sealed partial class PlanDimensions
     private sealed record CorridorSection(Run Wall, Station Limit, List<Run> Cuts, List<double> Positions);
     private readonly List<CorridorSection> corridorEnds = [];
     private readonly HashSet<ElementId> corridorReturns = [];
+    private readonly HashSet<ElementId> corridorCovers = [];
 
     // On the corridor side a door can be flanked by two masonry boxes.
     // Follow the outside returns, including a further box behind a common
@@ -285,11 +286,13 @@ internal sealed partial class PlanDimensions
                 h.Max < Math.Max(edge.Axis, first.Value)).ToList();
             if (adjacent.Count == 1 && OpeningEdge(cover, adjacent[0], dir) is { } jamb) row.Add(jamb);
         }
-        return Schedule(() =>
-        {
-            if (DrawSpan(end, side, outer, row, cuts)) return true;
-            return SplitCorridor(end, side, outer, dir, row, cuts, near.Value, 7, 14);
-        });
+        // Keep the fold and the two reveals next to it on the main row.
+        // An offset backing adds a second short span at the far partition.
+        var offsetFacing = backing != null && Math.Abs((dir > 0 ? sides[backing.Wall.Id].Left :
+            sides[backing.Wall.Id].Right).Station.Value - (dir > 0 ? sides[cuts.Last().Wall.Id].Left :
+            sides[cuts.Last().Wall.Id].Right).Station.Value) > Tolerance;
+        return Schedule(() => SplitCorridor(end, side, outer, dir, row, cuts, near.Value, 7, offsetFacing ? 14 : 13)
+            || DrawSpan(end, side, outer, row, cuts));
     }
 
     private Station? OpeningEdge(Run cover, WallOpening opening, int dir) =>
@@ -364,7 +367,18 @@ internal sealed partial class PlanDimensions
         row.Remove(Low(first));
         row.Add(edge);
         row.AddRange(boxes.SelectMany(b => new[] { b.Left, b.Right }));
-        return () => SplitCorridor(end, side, outer, dir, row, cuts, Low(boxes[1]).Value, 9, 10);
+        return () =>
+        {
+            if (!SplitCorridor(end, side, outer, dir, row, cuts, Low(boxes[1]).Value, 9, 10)) return false;
+            // A sheet between adjacent ribs has no spare return once the
+            // shelves are drawn. Reserve its short terminal tie first.
+            foreach (var sheet in sheets.Where(s => s.Horizontal == first.Front.Horizontal &&
+                Math.Abs(s.Axis - outer) <= s.Wall.Width + Tolerance &&
+                bays.Any(b => Math.Abs(b.Right.Value - s.Min) <= Tolerance) &&
+                bays.Any(b => Math.Abs(b.Left.Value - s.Max) <= Tolerance)))
+                corridorCovers.Add(sheet.Wall.Id);
+            return true;
+        };
     }
 
     // Split only at a physical face. Both rows keep the very same reference
@@ -376,9 +390,12 @@ internal sealed partial class PlanDimensions
         var other = row.Where(s => (s.Value - joint) * dir <= Tolerance).ToList();
         var near = cuts.Where(r => (r.Axis - joint) * dir > 0).ToList();
         var axis = outer + side * approachOffset * plan.Paper;
-        var lane = new DimensionLane(end.Wall.Horizontal, axis, plan.Paper);
-        var continuation = PlanBox.Span(lane.Point(other.Min(s => s.Value), axis),
-            lane.Point(other.Max(s => s.Value), axis)).Expand(0.18 * plan.Paper);
+        // Protect the junction at the inner edge of the approach. A short
+        // outer label from the main row must not cover the adjacent opening.
+        var inner = outer + side * 10 * plan.Paper;
+        var lane = new DimensionLane(end.Wall.Horizontal, inner, plan.Paper);
+        var continuation = PlanBox.Span(lane.Point(other.Min(s => s.Value), inner),
+            lane.Point(other.Max(s => s.Value), inner)).Expand(0.18 * plan.Paper);
         if (!plan.Layout.WithClearance(continuation,
             () => DrawSpan(end, side, outer, main, near, mainOffset))) return false;
         var positions = Enumerable.Range(4, 11).Select(i => outer + side * i * plan.Paper).ToList();

@@ -87,7 +87,7 @@ internal static class PlanDimensionLayout
             var lane = new DimensionLane(horizontal, position, paper);
             var origin = sections?.Contains(position) == true ? position : wallAxis ?? axis;
             if (!lane.Fit(plan.Layout, stations, origin, widths, size + 1.65 * paper, wallAxis.HasValue,
-                through: wallAxis == axis)) continue;
+                through: wallAxis == axis, corridor: corridor)) continue;
             // The longitudinal section is shared with the doorway rows.
             // Keep their clearance when the proposed position already fits.
             if (corridor && position == axis)

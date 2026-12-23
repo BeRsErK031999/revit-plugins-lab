@@ -224,7 +224,8 @@ internal sealed partial class PlanDimensions
             // a tight recess. Place it after the opening shelves.
             void Draw() => Create([datum, jamb], run.Horizontal, run.Axis + inset,
                 $"Привязка отверстия · стена {id}", run.Axis);
-            if (datum.Reference.ElementId == id) localTies.Add(Draw);
+            if (datum.Reference.ElementId == id && !(corridorCovers.Contains(id) && clear < 4 * plan.Paper))
+                localTies.Add(Draw);
             else Draw();
         }
     }

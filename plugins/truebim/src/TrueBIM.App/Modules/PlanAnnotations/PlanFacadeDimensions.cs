@@ -86,7 +86,7 @@ internal sealed partial class PlanDimensions
         // Two perpendicular vents near a corner can compete for the same
         // inside lane. A vent hosted by the outer layer can face outward.
         OpeningRow(run, opening, jamb, [terminal], axis, label, opening.InLining ? null : edge,
-            keepSide: !opening.InLining);
+            keepSide: !opening.InLining && !corridorCuts.Contains(run.Wall.Id));
     }
 
     private bool OpeningRow(Run run, WallOpening opening, double jamb, IReadOnlyList<Station> fixedPoints,

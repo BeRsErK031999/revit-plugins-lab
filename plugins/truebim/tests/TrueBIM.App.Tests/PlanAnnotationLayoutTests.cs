@@ -48,6 +48,59 @@ public sealed class PlanAnnotationLayoutTests
     }
 
     [Fact]
+    public void CorridorShelfUsesAnotherPointOnTheHoleBeforeTurningBack()
+    {
+        var layout = new PlanLayout(1);
+        layout.Dimension(new(-20, 6, 20, 6.36), mainLine: true, corridor: true);
+        layout.Dimension(new(-1.52, 0.57, 3.4, 0.93));
+        layout.Obstacle(new(-40, -40, 4, 40));
+        layout.Obstacle(new(10, -40, 40, 40));
+        layout.Obstacle(new(4, -40, 10, -0.6));
+        layout.Obstacle(new(4, 5.6, 10, 40));
+        var hole = new PlanBox(-0.7, -1.8, 0.7, 1.8);
+        var label = new PlanBox(-2.5, -1.2, 2.5, 4.2);
+        var route = layout.OpeningShelf(hole, label);
+        Assert.True(route.HasValue);
+        var (head, end) = route.Value;
+        Assert.Equal(new PlanPoint(7, 1), head);
+        Assert.InRange(end.X, hole.Left, hole.Right);
+        Assert.InRange(end.Y, hole.Bottom, hole.Top);
+        var bend = layout.ShelfBend(end, head, label.Shift(head.X, head.Y));
+        Assert.True(bend.HasValue);
+        Assert.InRange(bend.Value.X, end.X, head.X);
+    }
+
+    [Fact]
+    public void CorridorPairMovesTogetherWhenTheDoorBlocksTheSecondHead()
+    {
+        var layout = new PlanLayout(100);
+        layout.Reserve(new(-1500, -1800, 1500, -35));
+        layout.Reserve(new(470, 460, 1800, 1800));
+        var lane = new DimensionLane(true, 0, 100);
+        Assert.True(lane.Fit(layout, [-1600, 0, 260, 510, 2250], 0,
+            [705, 540, 540, 705], 415, true, through: true, corridor: true));
+        var a = lane.Labels[1];
+        var b = lane.Labels[2];
+        Assert.Equal(a.Anchor.Y, b.Anchor.Y);
+        Assert.True(a.Bounds.Right < b.Bounds.Left);
+        Assert.True(layout.Free(a.Bounds) && layout.Free(b.Bounds));
+        Assert.Equal(3, lane.Lines.Count);
+        Assert.True(lane.Lines[1].Intersects(a.Bounds));
+    }
+
+    [Fact]
+    public void IsolatedShortPairLeavesClearanceAboveACompactLeader()
+    {
+        var layout = new PlanLayout(100);
+        var lane = new DimensionLane(true, 0, 100);
+        Assert.True(lane.Fit(layout, [-1600, 0, 260, 510, 2250], 0,
+            [705, 540, 540, 705], 415, true, through: true, corridor: true));
+        var text = lane.Labels[2];
+        Assert.Equal(450, Math.Abs(text.Anchor.Y));
+        Assert.False(text.Bounds.Intersects(lane.Lines[0]));
+    }
+
+    [Fact]
     public void OnlyTheMainLineOfALocalDoorDimensionCanCrossTheCorridor()
     {
         var layout = new PlanLayout(1);

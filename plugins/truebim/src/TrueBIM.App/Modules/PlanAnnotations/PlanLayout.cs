@@ -176,13 +176,24 @@ public sealed class PlanLayout(double paper)
         bool Fits(PlanPoint point)
         {
             var box = relative.Shift(point.X, point.Y);
+            PlanPoint? fallback = null;
             foreach (var end in OpeningEnds(hole, point))
             {
-                if (!ShelfBend(end, point, box).HasValue) continue;
+                if (ShelfBend(end, point, box) is not { } elbow) continue;
+                // Reaching back over the hole can cut off the neighbouring
+                // shelf. Try the other attachment points on the same host
+                // before accepting a return leader in a corridor.
+                if (corridors.Count > 0 && (point.X - end.X) * (elbow.X - end.X) < 0)
+                {
+                    fallback ??= end;
+                    continue;
+                }
                 ends[point] = end;
                 return true;
             }
-            return false;
+            if (fallback == null) return false;
+            ends[point] = fallback.Value;
+            return true;
         }
         var head = FindNear(centre, relative, false, Fits, 28, null, false);
         if (head == null && fine) head = FindNear(centre, relative, false, Fits, 30, null, false, true);
@@ -698,7 +709,7 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
     }
 
     public bool Fit(PlanLayout layout, IReadOnlyList<double> stations, double wallAxis,
-        IReadOnlyList<double> widths, double height, bool witnesses, bool through = false)
+        IReadOnlyList<double> widths, double height, bool witnesses, bool through = false, bool corridor = false)
     {
         AddLine(Point(stations[0], axis), Point(stations[stations.Count - 1], axis));
         if (witnesses && Math.Abs(axis - wallAxis) > 1e-8)
@@ -829,14 +840,61 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
                 var outside = (to - from + width) / 2 + paper;
                 return Place(centre - outside, offset, avoidGrid) || Place(centre + outside, offset, avoidGrid);
             }
-            var row = side * (height + paper);
+            // Leave room for an opening shelf beside an isolated pair of
+            // short spans. Do not tighten a fan of three or more leaders.
+            bool pair = corridor && through && i > 0 && i + 1 < widths.Count && to - from < width &&
+                from - stations[i - 1] < widths[i - 1] && stations[i + 2] - to > widths[i + 1];
+            bool isolated = pair && i > 1 && stations[i - 1] - stations[i - 2] > widths[i - 2];
+            var row = side * (height + (isolated ? 0.35 : 1) * paper);
+            // If the first head at the turn already sits past its tick,
+            // continue alongside it instead of straddling a witness below.
+            if (pair && i == 1 && (horizontal ? Labels[0].Anchor.Y : Labels[0].Anchor.X) == axis + row)
+            {
+                var previous = horizontal ? Labels[0].Anchor.X : Labels[0].Anchor.Y;
+                if (previous > from && Place(previous + (widths[0] + width) / 2 + 0.8 * paper, row, true))
+                    continue;
+            }
             if (SecondRow(row, true) || SecondRow(-row, true)) continue;
             if (through && (SecondRow(row + side * 2 * paper, true) ||
                 SecondRow(-row - side * 2 * paper, true))) continue;
             if (through && widths.Count >= 7 && (SecondRow(row + side * 3.5 * paper, true) ||
                 SecondRow(-row - side * 3.5 * paper, true))) continue;
+            if (pair && (RefitPair(row) || RefitPair(-row))) continue;
             if (SecondRow(row, false) || SecondRow(-row, false)) continue;
             return false;
+
+            // A door dimension can block the second head. Move both to
+            // the free side, preserving the order of the two leaders.
+            bool RefitPair(double offset)
+            {
+                var previous = Labels[i - 1];
+                var joint = from;
+                var origin = Point((stations[i - 1] + joint) / 2, axis);
+                var step = 0.5 * paper;
+                bool Fits(PlanDimensionText label, PlanPoint start)
+                {
+                    var box = label.Bounds.Expand(0.3 * paper);
+                    return layout.Free(box) && !layout.OverGrid(label.Bounds.Expand(-0.2 * paper)) &&
+                        !Labels.Take(i - 1).Any(t => box.Intersects(t.Bounds)) &&
+                        layout.LeaderFits(start, label.Anchor);
+                }
+                for (int k = 0; k <= 10; k++)
+                {
+                    var right = joint - k * step;
+                    var left = right - (width + previous.Width) / 2 - 0.8 * paper;
+                    var a = new PlanDimensionText(Point(left, axis + offset), previous.Width, height, horizontal);
+                    var b = new PlanDimensionText(Point(right, axis + offset), width, height, horizontal);
+                    if (!Fits(a, origin) || !Fits(b, anchor)) continue;
+                    if ((horizontal ? previous.Anchor.Y : previous.Anchor.X) != axis)
+                        Lines.RemoveAt(Lines.Count - 1);
+                    Labels[i - 1] = a;
+                    Labels.Add(b);
+                    AddLine(origin, a.Anchor);
+                    AddLine(anchor, b.Anchor);
+                    return true;
+                }
+                return false;
+            }
         }
         return true;
     }
