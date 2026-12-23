@@ -178,7 +178,7 @@ namespace KR.Rebar.UI.Vertical
             AutomationProperties.SetName(box, label);
             HelpMark.Describe(box, help);
             inputs.Add(key, box);
-            box.TextChanged += delegate { Queue(); };
+            if (key != "axisOffset" && key != "axisRise") box.TextChanged += delegate { Queue(); };
             box.GotKeyboardFocus += delegate { box.SelectAll(); };
             Place(row, box, Dock.Right);
             Place(row, new HelpMark(label, help) { Margin = new Thickness(0, 0, 5, 0) }, Dock.Right);
@@ -236,7 +236,7 @@ namespace KR.Rebar.UI.Vertical
             ProjectionFields();
             Types(main, types, cage ? 16 : 12, cage ? "Продольные стержни" : "Вертикальные стержни", cage
                 ? "Тип и диаметр продольных стержней по периметру сечения. Список берётся из текущего проекта Revit."
-                : "Тип и диаметр вертикальных стержней на обеих гранях стены. Тот же тип используется для вертикального усиления зон.");
+                : "Тип и диаметр вертикальных стержней на обеих гранях стены. Для зон и обрамления можно выбрать отдельный тип.");
             if (cage)
             {
                 Field("nx", "Вдоль X, шт. на грань", 3,
@@ -244,13 +244,14 @@ namespace KR.Rebar.UI.Vertical
                 Field("ny", "Вдоль Y, шт. на грань", 3,
                     "Число продольных стержней на каждой грани вдоль местной оси Y. Угловые стержни общие для двух граней. Введите целое число от 2 до 100.");
                 Note("Количество включает угловые стержни.");
+                GapOptions();
             }
             else Field("main", "Максимальный шаг", 200,
                 "Предельное расстояние между осями вертикальных стержней вдоль стены, мм. При равномерной раскладке фактический шаг может быть меньше.");
 
             Types(cross, types, cage ? 8 : 10, cage ? "Поперечная арматура" : "Горизонтальные стержни", cage
-                ? "Тип и диаметр хомутов или парных скоб из проекта Revit. Этот же тип используется для П-связей."
-                : "Тип и диаметр горизонтальных стержней на обеих гранях стены. Этот же тип используется для горизонтального усиления зон и П-связей.");
+                ? "Тип и диаметр хомутов или парных скоб из проекта Revit. Для П-связей можно отдельно выбрать другой тип."
+                : "Тип горизонтальных стержней. По умолчанию этот тип используется и для горизонтального усиления, Г-узлов и П-связей.");
             Field("cross", "Максимальный шаг", 200, cage
                 ? "Предельный шаг рядов хомутов или парных скоб по высоте, мм. В зонах учащения действует отдельный шаг."
                 : "Предельное расстояние между осями горизонтальных стержней по высоте стены, мм. При равномерной раскладке фактический шаг может быть меньше.");
@@ -278,17 +279,15 @@ namespace KR.Rebar.UI.Vertical
             {
                 Note("Обе грани. Вертикальная арматура снаружи, горизонтальная внутри.");
                 Heading("Локальное усиление");
-                if (shape.Openings.Count > 0)
-                    Field("tail", "Выпуск за проём", 300,
-                        "На сколько миллиметров стержни обрамления выходят за края проёма. Проверьте расстояние до торцов стены и соседних проёмов.",
-                        Toggle(border, "Обрамить проёмы прямыми",
-                            "Добавляет прямые стержни по краям проёмов на обеих гранях стены. Для проёма от основания нижний стержень не создаётся."));
+                WallFields();
                 ZoneFieldsPanel();
                 JointFields();
             }
             Heading("Поперечные связи");
             var links = Toggle(pins, "П-связи промежуточных пар",
                 "Соединяет П-образными связями промежуточные пары основных стержней на противоположных гранях. Крайние пары пропускаются.");
+            if (cage) PinOptions(links);
+            else WallType(links, wallPin, "Тип П-связей", "Как горизонтальные");
             Field("pinEvery", "Интервал по X, пар", 2,
                 "Частота связей вдоль X, от 1 до 10. При 1 связь ставится на каждой промежуточной паре, при 2 — через одну, начиная с первой.", links);
             Field("pinRows", "Интервал по высоте, рядов", 2,
@@ -318,6 +317,7 @@ namespace KR.Rebar.UI.Vertical
             Layer(legend, cage ? "Tie" : "Cross", cage ? "Хомуты / скобы" : "Горизонтальные", "#128370");
             if (!cage && shape.Openings.Count > 0) Layer(legend, "Border", "Проёмы", "#BE6B13");
             if (!cage) Layer(legend, "Extra", "Зоны", "#7A4BC4");
+            if (!cage && shape.Contacts != null) Layer(legend, "Edge", "Торцы", "#925B10");
             if (!cage && (shape.StartReturn != null || shape.EndReturn != null))
                 Layer(legend, "Joint", "Г-узлы", "#A45118");
             if (shape.Incoming.Count != 0) Layer(legend, "Incoming", "Смежные", "#607288");
@@ -377,6 +377,7 @@ namespace KR.Rebar.UI.Vertical
             bend.Checked += delegate { turnPicker.Visibility = Visibility.Visible; };
             bend.Unchecked += delegate { turnChoice.SelectedIndex = 0; turnPicker.Visibility = Visibility.Collapsed; };
             row.Children.Add(turnPicker);
+            if (cage) ShiftOptions(row);
             assign.Content = "Назначить";
             reset.Content = "Сбросить все";
             reset.Margin = new Thickness(6, 0, 0, 0);
@@ -391,8 +392,16 @@ namespace KR.Rebar.UI.Vertical
                     edit.SelectAll();
                     return;
                 }
+                AxisShift shift;
+                try
+                {
+                    shift = SelectedShift();
+                    if (shift != null && n <= 0) throw new ArgumentException("Введите высоту индивидуального выпуска.");
+                }
+                catch (ArgumentException ex) { message.Text = ex.Message; message.Foreground = Brush("Danger"); return; }
                 foreach (string key in preview.Marked)
                 {
+                    if (shift == null) shifts.Remove(key); else shifts[key] = shift;
                     releases[key] = n;
                     if (n > 0 && bend.IsChecked == true && turnChoice.SelectedIndex > 0)
                         releaseTurns[key] = (ReleaseTurn)(turnChoice.SelectedIndex - 1);
@@ -401,7 +410,12 @@ namespace KR.Rebar.UI.Vertical
                 Queue();
             };
             edit.TextChanged += delegate { edit.ClearValue(Control.BorderBrushProperty); };
-            reset.Click += delegate { releases.Clear(); releaseTurns.Clear(); Queue(); };
+            reset.Click += delegate
+            {
+                if (releases.Count != 0 && MessageBox.Show(this, "Снять все индивидуальные выпуски, направления и смещения?",
+                    Title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                releases.Clear(); releaseTurns.Clear(); shifts.Clear(); Queue();
+            };
             row.Children.Add(assign);
             row.Children.Add(reset);
             preview.SelectionChanged += SelectionStatus;
@@ -448,11 +462,17 @@ namespace KR.Rebar.UI.Vertical
             if (!ready || loadingZone) return;
             timer.Stop();
             Current = null;
+            clearance.Text = riseInfo.Text = "";
+            preview.Gap = null;
+            proposedRise = null;
+            suggest.Visibility = Visibility.Collapsed;
             preview.Marked.Clear();
             SelectionStatus();
             apply.IsEnabled = false;
-            preview.Update(null, 0);
-            preview.Zones = null;
+            // Disable interaction while the previous revision is visible. Avoid flashing
+            // an empty view between consecutive keystrokes or zone drag events.
+            preview.IsHitTestVisible = false;
+            preview.Opacity = 0.62;
             message.Text = "Обновляю схему…";
             summary.Text = "";
             timer.Start();
@@ -462,14 +482,23 @@ namespace KR.Rebar.UI.Vertical
         {
             try
             {
+                preview.IsHitTestVisible = true;
+                preview.Opacity = 1;
+                preview.Zones = null;
+                preview.Frames = null;
                 foreach (var box in inputs.Values) box.ClearValue(Control.BorderBrushProperty);
                 var p = new VerticalSettings { Cage = cage, Cover = Number("cover"), Extension = Number("extension"),
                     Main = main.SelectedIndex < 0 ? null : barTypes[main.SelectedIndex],
                     Cross = cross.SelectedIndex < 0 ? null : barTypes[cross.SelectedIndex],
                     CrossStep = Number("cross"), Releases = releases, Pins = pins.IsChecked == true };
                 ReadBends(p);
+                RiseFeedback(p);
+                p.AxisShifts = shifts;
+                PinSymbolKey = null;
+                if (cage && p.Pins && pinMode.SelectedIndex > 0) PinSymbolKey = symbolKeys[(string)pinMode.SelectedItem];
                 if (p.Pins)
                 {
+                    if (cage) p.CagePin = DetailType(pinBar);
                     p.PinEvery = (int)Number("pinEvery", true);
                     p.PinRows = (int)Number("pinRows", true);
                     p.PinTail = Number("pinTail");
@@ -490,6 +519,7 @@ namespace KR.Rebar.UI.Vertical
                     p.MainStep = Number("main");
                     p.Border = border.IsChecked == true;
                     if (p.Border) p.BorderTail = Number("tail");
+                    ReadWallFields(p);
                     if (extra.IsChecked == true)
                     {
                         p.Zones = ReadZones();
@@ -497,19 +527,39 @@ namespace KR.Rebar.UI.Vertical
                         preview.ActiveZone = activeZone;
                     }
                 }
-                var paths = VerticalLayout.Build(shape, p);
+                var paths = BuildWithReleases(p);
                 if (paths.Count * hosts > VerticalLayout.Limit)
                     throw new ArgumentException("Более 3 000 стержней в группе. Сократите выбор или измените шаг.");
-                Current = paths;
+                var invalidGap = cage ? CheckCage(paths) : null;
+                preview.SymbolicPins = PinSymbolKey != null;
                 preview.Update(paths, p.Turn == ReleaseTurn.Straight ? 0 : p.ReceivingDepth);
+                if (invalidGap != null)
+                {
+                    message.Text = invalidGap;
+                    message.Foreground = Brush("Danger");
+                    summary.Text = "Проверьте просвет";
+                    apply.IsEnabled = false;
+                    Current = null;
+                    return;
+                }
+                Current = paths;
                 string[] groups = paths.GroupBy(b => b.Group).Select(g =>
                     (g.Key == "Main" ? (cage ? "Продольные" : "Вертикальные") : g.Key == "Tie" ? (p.Paired ? "Скобы" : "Хомуты") :
                     g.Key == "Cross" ? "Горизонтальные" : g.Key == "Extra" ? "Усиление" :
                     g.Key == "JointStart" ? "Г слева" : g.Key == "JointEnd" ? "Г справа" :
+                    g.Key == "EdgeLeft" ? "П слева" : g.Key == "EdgeRight" ? "П справа" :
                     g.Key == "Pin" ? "П-связи" : "Обрамление") + " " + g.Count()).ToArray();
                 summary.Text = string.Join("   ·   ", groups) + "   ·   Всего " + (hosts > 1 ? paths.Count + " × " + hosts + " = " : "") + paths.Count * hosts;
+                if (!cage) summary.Text += "   ·   Элементов Revit " + (GroupWallRows ? WallRows.Pack(shape, paths).Count : paths.Count) * hosts;
                 if (p.Turn != ReleaseTurn.Straight)
                     summary.Text += "   ·   Г-выпусков " + (paths.Count(b => b.Group == "Main" && b.Points.Count == 3) * hosts);
+                if (PinSymbolKey != null)
+                {
+                    int count = paths.Count(b => b.Group == "Pin");
+                    summary.Text = string.Format("Стержней {0}   ·   Условных П-связей {1}   ·   Семейств {2}",
+                        (paths.Count - count) * hosts, count * hosts, hosts);
+                }
+                if (shifts.Count != 0) summary.Text += "   ·   Смещено осей " + shifts.Count;
                 apply.IsEnabled = string.IsNullOrEmpty(blocked);
                 message.Foreground = Brush(apply.IsEnabled ? "Muted" : "Danger");
                 message.Text = !apply.IsEnabled ? blocked :

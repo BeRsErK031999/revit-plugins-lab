@@ -18,8 +18,30 @@ namespace KR.Rebar.Slabs.IsoFields
         }
         public static IReadOnlyList<IsoFace> Compare(IReadOnlyList<IsoFace> faces,Stream input,CancellationToken cancel)
         {
-            var rows=new Dictionary<int,Result>(faces.Count);
-            foreach(var face in faces)rows.Add(face.Id,new Result());
+            Check(faces.Count,Each(faces),input,cancel);
+            var output=new List<IsoFace>(faces.Count);
+            foreach(var face in faces)
+            {
+                cancel.ThrowIfCancellationRequested();
+                output.Add(face.AxisAligned?new IsoFace(face.Id,face.Z,face.X,face.Y,face.TopX,
+                    face.TopY,face.BottomX,face.BottomY,true):face);
+            }
+            return output.AsReadOnly();
+        }
+        internal struct Values
+        {
+            internal int Id;
+            internal double AS1,AS2,AS3,AS4;
+        }
+        static IEnumerable<Values> Each(IReadOnlyList<IsoFace> faces)
+        {
+            foreach(var face in faces)
+                yield return new Values{Id=face.Id,AS1=face.BottomX,AS2=face.TopX,AS3=face.BottomY,AS4=face.TopY};
+        }
+        internal static void Check(int count,IEnumerable<Values> values,Stream input,CancellationToken cancel)
+        {
+            var rows=new Dictionary<int,Result>(count);
+            foreach(var face in values)rows.Add(face.Id,new Result());
             using(var reader=new StreamReader(input,Encoding.GetEncoding(1251),true,65536,true))
             {
                 if(reader.ReadLine()!=Header)
@@ -49,20 +71,16 @@ namespace KR.Rebar.Slabs.IsoFields
                     }
                 }
             }
-            var output=new List<IsoFace>(faces.Count);
-            foreach(var face in faces)
+            foreach(var face in values)
             {
                 cancel.ThrowIfCancellationRequested();
                 var row=rows[face.Id];
                 if(row.Rows!=2)throw new InvalidDataException("Для КЭ "+face.Id+" нужны обе строки отчёта ЛИРА.");
                 var a=row.Envelope;
-                if(!Matches(face.BottomX,a[0]) || !Matches(face.TopX,a[1]) ||
-                   !Matches(face.BottomY,a[2]) || !Matches(face.TopY,a[3]))
+                if(!Matches(face.AS1,a[0]) || !Matches(face.AS2,a[1]) ||
+                   !Matches(face.AS3,a[2]) || !Matches(face.AS4,a[3]))
                     throw new InvalidDataException("Не совпадают As у КЭ "+face.Id+". Проверьте проект и вариант расчёта.");
-                output.Add(face.AxisAligned?new IsoFace(face.Id,face.Z,face.X,face.Y,face.TopX,
-                    face.TopY,face.BottomX,face.BottomY,true):face);
             }
-            return output.AsReadOnly();
         }
         static bool Matches(double asp,double table){return Math.Abs(asp-table)<=0.00501;}
     }

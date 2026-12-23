@@ -51,7 +51,7 @@ namespace KR.Rebar.Revit2024.IsoFields
             }
         }
 
-        private sealed class Reader
+        internal sealed class Reader
         {
             readonly Floor floor;
             readonly SlabSnapshot slab;

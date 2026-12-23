@@ -8,6 +8,9 @@ namespace KR.Rebar.Slabs
     internal sealed class LayoutError : Exception
     {
         public readonly string Field;
+        public BarPath First, Second;
+        public PointMm? Location;
+        public int Opening=-1, Other=-1,OutlineEdge=-1;
         public LayoutError(string field, string reason) : base(reason) { Field = field; }
     }
 
@@ -93,8 +96,8 @@ namespace KR.Rebar.Slabs
             CheckDistance(grid.First, field + ".First", label + ". Отступ первой оси", true);
             if (grid.First + Epsilon < min)
                 throw new LayoutError(field + ".First",
-                    label + ". Отступ первой оси должен учитывать боковой защитный слой и радиус (" +
-                    min.ToString("0.###") + " мм).");
+                    label + ". До первой оси " + grid.First.ToString("0.###") + " мм. Нужен боковой слой + радиус, минимум " +
+                    min.ToString("0.###") + " мм. Ноль на плане — начало координат.");
             int count = GridLayout.Count(grid.First, width - min, grid.Step);
             if (count <= 0)
                 throw new LayoutError(field + ".First",

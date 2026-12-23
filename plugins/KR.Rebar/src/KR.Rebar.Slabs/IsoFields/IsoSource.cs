@@ -29,7 +29,7 @@ namespace KR.Rebar.Slabs.IsoFields
             if(z.Length>4096)throw new InvalidDataException("Слишком много отметок. Проверьте горизонтальность пластин.");
             Levels=Array.AsReadOnly(z);
         }
-        private static string Digest(Stream input,CancellationToken cancel)
+        internal static string Digest(Stream input,CancellationToken cancel)
         {
             if(input.Length==0 || input.Length>MaxBytes)throw new InvalidDataException("Файл пуст или больше 256 МБ.");
             using(var h=SHA256.Create())
@@ -53,6 +53,7 @@ namespace KR.Rebar.Slabs.IsoFields
                 throw new InvalidDataException("Выберите результаты армирования ASP или таблицу As в CSV/TSV.");
             using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
             {
+                if(ext!=".asp")IsoInput.RequireHeader(f,false,token);
                 string hash=Digest(f,token);
                 return new IsoSource(path,hash,ext==".asp" ? AspReader.Read(f,token) : IsoCsv.Read(f,token),ext==".asp");
             }
@@ -61,23 +62,26 @@ namespace KR.Rebar.Slabs.IsoFields
         {
             if(!Native)throw new InvalidOperationException("Сверка отчёта доступна для ASP.");
             path=Path.GetFullPath(path);
-            using(var lease=LockUnchanged())
             using(var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
             {
-                string hash=Digest(input,token);
-                var data=AspTable.Compare(Faces,input,token);
-                return new IsoSource(FileName,Hash,data,true,path,hash);
+                IsoInput.RequireHeader(input,true,token);
+                using(var lease=Lease(FileName,Hash,token))
+                {
+                    string hash=Digest(input,token);
+                    var data=AspTable.Compare(Faces,input,token);
+                    return new IsoSource(FileName,Hash,data,true,path,hash);
+                }
             }
         }
         public Stream LockUnchanged(){return Lease(FileName,Hash);}
         public Stream LockTable(){return TableName==null?null:Lease(TableName,TableHash);}
         // Keep these leases through commit. A same-size edit with a preserved date must be detected.
-        static Stream Lease(string path,string hash)
+        internal static Stream Lease(string path,string hash,CancellationToken token=default(CancellationToken))
         {
             var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
             try
             {
-                if(Digest(f,CancellationToken.None)!=hash)
+                if(Digest(f,token)!=hash)
                     throw new InvalidOperationException("Выгрузка изменилась после просмотра. Загрузите файл заново.");
                 return f;
             }

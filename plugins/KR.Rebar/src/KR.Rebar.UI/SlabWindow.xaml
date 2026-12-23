@@ -16,6 +16,8 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <DockPanel Margin="0,0,0,14">
+                <Button Name="ReloadHost" DockPanel.Dock="Right" Margin="8,0,0,0" VerticalAlignment="Center"
+                        Visibility="Collapsed" Content="Перечитать плиту" ToolTip="Сверить проёмы с моделью и перенести однозначные назначения"/>
                 <StackPanel x:Name="Profiles" Orientation="Horizontal" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center">
                     <Button Name="LoadProfile" ToolTip="Загрузить сохранённые настройки из XML (Ctrl+O)">
                         <StackPanel Orientation="Horizontal">
@@ -74,6 +76,8 @@
                         <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="14,8">
                             <DockPanel>
                                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="4,0,0,0">
+                                    <Button x:Name="LocateIssue" Visibility="Collapsed" Content="К ошибке" Margin="0,0,6,0"
+                                            ToolTip="Приблизить место конфликта на плане"/>
                                     <Button x:Name="ZoomOut" Style="{StaticResource Square}" ToolTip="Уменьшить план" AutomationProperties.Name="Уменьшить">
                                         <Path Style="{StaticResource Glyph}" Margin="0" Data="M3 9 H15"/>
                                     </Button>

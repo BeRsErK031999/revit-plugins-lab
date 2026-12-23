@@ -85,7 +85,10 @@ namespace KR.Rebar.Slabs
             {
                 // Inspect only the stable bar identifiers, never the translated
                 // explanation. Unrecognised identifiers cannot authorise an edit.
-                foreach(var key in reason.Split(' '))
+                var diagnostic=plan.Diagnostic;
+                var ids=diagnostic!=null && diagnostic.First!=null && diagnostic.Second!=null
+                    ?new[]{diagnostic.First.Key,diagnostic.Second.Key}:reason.Split(' ');
+                foreach(var key in ids)
                 {
                     if(key.StartsWith("Edge:",StringComparison.Ordinal))edge=true;
                     if(key.StartsWith("Frame:",StringComparison.Ordinal) && Free(slab,input,key))frame=true;
@@ -119,11 +122,11 @@ namespace KR.Rebar.Slabs
                 var next=a==null || (b!=null && b.Delta<a.Delta)?b:a;
                 var f=next.Edge?input.Perimeter:input.Frame;
                 double value=next.Take();
-                var adjusted=new FrameSpec(f.Mode,f.Type,f.Offset,f.Extension,f.Step,value,f.Sides.ToArray(),f.FollowMesh);
+                var adjusted=new FrameSpec(f.Mode,f.Type,f.Offset,f.Extension,f.Step,value,f.Sides.ToArray(),f.FollowMesh,f.AllowSkew);
                 var settings=new SlabSettings(input.TopX,input.TopY,input.BottomX,input.BottomY,
                     input.TopCover,input.BottomCover,input.SideCover,input.TopXOuter,input.BottomXOuter,
                     input.LayerGap,input.OpeningCover,next.Edge?input.Frame:adjusted,input.EndCover,
-                    next.Edge?adjusted:input.Perimeter,input.GroupBars,fixedFrames);
+                    next.Edge?adjusted:input.Perimeter,input.GroupBars,fixedFrames,input.OpeningRules);
                 var trial=SlabEngine.Build(slab,settings,cancel);
                 cancel.ThrowIfCancellationRequested();
                 if(trial.IsValid)return new OffsetSuggestion(next.Edge,next.Before,value);

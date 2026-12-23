@@ -80,7 +80,9 @@ namespace KR.Rebar.UI
 
         public static void Save(string path, IDictionary<string,string> values)
         {
-            var root = new XElement("KR.Rebar",new XAttribute("version","1"));
+            // Older clients must refuse layouts with per-side row counts or
+            // pier constraints rather than silently dropping those choices.
+            var root = new XElement("KR.Rebar",new XAttribute("version","2"));
             foreach (var item in values.OrderBy(x => x.Key,StringComparer.Ordinal))
                 root.Add(new XElement("field",new XAttribute("name",item.Key),item.Value ?? ""));
             new XDocument(root).Save(path);
@@ -92,7 +94,8 @@ namespace KR.Rebar.UI
             using(var reader=XmlReader.Create(path,options))
             {
                 var root = XDocument.Load(reader).Root;
-                if(root==null || root.Name!="KR.Rebar" || (string)root.Attribute("version")!="1")
+                if(root==null || root.Name!="KR.Rebar" ||
+                   ((string)root.Attribute("version")!="1" && (string)root.Attribute("version")!="2"))
                     throw new InvalidDataException("Проверьте версию и формат профиля KR.Rebar.");
                 return root.Elements("field").ToDictionary(e=>(string)e.Attribute("name"),e=>e.Value,StringComparer.Ordinal);
             }

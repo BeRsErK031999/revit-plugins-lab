@@ -19,6 +19,13 @@ namespace KR.Rebar.UI.IsoFields
         public static void Write(Stream stream,IReadOnlyList<IsoFace> faces,IsoScale scale,int opacity,bool labels,
             IProgress<int> progress,CancellationToken cancel)
         {
+            WriteAll(stream,faces,Enumerable.Repeat(scale,4).ToArray(),opacity,labels,progress,cancel);
+        }
+        public static void WriteAll(Stream stream,IReadOnlyList<IsoFace> faces,IsoScale[] scales,int opacity,bool labels,
+            IProgress<int> progress,CancellationToken cancel)
+        {
+            if(scales==null || scales.Length!=4 || scales.Any(s=>s==null))
+                throw new InvalidDataException("Нужны шкалы четырёх направлений.");
             cancel.ThrowIfCancellationRequested();
             var groups=faces.GroupBy(f=>f.Z).OrderBy(g=>g.Key).ToArray();
             if(groups.Length==0 || groups.Length>4096)throw new InvalidDataException("Проверьте отметки выгрузки.");
@@ -34,6 +41,7 @@ namespace KR.Rebar.UI.IsoFields
                     var b=map.Slab;
                     for(int layer=0;layer<Names.Length;layer++)
                     {
+                        var scale=scales[layer];
                         if(i==0)
                         {
                             using(var output=zip.CreateEntry("All_"+Names[layer]+".dxf",CompressionLevel.Fastest).Open())

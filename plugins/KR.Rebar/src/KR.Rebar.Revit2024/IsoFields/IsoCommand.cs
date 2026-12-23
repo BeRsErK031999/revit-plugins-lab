@@ -69,6 +69,19 @@ namespace KR.Rebar.Revit2024.IsoFields
                 string blocked=state.BlockReason;
                 if(doc.IsReadOnly || doc.IsModifiable)blocked=unavailable="Изменение модели сейчас недоступно.";
                 var dialog=new IsoWindow(snapshot,SlabReader.Types(doc),covers,blocked,angle,scale,unavailable,existing);
+                // This callback runs only on explicit request, synchronously inside
+                // the modal external command. No API object is passed to the worker.
+                if(state.OwnedCount>0 && string.IsNullOrEmpty(blocked))
+                    dialog.EnableBackground(delegate
+                    {
+                        if(!floor.IsValidObject || floor.VersionGuid!=version || floor.UniqueId!=state.HostKey ||
+                           !ui.Document.Equals(doc))
+                            throw new InvalidOperationException("Плита изменилась. Выберите её заново.");
+                        var now=RebarWriter.Inspect(floor);
+                        if(!string.IsNullOrEmpty(now.BlockReason) || now.Fingerprint!=state.Fingerprint)
+                            throw new InvalidOperationException("Арматура изменилась. Проверьте раскладку заново.");
+                        return IsoBackground.Read(snapshot,new AuditCommand.Reader(floor,snapshot).Read());
+                    });
                 new WindowInteropHelper(dialog).Owner=app.MainWindowHandle;
                 if(dialog.ShowDialog()!=true)return Result.Cancelled;
                 if(!floor.IsValidObject || floor.VersionGuid!=version || viewId!=doc.ActiveView.Id ||

@@ -85,7 +85,7 @@ namespace KR.Rebar.Slabs.IsoFields
                 z.Layer = "KR_AS_" + field + "_Z" + z.Z.ToString("0.###", Inv) + "_" + (i + 1).ToString("D3", Inv) +
                     (z.Unverified ? "_UNVERIFIED" : "");
             }
-            var dxf = new Drawing(writer);
+            var dxf = new Drawing(writer,scale);
             dxf.Begin(ordered, faces.Count, token);
             foreach (var face in faces)
             {
@@ -106,6 +106,111 @@ namespace KR.Rebar.Slabs.IsoFields
             dxf.End();
         }
 
+        // Separate selected-plan export. Match the raster's geometric mask and
+        // its bin order, including overlapping cells and the grey exclusions.
+        public static void WritePlan(TextWriter writer,IsoMap map,int layer,IsoScale scale,CancellationToken cancel)
+        {
+            if(map==null || map.Slab.Key=="LIRA:All")
+                throw new InvalidDataException("Для подрезки DXF нужна привязка к плите.");
+            var slab=map.Slab;
+            var faces=new List<IsoFace>();
+            double z=map.Registration.Z;
+            var windows=slab.Openings.Select(h=>new[]{new RectMm(0,0,h.X0,slab.Width),
+                new RectMm(h.X1,0,slab.Length,slab.Width),new RectMm(h.X0,0,h.X1,h.Y0),
+                new RectMm(h.X0,h.Y1,h.X1,slab.Width)}).ToArray();
+            long work=0;
+            foreach(var patch in map.Patches.OrderBy(p=>p.AxisAligned?scale.Bin(p.Cell.Value(layer)):7))
+            {
+                cancel.ThrowIfCancellationRequested();
+                var c=patch.Cell;
+                var polygons=new List<PointMm[]> {patch.Vertices};
+                for(int i=0;i<windows.Length && polygons.Count!=0;i++)
+                {
+                    var h=slab.Openings[i];
+                    if(h.X0>=c.X1 || h.X1<=c.X0 || h.Y0>=c.Y1 || h.Y1<=c.Y0)continue;
+                    var next=new List<PointMm[]>();
+                    foreach(var polygon in polygons)
+                    {
+                        if(++work>2000000)throw new InvalidDataException("Слишком много фрагментов после подрезки. Разделите выгрузку.");
+                        cancel.ThrowIfCancellationRequested();
+                        if(polygon.All(p=>p.X<=h.X0) || polygon.All(p=>p.X>=h.X1) ||
+                           polygon.All(p=>p.Y<=h.Y0) || polygon.All(p=>p.Y>=h.Y1)){next.Add(polygon);continue;}
+                        foreach(var region in windows[i])
+                        {
+                            var piece=IsoMap.Clip(polygon,region);
+                            if(piece.Length>=3)next.Add(piece);
+                        }
+                    }
+                    polygons=next;
+                }
+                foreach(var vertices in polygons)
+                    for(int i=2;i<vertices.Length;i++)
+                    {
+                        var a=vertices[0];var b=vertices[i-1];var v=vertices[i];
+                        if(IsoMap.Cross(a,b,v)<=1e-8)continue;
+                        if(faces.Count>=IsoSource.Limit)throw new InvalidDataException("Для DXF плиты превышен лимит фрагментов.");
+                        faces.Add(new IsoFace(patch.Id,z,new[]{a.X,b.X,v.X},new[]{a.Y,b.Y,v.Y},
+                            c.TopX,c.TopY,c.BottomX,c.BottomY,map.Unverified==map.Rotated,patch.AxisAligned));
+                    }
+            }
+            Write(writer,faces,slab,new IsoRegistration(0,0,z,0),layer,scale,cancel);
+        }
+
+        // 3DFACE uses WCS vertices in perimeter order. Unlike SOLID, this
+        // preserves vertical planes and normals without an OCS conversion.
+        public static void WriteWalls(TextWriter writer,IsoWalls source,double low,double high,int direction,
+            WallFace side,IsoScale scale,SlabSnapshot slab,IsoRegistration transform,CancellationToken cancel)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if((slab==null)!=(transform==null))throw new InvalidDataException("Проверьте привязку стен.");
+            var panels=source.Floor(low,high);
+            string field="WALL_"+(direction==0?"X1":"Y1")+"_"+side.ToString().ToUpperInvariant();
+            var bounds=new Level(slab==null?low:slab.Origin.Z+slab.Thickness+(low-transform.Z))
+            {
+                Layer="KR_VIEW_"+field+(source.Verified?"":"_UNVERIFIED")+(source.Skipped>0?"_PARTIAL":""),
+                Unverified=!source.Verified
+            };
+            double upper=double.MinValue;
+            var points=new PointMm[4];
+            foreach(var face in panels)
+            {
+                cancel.ThrowIfCancellationRequested();
+                bounds.Peak=Math.Max(bounds.Peak,face.Value(direction,side));
+                PlaceWall(face,side,slab,transform,points);
+                foreach(var p in points)
+                {
+                    bounds.Left=Math.Min(bounds.Left,p.X);bounds.Right=Math.Max(bounds.Right,p.X);
+                    bounds.Bottom=Math.Min(bounds.Bottom,p.Y);bounds.Top=Math.Max(bounds.Top,p.Y);
+                    upper=Math.Max(upper,p.Z);
+                }
+            }
+            var drawing=new Drawing(writer,scale);
+            drawing.Begin(new[]{bounds},panels.Length,cancel,upper);
+            foreach(var face in panels)
+            {
+                cancel.ThrowIfCancellationRequested();
+                PlaceWall(face,side,slab,transform,points);
+                drawing.Wall(bounds,scale.Bin(face.Value(direction,side)),points);
+            }
+            drawing.Legend(bounds,field,scale);
+            drawing.Note(bounds,"LOCAL AXES / VIEW ONLY / SKIPPED: "+source.Skipped.ToString(Inv));
+            cancel.ThrowIfCancellationRequested();
+            drawing.End();
+        }
+        static void PlaceWall(IsoWallPanel panel,WallFace side,SlabSnapshot slab,IsoRegistration transform,PointMm[] points)
+        {
+            for(int i=0;i<4;i++)
+            {
+                var p=panel.Point(Math.Min(i,panel.Nodes.Count-1),side);
+                if(slab!=null)
+                {
+                    var q=transform.Local(p.X,p.Y,p.Z);
+                    p=slab.ToWorld(new PointMm(q.X,q.Y,q.Z+slab.Thickness));
+                }
+                points[i]=p;
+            }
+        }
+
         private static void Project(IsoFace face, SlabSnapshot slab, IsoRegistration transform, PointMm[] points)
         {
             for (int i = 0; i < face.X.Length; ++i)
@@ -120,7 +225,8 @@ namespace KR.Rebar.Slabs.IsoFields
             private int handle = 1;
             private string model;
 
-            internal Drawing(TextWriter output) { writer = output; }
+            private readonly IsoScale palette;
+            internal Drawing(TextWriter output,IsoScale scale) { writer = output; palette=scale; }
 
             private void Pair(int code, string value)
             {
@@ -173,7 +279,7 @@ namespace KR.Rebar.Slabs.IsoFields
                 Pair(0, "ENDBLK"); Identity(id); Pair(100, "AcDbEntity"); Pair(8, "0"); Pair(100, "AcDbBlockEnd");
             }
 
-            internal void Begin(Level[] levels, int count, CancellationToken token)
+            internal void Begin(Level[] levels, int count, CancellationToken token,double? maxZ=null)
             {
                 double left = levels.Min(z => z.Left), right = levels.Max(z => z.Right + 62 * z.Size);
                 double bottom = levels.Min(z => Math.Min(z.Bottom, z.Top - 27 * z.Size)), top = levels.Max(z => z.Top);
@@ -185,7 +291,7 @@ namespace KR.Rebar.Slabs.IsoFields
                 Pair(9, "$FILLMODE"); Pair(70, "1");
                 Pair(9, "$INSBASE"); Point(0, 0, 0, 0);
                 Pair(9, "$EXTMIN"); Point(0, left, bottom, levels[0].Z);
-                Pair(9, "$EXTMAX"); Point(0, right, top, levels[levels.Length - 1].Z);
+                Pair(9, "$EXTMAX"); Point(0, right, top, maxZ??levels[levels.Length - 1].Z);
                 Close();
                 Section("CLASSES"); Close();
                 Section("TABLES");
@@ -238,11 +344,22 @@ namespace KR.Rebar.Slabs.IsoFields
             {
                 Pair(0, "SOLID"); Identity(model); Pair(100, "AcDbEntity"); Pair(8, z.Layer);
                 Pair(62, (bin < 0 ? 8 : Aci[bin]).ToString(Inv));
-                Pair(420, (bin < 0 ? IsoScale.RotatedColor : IsoScale.Colors[bin]).ToString(Inv));
+                Pair(420, (bin < 0 ? IsoScale.RotatedColor : palette.Palette[bin]).ToString(Inv));
                 Pair(100, "AcDbTrace");
                 Point(0, a.X, a.Y, z.Z); Point(1, b.X, b.Y, z.Z);
                 Point(2, c.X, c.Y, z.Z); Point(3, d.X, d.Y, z.Z);
             }
+
+            internal void Wall(Level z,int bin,PointMm[] p)
+            {
+                Pair(0,"3DFACE");Identity(model);Pair(100,"AcDbEntity");Pair(8,z.Layer);
+                Pair(62,Aci[bin].ToString(Inv));Pair(420,palette.Palette[bin].ToString(Inv));
+                Pair(100,"AcDbFace");
+                for(int i=0;i<4;i++)Point(i,p[i].X,p[i].Y,p[i].Z);
+                Pair(70,"0"); // keep boundaries visible in wireframe viewers
+            }
+            internal void Note(Level z,string text)
+            {Text(z,z.Right+4*z.Size,z.Top-26*z.Size,z.Size,text);}
 
             private void Text(Level z, double x, double y, double h, string label)
             {
@@ -265,9 +382,9 @@ namespace KR.Rebar.Slabs.IsoFields
                     double v = y - (9.5 + 2.35 * i) * h;
                     Solid(z, i, new PointMm(x, v, z.Z), new PointMm(x + 4 * h, v, z.Z),
                         new PointMm(x, v + 1.35 * h, z.Z), new PointMm(x + 4 * h, v + 1.35 * h, z.Z));
-                    string range = i == limits.Length ? "> " + limits[i - 1].ToString("R", Inv) :
-                        (i == 0 ? "[0" : "(" + limits[i - 1].ToString("R", Inv)) +
-                        ", " + limits[i].ToString("R", Inv) + "]";
+                    string range = i == limits.Length ? "> " + scale.Caption(i-1,Inv) :
+                        (i == 0 ? "[0" : "(" + scale.Caption(i-1,Inv)) +
+                        ", " + scale.Caption(i,Inv) + "]";
                     Text(z, x + 5.5 * h, v + 0.15 * h, h, range);
                 }
             }

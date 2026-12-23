@@ -83,6 +83,8 @@ try {
         'docs/isofields.md' = 'docs\isofields.md'
         'examples/As-5400x3800.csv' = 'examples\As-5400x3800.csv'
         'examples/As-local-6000x4000.csv' = 'examples\As-local-6000x4000.csv'
+        'examples/As-demo.asp' = 'examples\As-demo.asp'
+        'examples/As-demo-report.csv' = 'examples\As-demo-report.csv'
         'docs/reference.md' = 'docs\reference.md'
         'docs/third-party.md' = 'docs\third-party.md'
         'payload/KR.Rebar.Pdf.exe' = $pdf

@@ -75,9 +75,9 @@ namespace KR.Rebar.Slabs.IsoFields
         {return (b.X-a.X)*(p.Y-a.Y)-(b.Y-a.Y)*(p.X-a.X);}
         private static double Snap(double x,double limit)
         {return Math.Abs(x)<Epsilon?0:Math.Abs(x-limit)<Epsilon?limit:x;}
-        private static double Delta(PointMm p,int side,SlabSnapshot s)
-        {return side==0?p.X:side==1?s.Length-p.X:side==2?p.Y:s.Width-p.Y;}
-        private static PointMm[] Clip(PointMm[] p,SlabSnapshot s)
+        private static double Delta(PointMm p,int side,RectMm r)
+        {return side==0?p.X-r.X0:side==1?r.X1-p.X:side==2?p.Y-r.Y0:r.Y1-p.Y;}
+        internal static PointMm[] Clip(PointMm[] p,RectMm s)
         {
             for(int side=0;side<4 && p.Length>=3;side++)
             {
@@ -92,7 +92,8 @@ namespace KR.Rebar.Slabs.IsoFields
                     if((da<0 && db>0)||(da>0 && db<0))
                     {
                         double u=da/(da-db);
-                        list.Add(new PointMm(Snap(a.X+(b.X-a.X)*u,s.Length),Snap(a.Y+(b.Y-a.Y)*u,s.Width),0));
+                        list.Add(new PointMm(s.X0+Snap(a.X+(b.X-a.X)*u-s.X0,s.X1-s.X0),
+                            s.Y0+Snap(a.Y+(b.Y-a.Y)*u-s.Y0,s.Y1-s.Y0),0));
                     }
                     if(db>=0)list.Add(b);
                     a=b;da=db;
@@ -106,6 +107,15 @@ namespace KR.Rebar.Slabs.IsoFields
             double area=0;
             for(int i=2;i<p.Length;i++)area+=Cross(p[0],p[i-1],p[i]);
             return area/2;
+        }
+        internal static double ConcreteArea(IsoPatch p,SlabSnapshot slab)
+        {
+            double result=p.Area;
+            var c=p.Cell;
+            foreach(var h in slab.Openings)
+                if(h.X0<c.X1 && h.X1>c.X0 && h.Y0<c.Y1 && h.Y1>c.Y0)
+                    result-=Area(Clip(p.Vertices,h));
+            return Math.Max(0,result);
         }
         private static bool Hole(RectMm h,double l,double b,double r,double t)
         {return l>=h.X0-Epsilon && b>=h.Y0-Epsilon && r<=h.X1+Epsilon && t<=h.Y1+Epsilon;}
@@ -192,7 +202,7 @@ namespace KR.Rebar.Slabs.IsoFields
                 for(int k=0;k<v.Length;k++)
                     if(Cross(v[k],v[(k+1)%v.Length],v[(k+2)%v.Length])<=0)
                         throw new InvalidDataException("Невыпуклый или вырожденный элемент "+f.Id+". Проверьте порядок узлов.");
-                var poly=Clip(v,s);
+                var poly=Clip(v,s.Contours[0]);
                 double area=Area(poly);
                 if(poly.Length<3 || area<=1e-8)continue;
                 double l=poly.Min(p=>p.X), b=poly.Min(p=>p.Y), r=poly.Max(p=>p.X), u=poly.Max(p=>p.Y);
@@ -206,9 +216,12 @@ namespace KR.Rebar.Slabs.IsoFields
             }
             if(patches.Count==0)throw new InvalidDataException("На выбранной отметке поле не пересекает плиту. Проверьте начало осей и единицы.");
             int rotated=patches.Count(p=>!p.AxisAligned);
-            string reason=rotated>0?"Серым отмечены КЭ с повёрнутыми осями ("+rotated+"). Для подбора нужны As в общих осях.":
-                unverified>0?"Сверьте четыре значения As из таблицы ЛИРА для подбора сеток.":
-                s.Key!="LIRA:All" && slopes && !Conforming(s,patches,cancel)?"У сетки со скосами есть несогласованные грани или разрывы. Проверьте исходные элементы.":"";
+            var problems=new List<string>();
+            if(rotated>0)problems.Add("Повёрнутые оси у "+rotated+" КЭ. Нужны As в общих осях.");
+            if(unverified>rotated)problems.Add("ASP без сверки. Проверьте четыре As по отчёту ЛИРА.");
+            if(s.Key!="LIRA:All" && slopes && !Conforming(s,patches,cancel))
+                problems.Add("У сетки со скосами есть несогласованные грани или разрывы. Проверьте исходные элементы.");
+            string reason=string.Join(" ",problems);
             return new IsoMap(s,t,patches,unverified,slopes,reason);
         }
 

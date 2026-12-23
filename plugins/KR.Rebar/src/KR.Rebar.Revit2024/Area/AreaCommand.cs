@@ -32,11 +32,23 @@ namespace KR.Rebar.Revit2024.Area
                     throw new InvalidOperationException("Откройте редактируемый проект с несущей плитой.");
                 if (App.Active != null || AtomicUpdate.IsPending)
                     throw new InvalidOperationException("Завершите редактирование отдельных стержней и закройте окно плиты.");
+                var doc = ui.Document;
+                var types = SlabReader.Types(doc);
+                var systems = new List<AreaChoice>();
+                using (var collector = new FilteredElementCollector(doc))
+                {
+                    foreach (AreaReinforcementType type in collector.OfClass(typeof(AreaReinforcementType)).WhereElementIsElementType())
+                        systems.Add(new AreaChoice(((Element)type).Name, type.UniqueId));
+                }
+                if (types.Count == 0 || systems.Count == 0)
+                    throw new InvalidOperationException("Перед выбором плиты загрузите в проект " +
+                        (types.Count == 0 && systems.Count == 0 ? "тип стержня и тип системы армирования по площади." :
+                        types.Count == 0 ? "тип арматурного стержня (RebarBarType)." :
+                        "тип системы армирования по площади (AreaReinforcementType). Для отдельных стержней откройте «Плиты»."));
                 var selection = ui.Selection.GetElementIds();
                 if (selection.Count > 1) throw new InvalidOperationException("Выберите только одну плиту.");
                 var id = selection.Count == 1 ? selection.First() :
                     ui.Selection.PickObject(ObjectType.Element, new Filter(), "Выберите плиту без армирования").ElementId;
-                var doc = ui.Document;
                 var floor = doc.GetElement(id) as Floor;
                 var slab = SlabReader.Read(floor);
                 if (!slab.IsRectangular)
@@ -46,15 +58,6 @@ namespace KR.Rebar.Revit2024.Area
                 if (raw.Any(c => !c.HasValue || !(c.Value >= 0)))
                     throw new InvalidOperationException("Уточните единые защитные слои верхней, нижней и боковых граней плиты.");
                 var cover = raw.Select(c => c.Value).ToArray();
-                var types = SlabReader.Types(doc);
-                var systems = new List<AreaChoice>();
-                using (var collector = new FilteredElementCollector(doc))
-                {
-                    foreach (AreaReinforcementType type in collector.OfClass(typeof(AreaReinforcementType)).WhereElementIsElementType())
-                        systems.Add(new AreaChoice(((Element)type).Name, type.UniqueId));
-                }
-                if (types.Count == 0 || systems.Count == 0)
-                    throw new InvalidOperationException("В проекте нужны типы арматурных стержней и тип армирования по площади.");
                 systems.Sort((x, y) => string.Compare(x.Name, y.Name, StringComparison.CurrentCulture));
                 AreaRequest request = null;
                 AreaLayout approved = null;

@@ -33,6 +33,7 @@ namespace KR.Rebar.UI.Vertical
             var reminder = Text("Выпуск задаёт высоту до оси полки. Сверьте край плиты, проёмы и арматуру в модели.", "Muted", 12);
             reminder.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(reminder);
+            RiseOptions(panel);
         }
 
         void JointFields()
@@ -49,6 +50,7 @@ namespace KR.Rebar.UI.Vertical
             var panel = new StackPanel { Visibility = Visibility.Collapsed };
             JointToggle(start, shape.StartReturn, "Слева", panel);
             JointToggle(end, shape.EndReturn, "Справа", panel);
+            WallType(panel, wallCorner, "Тип Г-узла", "Как горизонтальные");
             Field("jointAlong", "Вдоль выбранной", 300,
                 "Продолжение горизонтальной полки от внутреннего края угла вдоль выбранной стены, мм. Проверьте заход за границу узла по проекту.", panel);
             Field("jointInto", "В смежную стену", 300,
@@ -97,6 +99,7 @@ namespace KR.Rebar.UI.Vertical
         // Omit dormant options so a plain scheme remains readable by older versions.
         bool SaveField(string key)
         {
+            if (key == "minimumGap" || key == "axisOffset" || key == "axisRise") return false;
             if (BendKeys.Contains(key)) return bend.IsChecked == true;
             if (JointKeys.Contains(key)) return start.IsChecked == true || end.IsChecked == true;
             return true;
