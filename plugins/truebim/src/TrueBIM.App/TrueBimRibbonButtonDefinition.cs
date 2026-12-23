@@ -1,4 +1,5 @@
 using TrueBIM.App.Commands;
+using TrueBIM.App.Modules.BimTools.LinkedElementId;
 using TrueBIM.App.UI;
 
 namespace TrueBIM.App;
@@ -279,6 +280,14 @@ public static class TrueBimRibbon
             "Выберите способ размещения и рабочий набор. Существующие связи сохраняются, результат показывается по каждому файлу."),
         new(
             BimCoordinationPanelName,
+            "TrueBIM_LinkedElementId",
+            LinkedElementIdWindow.Caption,
+            $"{CommandNamespace}.{nameof(LinkedElementIdCommand)}",
+            TrueBimIcon.SelectionBox,
+            "Показывает ID выбранного элемента в RVT-связи.",
+            "Выберите один элемент в связанной модели. Нажмите «Копировать», чтобы поместить в буфер обмена только число."),
+        new(
+            BimCoordinationPanelName,
             "TrueBIM_ClashReport",
             "Отчёт\nколлизий",
             $"{CommandNamespace}.{nameof(ClashReportCommand)}",
@@ -455,7 +464,8 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_ColorByParameter", beginsGroup: true),
                 MenuItem("TrueBIM_ParameterAudit"),
                 MenuItem("TrueBIM_ClashReport"),
-                MenuItem("TrueBIM_BatchLinks")
+                MenuItem("TrueBIM_BatchLinks"),
+                MenuItem("TrueBIM_LinkedElementId")
             ]),
             Menu("TrueBIM_ParametersMenu", "Параметры", TrueBimIcon.Parameters,
                 "Копирование и управление параметрами, рабочие наборы.",
