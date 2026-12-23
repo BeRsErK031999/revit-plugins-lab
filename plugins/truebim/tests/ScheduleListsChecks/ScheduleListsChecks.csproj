@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <OutputType>Exe</OutputType>
+    <LangVersion>latest</LangVersion>
+    <DefineConstants>$(DefineConstants);REVIT2022_OR_GREATER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/TrueBIM.App/Modules/ScheduleLists/*.cs" Exclude="../../src/TrueBIM.App/Modules/ScheduleLists/Schedule*.cs" />
+    <None Include="../../docs/assets/ScheduleLists.pdf" Link="Docs/assets/ScheduleLists.pdf" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

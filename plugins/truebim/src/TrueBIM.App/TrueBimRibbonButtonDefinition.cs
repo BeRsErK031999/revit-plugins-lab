@@ -342,6 +342,27 @@ public static class TrueBimRibbon
             TrueBimIcon.CopyParameters,
             "Открывает подготовку копирования выбранных параметров между элементами.",
             "Инструмент для будущего выбора исходного элемента, копируемых параметров, элементов-получателей и отчета по пропущенным значениям."),
+#if REVIT2022_OR_GREATER && NET48
+        new(
+            ParametersPanelName,
+            "TrueBIM_ScheduleLists",
+            "Перечень значений",
+            $"{CommandNamespace}.{nameof(ScheduleListsCommand)}",
+            TrueBimIcon.ScheduleLists,
+            "Записывает перечень уникальных значений для каждой группы открытой спецификации.",
+            "Выберите источник и текстовый параметр экземпляра. Проверьте перечни по группам перед записью.",
+            $"{CommandNamespace}.{nameof(ScheduleListsAvailability)}"),
+#endif
+#if REVIT2024_OR_GREATER && NET48
+        new(
+            ParametersPanelName,
+            "TrueBIM_SumParameters",
+            "Сумма параметров",
+            $"{CommandNamespace}.{nameof(SumParametersCommand)}",
+            TrueBimIcon.SumParameters,
+            "Суммирует числа и показывает уникальные текстовые значения выделенных элементов.",
+            "Выберите элементы и нажмите «Получить». Для чисел доступны округление, коэффициент и копирование результата."),
+#endif
         new(
             ParametersPanelName,
             "TrueBIM_ParaManager",
@@ -471,6 +492,12 @@ public static class TrueBimRibbon
                 "Копирование и управление параметрами, рабочие наборы.",
             [
                 MenuItem("TrueBIM_CopyParameters"),
+#if REVIT2022_OR_GREATER && NET48
+                MenuItem("TrueBIM_ScheduleLists"),
+#endif
+#if REVIT2024_OR_GREATER && NET48
+                MenuItem("TrueBIM_SumParameters"),
+#endif
                 MenuItem("TrueBIM_ParaManager"),
                 MenuItem("TrueBIM_SharedParameterInspector"),
                 MenuItem("TrueBIM_CreateWorksets", beginsGroup: true)
