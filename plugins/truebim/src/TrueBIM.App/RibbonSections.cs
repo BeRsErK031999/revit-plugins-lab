@@ -14,11 +14,7 @@ public static class RibbonSections
     {
         var commands = TrueBimRibbon.CommandCatalog.ToDictionary(b => b.Name);
         var items = panels.SelectMany(p => p.Buttons).Where(b => b.Name == "TrueBIM_DisciplinesMenu")
-            .SelectMany(b => b.Items).Select(i => commands[i.Name]).ToList();
-        // One menu entry, available in both discipline shortcuts after group filtering.
-        var openings = items.FirstOrDefault(b => b.Name == "TrueBIM_LinkedOpenings");
-        if (openings != null)
-            items.Add(openings with { PanelName = TrueBimRibbon.KrPanelName, Name = openings.Name + "_KR" });
+            .SelectMany(b => b.Items).Select(i => commands[i.Name]);
         foreach (var group in items.Where(c => c.PanelName != TrueBimRibbon.TgvPanelName).GroupBy(c => c.PanelName))
             yield return new(group.Key, group.Select(b => b with
             {

@@ -51,7 +51,7 @@ public sealed class LinkedOpeningsTests
     }
 
     [Fact]
-    public void OneCommonMenuItemHasTwoDistinctShortcuts()
+    public void OneCommonMenuItemIsAvailableInArchitectureOnly()
     {
         const string id = "TrueBIM_LinkedOpenings";
         var assembly = typeof(TrueBimRibbon).Assembly;
@@ -59,8 +59,8 @@ public sealed class LinkedOpeningsTests
         var menu = Assert.Single(panels.SelectMany(panel => panel.Buttons).SelectMany(b => b.Items), item => item.Name == id);
         var buttons = RibbonSections.Shortcuts(panels).SelectMany(p => p.Buttons)
             .Where(b => b.CommandClassName == menu.CommandClassName).ToList();
-        Assert.Equal(new[] { "АР", "КР" }, buttons.Select(b => b.PanelName));
-        Assert.Equal(2, buttons.Select(b => b.Name).Distinct().Count());
+        Assert.Equal(TrueBimRibbon.ArPanelName, Assert.Single(buttons).PanelName);
+        Assert.Equal("АР · Отверстия по связи ИОС", menu.Text);
         var disabled = RibbonGroups.Filter(TrueBimRibbon.Panels, assembly.GetManifestResourceNames(), "project,");
         Assert.DoesNotContain(RibbonSections.Shortcuts(disabled).SelectMany(p => p.Buttons),
             b => b.CommandClassName == menu.CommandClassName);

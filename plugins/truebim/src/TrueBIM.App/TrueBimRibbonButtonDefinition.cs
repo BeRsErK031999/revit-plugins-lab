@@ -553,7 +553,7 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_PlanAnnotations", prefix: "АР"),
                 MenuItem("TrueBIM_Tep", prefix: "АР"),
 #if REVIT2022_OR_GREATER
-                MenuItem("TrueBIM_LinkedOpenings", prefix: "АР/КР"),
+                MenuItem("TrueBIM_LinkedOpenings", prefix: "АР"),
 #endif
                 MenuItem("TrueBIM_IsoFieldRebar", beginsGroup: true, prefix: "КР"),
                 MenuItem("TrueBIM_Lintels", prefix: "КР"),
