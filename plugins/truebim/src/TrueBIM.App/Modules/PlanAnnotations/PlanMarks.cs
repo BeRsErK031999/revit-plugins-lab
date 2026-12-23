@@ -403,24 +403,18 @@ internal sealed class PlanMarks(PlanContext plan)
             bool freeEnd = false;
             if (routed && plan.Bounds(item.Host) is { } hole)
             {
-                var compact = OpeningBox((IndependentTag)item.Tag, bounds.Value.Shift(-head.X, -head.Y), compact: true);
+                var number = (IndependentTag)item.Tag;
+                var compact = OpeningBox(number, bounds.Value.Shift(-head.X, -head.Y), compact: true);
+                // Only a recognised single-line shelf has a compact box.
+                bool standard = compact != relative;
                 var shelf = plan.Layout.OpeningRoute(hole, ref relative, compact);
                 if (shelf is { } route)
                 {
+                    if (standard)
+                        route = plan.Layout.ClearOpeningGrid(hole, route.Head, route.End,
+                            number.TagText.TrimEnd('-'), ref relative);
                     point = route.Head;
                     start = route.End;
-                    var number = (IndependentTag)item.Tag;
-                    var digits = number.TagText.TrimEnd('-');
-                    if (digits.Length == 3 && digits.All(char.IsDigit) &&
-                        Math.Abs(relative.Bottom / plan.Paper + 1.2) < 0.01 &&
-                        Math.Abs(relative.Top / plan.Paper - 4.2) < 0.01 &&
-                        Doc.GetElement(number.GetTypeId()) is FamilySymbol { Name: "(С полкой) Марка",
-                            FamilyName: "(Марка) Отверстие" or "(Марка) Обобщенная модель" })
-                    {
-                        var dx = plan.Layout.ThreeDigitOffset(route.Head, start);
-                        point = route.Head.Shift(dx, 0);
-                        relative = relative.Shift(-dx, 0);
-                    }
                     freeEnd = true;
                 }
             }

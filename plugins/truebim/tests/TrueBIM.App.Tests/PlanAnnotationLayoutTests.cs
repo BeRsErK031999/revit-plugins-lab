@@ -6,6 +6,145 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Theory]
+    [InlineData(-1, 0.1)]
+    [InlineData(1, 0.1)]
+    [InlineData(-1, 1)]
+    [InlineData(1, 2)]
+    public void WideSecondDigitClearsGridWithinExistingShelf(int side, double paper)
+    {
+        var layout = new PlanLayout(paper);
+        layout.Grid(new(-0.08 * paper, -20 * paper, 0.08 * paper, 20 * paper));
+        var head = new PlanPoint(side * 1.35 * paper, 0);
+        var end = new PlanPoint(-side * 3 * paper, -5 * paper);
+        var box = new PlanBox(-2.5 * paper, -1.2 * paper, 2.5 * paper, 4.2 * paper);
+        var original = box.Shift(head.X, head.Y);
+
+        var route = layout.ClearOpeningGrid(PlanBox.Around(end, paper, paper), head, end, "94", ref box);
+
+        Assert.Equal(end, route.End);
+        Assert.Equal(head.Y, route.Head.Y);
+        Assert.InRange(side * route.Head.X / paper, 1.65, 2);
+        Assert.Equal(original.Left, route.Head.X + box.Left, 8);
+        Assert.Equal(original.Right, route.Head.X + box.Right, 8);
+        Assert.NotNull(layout.ShelfBend(end, route.Head, original));
+    }
+
+    [Theory]
+    [InlineData(-0.75)]
+    [InlineData(-1.54)]
+    [InlineData(-1.81)]
+    public void HorizontalGridClearsPrintedHeightAndStillAllowsLeader(double elevation)
+    {
+        var layout = new PlanLayout(1);
+        layout.Grid(new(-30, -0.08, 30, 0.08));
+        var label = new PlanBox(-2.5, -1.2, 2.5, 4.2);
+        var hole = new PlanBox(3, 5, 5, 7);
+        var route = layout.ClearOpeningGrid(hole, new(0, elevation), new(4, 6), "22", ref label);
+
+        var text = new PlanBox(-1.5, 0.5, 1.5, 3.1).Shift(route.Head.X, route.Head.Y);
+        Assert.False(layout.OverGrid(text));
+        Assert.Equal(0, route.Head.X);
+        var bounds = label.Shift(route.Head.X, route.Head.Y);
+        Assert.True(layout.Free(bounds));
+        Assert.NotNull(layout.ShelfBend(route.End, route.Head, bounds));
+        Assert.InRange(route.End.X, hole.Left, hole.Right);
+        Assert.InRange(route.End.Y, hole.Bottom, hole.Top);
+    }
+
+    [Fact]
+    public void MovingAShelfUpKeepsTheSpaceBelowItReservedForStackedOpenings()
+    {
+        var layout = new PlanLayout(1);
+        layout.Grid(new(-30, -0.08, 30, 0.08));
+        var original = new PlanBox(-2.5, -1.2, 2.5, 4.2);
+        var label = original;
+        var head = new PlanPoint(0, -1.54);
+        var end = new PlanPoint(4, 3.5);
+        var route = layout.ClearOpeningGrid(PlanBox.Around(end, 2, 2), head, end, "22", ref label);
+
+        Assert.True(route.Head.Y > head.Y);
+        var box = label.Shift(route.Head.X, route.Head.Y);
+        Assert.Equal(head.Y + original.Bottom, box.Bottom, 6);
+        Assert.True(box.Top >= route.Head.Y + 3.15);
+        layout.Reserve(box);
+        Assert.False(layout.Free(new(-2, -4, 2, -1.5)));
+    }
+
+    [Fact]
+    public void BusyShelfKeepsTheOriginalAttachmentWhenBothSidesAreBlocked()
+    {
+        var layout = new PlanLayout(1);
+        layout.Grid(new(-30, -0.08, 30, 0.08));
+        layout.Obstacle(new(-10, 2.4, 10, 6));
+        layout.Obstacle(new(-10, -6, 10, -2.5));
+        var label = new PlanBox(-2.5, -0.25, 2.5, 3.6);
+        var old = label;
+        var head = new PlanPoint(0, -1.5);
+        var end = new PlanPoint(5, 0);
+        var route = layout.ClearOpeningGrid(PlanBox.Around(end, 1, 1), head, end, "30", ref label);
+
+        Assert.Equal((head, end), route);
+        Assert.Equal(old, label);
+        Assert.True(layout.Free(label.Shift(head.X, head.Y)));
+    }
+
+    [Fact]
+    public void CoincidentGridInALinkExtendsOnlyTheCentrelineForOpeningMarks()
+    {
+        var layout = new PlanLayout(1);
+        layout.Grid(new(-0.08, -20, 0.08, 0));
+        layout.GridContinuation(new(-0.08, -20, 0.08, 17));
+        layout.GridContinuation(new(2.92, -20, 3.08, 17));
+        var label = new PlanBox(-2.55, -1.2, 2.55, 4.2);
+        var head = new PlanPoint(-1.5, 4);
+        var end = new PlanPoint(3, -6);
+        var hole = PlanBox.Around(end, 1, 1);
+
+        var route = layout.ClearOpeningGrid(hole, head, end, "153", ref label);
+
+        Assert.True(route.Head.X < -2.35);
+        Assert.False(layout.OverGrid(PlanBox.Around(head, 4, 2)));
+        var atSide = new PlanPoint(3, 5);
+        Assert.Equal((atSide, end), layout.ClearOpeningGrid(hole, atSide, end, "153", ref label));
+    }
+
+    [Fact]
+    public void TightShelfFitsGridBetweenDigitsWithoutMovingItsBend()
+    {
+        var layout = new PlanLayout(1);
+        layout.Grid(new(-0.08, -20, 0.08, 20));
+        layout.Obstacle(new(-10, -5, -2, 5));
+        layout.Obstacle(new(4, -5, 10, 5));
+        var label = new PlanBox(-2.55, -1.2, 2.55, 4.2);
+        var head = new PlanPoint(0.9, 0);
+        var end = new PlanPoint(-6, 6);
+        var before = layout.ShelfBend(end, head, label.Shift(head.X, head.Y));
+
+        var route = layout.ClearOpeningGrid(PlanBox.Around(end, 1, 1), head, end, "121", ref label);
+
+        Assert.Equal(0.795, route.Head.X, 6);
+        Assert.NotNull(before);
+        Assert.Equal(before, layout.ShelfBend(end, route.Head, label.Shift(route.Head.X, route.Head.Y)));
+    }
+
+    [Theory]
+    [InlineData("14", 1.64, -0.3)]
+    [InlineData("A4", 1.35, -1.2)]
+    [InlineData("1234", 1.35, -1.2)]
+    public void ClearOrUnsupportedLabelKeepsItsPosition(string text, double x, double y)
+    {
+        var layout = new PlanLayout(1);
+        layout.Grid(new(-0.08, -20, 0.08, 20));
+        layout.Grid(new(-20, -0.08, 20, 0.08));
+        var label = new PlanBox(-2.5, -0.25, 2.5, 3.6);
+        var original = label;
+        var head = new PlanPoint(x, y);
+        var end = new PlanPoint(6, -6);
+        Assert.Equal((head, end), layout.ClearOpeningGrid(PlanBox.Around(end, 1, 1), head, end, text, ref label));
+        Assert.Equal(original, label);
+    }
+
+    [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -808,13 +947,13 @@ public sealed class PlanAnnotationLayoutTests
         var layout = new PlanLayout(1);
         layout.Grid(new(-0.08, -10, 0.08, 10));
         var head = new PlanPoint(0.5, 0);
-        var dx = layout.ThreeDigitOffset(head, new(3, -4));
-        Assert.Equal(0.53, dx, 6);
+        var dx = layout.ThreeDigitOffset(head, new(3, -4), "121");
+        Assert.Equal(0.295, dx, 6);
         Assert.InRange(dx + 2, 0, 2.55);
-        Assert.Equal(0, layout.ThreeDigitOffset(head, new(0.7, -4)));
-        Assert.Equal(0, layout.ThreeDigitOffset(new(0.2, 0), new(3, -4)));
-        Assert.Equal(0, layout.ThreeDigitOffset(new(0.5, 12), new(3, -4)));
-        Assert.Equal(0, layout.ThreeDigitOffset(new(1.5, 0), new(3, -4)));
+        Assert.Equal(0, layout.ThreeDigitOffset(head, new(0.7, -4), "121"));
+        Assert.Equal(0, layout.ThreeDigitOffset(new(0.2, 0), new(3, -4), "121"));
+        Assert.Equal(0, layout.ThreeDigitOffset(new(0.5, 12), new(3, -4), "121"));
+        Assert.Equal(0, layout.ThreeDigitOffset(new(1.5, 0), new(3, -4), "121"));
     }
 
     [Fact]

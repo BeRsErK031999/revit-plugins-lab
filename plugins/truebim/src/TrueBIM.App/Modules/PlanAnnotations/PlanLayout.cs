@@ -106,7 +106,20 @@ public sealed class PlanLayout(double paper)
             : Math.Sign((o.Left + o.Right) / 2 - point.X)).Distinct().ToList();
         return sides.Count == 1 ? -sides[0] : 0;
     }
-    public void Grid(PlanBox line) => grids.Add(line);
+    private readonly List<PlanBox> tagGrids = [];
+    public void Grid(PlanBox line)
+    {
+        grids.Add(line);
+        tagGrids.Add(line);
+    }
+
+    public void GridContinuation(PlanBox line)
+    {
+        bool vertical = line.Top - line.Bottom > line.Right - line.Left;
+        if (grids.Any(g => g.Intersects(line) && (g.Top - g.Bottom > g.Right - g.Left) == vertical &&
+            Math.Abs(vertical ? g.Left - line.Left : g.Bottom - line.Bottom) < 1e-6))
+            tagGrids.Add(line);
+    }
     public bool OverGrid(PlanBox box) => grids.Any(box.Intersects);
     public bool NearCorridor(PlanPoint point) =>
         corridors.Any(PlanBox.Around(point, 36 * paper, 36 * paper).Intersects);
@@ -279,20 +292,85 @@ public sealed class PlanLayout(double paper)
         }
     }
 
-    // The standard three-digit label prints within 4 mm of its 5.1 mm
-    // reservation. Centre a vertical grid in the gap before the middle
-    // digit only if the text stays inside that same reservation. Moving
-    // the whole shelf here could block an adjacent opening's only route.
-    public double ThreeDigitOffset(PlanPoint head, PlanPoint end)
+    // These one-line tags print above the shelf. The reference geometry is
+    // taller than the text, but a wide digit can reach past the centre band.
+    public (PlanPoint Head, PlanPoint End) ClearOpeningGrid(PlanBox hole, PlanPoint head,
+        PlanPoint end, string digits, ref PlanBox label)
     {
-        foreach (var grid in grids)
+        if (digits.Length is < 1 or > 3 || !digits.All(char.IsDigit)) return (head, end);
+        double half = (digits.Length == 1 ? 0.75 : digits.Length == 2 ? 1.54 : 2.3) * paper;
+        var ink = new PlanBox(-half, 0.4 * paper, half, 3.15 * paper);
+        var bounds = ink.Shift(head.X, head.Y);
+        var printed = new PlanBox(label.Left, -0.2 * paper, label.Right, 3.25 * paper);
+        bool ClearAt(PlanPoint p) => !tagGrids.Any(ink.Shift(p.X, p.Y).Intersects);
+        foreach (var grid in tagGrids)
+        {
+            if (!grid.Intersects(bounds)) continue;
+            bool vertical = grid.Top - grid.Bottom > grid.Right - grid.Left;
+            var axis = vertical ? (grid.Left + grid.Right) / 2 : (grid.Bottom + grid.Top) / 2;
+            if (vertical)
+            {
+                double offset = head.X < axis ? -1 : 1;
+                double x = axis + offset * (half + 0.15 * paper);
+                double dx = x - head.X;
+                if (dx - half >= label.Left && dx + half <= label.Right &&
+                    (x - end.X) * (head.X - end.X) > 0 && ClearAt(new(x, head.Y)))
+                {
+                    label = label.Shift(-dx, 0);
+                    return (new(x, head.Y), end);
+                }
+            }
+
+            var candidates = vertical
+                ? new[] { new PlanPoint(axis - half - 0.15 * paper, head.Y), new PlanPoint(axis + half + 0.15 * paper, head.Y) }
+                : new[] { new PlanPoint(head.X, axis - 0.25 * paper), new PlanPoint(head.X, axis - 3.4 * paper) };
+            foreach (var point in candidates.OrderBy(p => Math.Abs(p.X - head.X) + Math.Abs(p.Y - head.Y)))
+            {
+                var box = printed.Shift(point.X, point.Y);
+                // A vertical adjustment must not open a new slot under
+                // the shelf. Two openings can be stacked at the same XY.
+                // Keep the part of the original reservation still in use
+                // by the layout and check the new edge and elbow together.
+                if (!vertical)
+                    box = box with
+                    {
+                        Bottom = Math.Min(box.Bottom, head.Y + label.Bottom),
+                        Top = Math.Max(box.Top, head.Y + label.Top)
+                    };
+                if (!ClearAt(point) || !Free(box.Expand(0.1 * paper))) continue;
+                foreach (var start in OpeningEnds(hole, point))
+                {
+                    if (ShelfBend(start, point, box) == null) continue;
+                    label = box.Shift(-point.X, -point.Y);
+                    return (point, start);
+                }
+            }
+        }
+        if (digits.Length == 3)
+        {
+            double dx = ThreeDigitOffset(head, end, digits);
+            label = label.Shift(-dx, 0);
+            head = head.Shift(dx, 0);
+        }
+        return (head, end);
+    }
+
+    // In a narrow slot align the existing grid with the space between
+    // digits. Widths and spacing are in printed mm for the standard shelf.
+    public double ThreeDigitOffset(PlanPoint head, PlanPoint end, string digits)
+    {
+        if (digits.Length != 3) return 0;
+        static double Width(char c) => c switch { '1' => 0.68, '4' => 1.36, _ => 1.14 };
+        double pitch = (Width(digits[1]) + 0.45) / 2;
+        double centre = (Width(digits[0]) - Width(digits[2])) / 2;
+        foreach (var grid in tagGrids)
         {
             if (grid.Top - grid.Bottom <= grid.Right - grid.Left ||
                 grid.Bottom >= head.Y + 3 * paper || grid.Top <= head.Y + 0.4 * paper) continue;
             var distance = head.X - (grid.Left + grid.Right) / 2;
-            if (distance <= 0 || distance >= 1.03 * paper) continue;
-            var dx = 1.03 * paper - distance;
-            if (dx <= 0.55 * paper && (head.X > end.X || head.X + dx < end.X)) return dx;
+            double dx = (Math.Sign(distance) * pitch - centre) * paper - distance;
+            if (distance != 0 && Math.Abs(dx) <= 0.4 * paper &&
+                (head.X - end.X) * (head.X + dx - end.X) > 0) return dx;
         }
         return 0;
     }
