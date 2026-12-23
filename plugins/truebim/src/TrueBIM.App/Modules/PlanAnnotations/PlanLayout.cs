@@ -201,6 +201,30 @@ public sealed class PlanLayout(double paper)
         }
         var head = FindNear(centre, relative, false, Fits, 28, null, false);
         if (head == null && fine) head = FindNear(centre, relative, false, Fits, 30, null, false, true);
+        // The digits on a compact opening tag start above its shelf.
+        // At a door pier the only free slot can straddle a horizontal
+        // grid. Recheck both the label and the leader on either side.
+        if (fine && head is { } shelf && doorPiers.Count > 0 &&
+            Math.Abs(relative.Bottom / paper + 0.25) < 0.01 &&
+            Math.Abs(relative.Top / paper - 3.6) < 0.01)
+        {
+            var ink = new PlanBox(relative.Left, 0.4 * paper, relative.Right, 3 * paper);
+            var printed = relative with { Top = ink.Top + 0.2 * paper };
+            foreach (var grid in grids)
+            {
+                if (grid.Top - grid.Bottom >= grid.Right - grid.Left ||
+                    !grid.Intersects(ink.Shift(shelf.X, shelf.Y))) continue;
+                var axis = (grid.Top + grid.Bottom) / 2;
+                foreach (var y in new[] { axis - 0.3 * paper, axis - 3.3 * paper })
+                {
+                    var p = new PlanPoint(shelf.X, y);
+                    if (ThroughDigits(p) || grids.Any(g => g.Top - g.Bottom < g.Right - g.Left &&
+                        g.Intersects(ink.Shift(p.X, p.Y))) ||
+                        !Free(printed.Shift(p.X, p.Y).Expand(0.2 * paper)) || !Fits(p)) continue;
+                    return (p, ends[p]);
+                }
+            }
+        }
         // A shelf can straddle a vertical grid even when the digits need
         // only a fraction of a millimetre of sideways clearance. Keep the
         // initial route as a fallback and recheck the full label and elbow.

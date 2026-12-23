@@ -597,6 +597,30 @@ public sealed class PlanAnnotationLayoutTests
         Assert.False(layout.Free(hole));
     }
 
+    [Theory]
+    [InlineData(true, 5.4, 1.95)]
+    [InlineData(true, 5.1, 1)]
+    [InlineData(false, 5.4, 1)]
+    public void CompactShelfClearsHorizontalGridOnlyWhenThePrintedTagFits(
+        bool doorPier, double ceiling, double expectedY)
+    {
+        var layout = new PlanLayout(1);
+        if (doorPier) layout.DoorPier(new(1, 0), false);
+        layout.Grid(new(-30, 2.17, 30, 2.33));
+        layout.Obstacle(new(-40, -40, 4, 40));
+        layout.Obstacle(new(10, -40, 40, 40));
+        layout.Obstacle(new(4, -40, 10, 0));
+        layout.Obstacle(new(4, ceiling, 10, 40));
+        var hole = new PlanBox(-0.7, -1.8, 0.7, 1.8);
+        var label = new PlanBox(-2.5, -0.25, 2.5, 3.6);
+        var (head, end) = layout.OpeningShelf(hole, label, fine: true)!.Value;
+        Assert.Equal(7, head.X);
+        Assert.Equal(expectedY, head.Y, 6);
+        Assert.NotNull(layout.ShelfBend(end, head, label.Shift(head.X, head.Y)));
+        if (expectedY > 1)
+            Assert.False(layout.OverGrid(new(head.X - 1.2, head.Y + 0.4, head.X + 1.2, head.Y + 3)));
+    }
+
     [Fact]
     public void OpeningShelfKeepsTheDigitsBesideAVerticalGridWithoutLosingTheLeader()
     {
