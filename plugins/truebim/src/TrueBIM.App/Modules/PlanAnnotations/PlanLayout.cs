@@ -893,6 +893,26 @@ public sealed class PlanLayout(double paper)
         }
     }
 
+    // Two parallel sides of a stepped boundary meet at the same cross
+    // section. The second side must actually reach the dimension line.
+    public static bool FloorStep(double joint, double line, double low, double high, double nextLow, double nextHigh)
+    {
+        const double tolerance = 0.5 / 304.8;
+        if (line > joint + tolerance)
+            return low < joint - tolerance && Math.Abs(high - joint) <= tolerance &&
+                Math.Abs(nextLow - joint) <= tolerance && nextHigh >= line - tolerance;
+        return line < joint - tolerance && high > joint + tolerance && Math.Abs(low - joint) <= tolerance &&
+            Math.Abs(nextHigh - joint) <= tolerance && nextLow <= line + tolerance;
+    }
+
+    public static bool StackedFloors(PlanBox a, double top, PlanBox b, double otherTop)
+    {
+        const double tolerance = 0.5 / 304.8;
+        return Math.Abs(top - otherTop) > tolerance &&
+            Math.Abs(a.Left - b.Left) <= tolerance && Math.Abs(a.Right - b.Right) <= tolerance &&
+            Math.Abs(a.Bottom - b.Bottom) <= tolerance && Math.Abs(a.Top - b.Top) <= tolerance;
+    }
+
     public static bool RoomAtJunction(double outer, double low, double high, double left, double right,
         IEnumerable<(double Low, double High)> neighbours)
     {

@@ -370,6 +370,36 @@ public sealed class PlanAnnotationLayoutTests
     }
 
     [Theory]
+    [InlineData(4, 7, 0, 4, 4, 8, true)]
+    [InlineData(4, 2, 4, 8, 0, 4, true)]
+    [InlineData(-4, -7, -4, 0, -8, -4, true)]
+    [InlineData(4, 7, 0, 4, 4, 6, false)]
+    [InlineData(4, 7, 0, 3, 4, 8, false)]
+    [InlineData(4, 7, 0, 4, 3, 8, false)]
+    [InlineData(4, 2, 4, 8, 3, 4, false)]
+    [InlineData(4, 2, 4, 8, 0, 5, false)]
+    [InlineData(4, 4, 0, 4, 4, 8, false)]
+    public void SteppedFloorMustTurnAtTheJointAndReachTheRow(double joint, double line, double low,
+        double high, double nextLow, double nextHigh, bool expected)
+    {
+        Assert.Equal(expected, PlanLayout.FloorStep(joint, line, low, high, nextLow, nextHigh));
+    }
+
+    [Theory]
+    [InlineData(0, 0, 10, 5, 12, true)]
+    [InlineData(0, 0, 10, 5, -12, true)]
+    [InlineData(0, 0, 10, 5, 0, false)]
+    [InlineData(1, 0, 11, 5, 12, false)]
+    [InlineData(0, 1, 10, 6, 12, false)]
+    [InlineData(0, 0, 10, 4, 12, false)]
+    [InlineData(0, 0, 9, 5, 12, false)]
+    public void StackedFloorsRequireTheSameExtentsAtDifferentHeights(double left, double bottom,
+        double right, double top, double height, bool expected)
+    {
+        Assert.Equal(expected, PlanLayout.StackedFloors(new(0, 0, 10, 5), 0, new(left, bottom, right, top), height));
+    }
+
+    [Theory]
     [InlineData(0, 0, 3, 3, 4, 4, 8, true)]
     [InlineData(8, 4, 8, 3, 4, 0, 3, true)]
     [InlineData(0, 0, 3, 3, 4, 5, 8, false)]
