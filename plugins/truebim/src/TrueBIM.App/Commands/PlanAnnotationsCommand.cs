@@ -101,8 +101,10 @@ public sealed class PlanAnnotationsCommand : IExternalCommand
         var holes = settings.Choices.Where(c => c.Rule.Role is PlanRole.Opening or PlanRole.SlabOpening).ToList();
         if (settings.Sample == null && settings.WallChains && holes.Count > 0)
         {
+            var openings = new PlanMarks(plan);
             new PlanDimensions(plan, settings).Place(input,
-                () => new PlanMarks(plan).Place(settings with { Choices = holes }));
+                () => openings.Place(settings with { Choices = holes }));
+            openings.ClearOpeningLines();
             settings = settings with { Choices = settings.Choices.Except(holes).ToList() };
         }
         else new PlanDimensions(plan, settings).Place(input);

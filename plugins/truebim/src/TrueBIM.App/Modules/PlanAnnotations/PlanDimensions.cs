@@ -26,6 +26,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
     // Façade membership is geometry, not the paper offset of the first row.
     private double FacadeDepth => 1000 / 304.8;
     private double cutHeight;
+    private bool checkShelves;
 
     private sealed record Station(double Value, Reference Reference, Reference? Preferred = null);
     private sealed record WallFace(ElementId Wall, bool Horizontal, Station Station, PlanarFace Face);
@@ -33,6 +34,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
 
     public void Place(ChainInput? pick, Action? beforeSections = null)
     {
+        checkShelves = beforeSections != null;
         if (!settings.Grids && !settings.WallChains && pick == null && !settings.RepeatDimensions) return;
         foreach (var dimension in plan.Dimensions)
         {
@@ -409,6 +411,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             return true;
         }
         DimensionLane? lane = null;
+        double? witnessGap = null;
         if (!plan.TryCreate(label, () =>
         {
             var line = Line.CreateBound(At(ordered.First().Value, axis, horizontal), At(ordered.Last().Value, axis, horizontal));
@@ -451,10 +454,41 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                 throw new InvalidOperationException("Опорная плоскость не совпала с гранью отверстия.");
             lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis,
                 wallAxis, keepSide, sections, corridor, fixedSection);
+            if (checkShelves && dim.DimensionType.get_Parameter(BuiltInParameter.DIM_WITNS_LINE_CNTRL)?.AsInteger() == 0)
+                witnessGap = dim.DimensionType.get_Parameter(BuiltInParameter.WITNS_LINE_GAP_TO_ELT)?.AsDouble() * View.Scale;
         })) return false;
         lane!.Reserve(plan.Layout, corridor);
+        if (witnessGap is { } gap)
+            foreach (var station in ordered) OpeningExtension(station, horizontal, lane.Axis, gap);
         existing.Add(key);
         plan.Chains++;
         return true;
+    }
+
+    // At a section outside the support Revit draws the witness from
+    // the nearest end of the face, even when the row has no wall offset.
+    private void OpeningExtension(Station station, bool horizontal, double axis, double gap)
+    {
+        var reference = station.Reference;
+        double from;
+        if (reference.LinkedElementId != ElementId.InvalidElementId)
+        {
+            var support = supports.FirstOrDefault(s => s.Horizontal == horizontal &&
+                s.Station.Reference.ElementId == reference.ElementId &&
+                s.Station.Reference.LinkedElementId == reference.LinkedElementId &&
+                Math.Abs(s.Station.Value - station.Value) < Tolerance);
+            if (support == null) return;
+            from = Math.Max(support.Low, Math.Min(axis, support.High));
+        }
+        else
+        {
+            var run = runs.FirstOrDefault(r => r.Horizontal != horizontal && r.Wall.Id == reference.ElementId);
+            if (run == null || axis >= run.Min && axis <= run.Max || plan.Bounds(run.Wall) is not { } box) return;
+            from = horizontal ? Math.Max(box.Bottom, Math.Min(axis, box.Top)) :
+                Math.Max(box.Left, Math.Min(axis, box.Right));
+        }
+        if (Math.Abs(axis - from) <= gap) return;
+        PlanPoint Point(double cross) => horizontal ? new(station.Value, cross) : new(cross, station.Value);
+        plan.Layout.Extension(Point(from + Math.Sign(axis - from) * gap), Point(axis));
     }
 }

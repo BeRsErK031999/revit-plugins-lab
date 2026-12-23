@@ -148,17 +148,21 @@ public sealed class PlanLayout(double paper)
 
     // Check an oblique leader against the actual segment, not the entire rectangle
     // between head and host. A leader may cross a wall, but never another label.
-    public bool LeaderFits(PlanPoint start, PlanPoint end)
+    public bool LeaderFits(PlanPoint start, PlanPoint end) => LeaderFits(start, end, null, null);
+
+    private bool LeaderFits(PlanPoint start, PlanPoint end, PlanBox? ownLabel,
+        (PlanPoint From, PlanPoint To)? replaced)
     {
         foreach (var line in dimensions)
             if (Crosses(start, end, line)) return false;
         foreach (var leader in leaders)
         {
+            if (leader == replaced) continue;
             if (Side(start, end, leader.From) * Side(start, end, leader.To) < -1e-10 &&
                 Side(leader.From, leader.To, start) * Side(leader.From, leader.To, end) < -1e-10) return false;
         }
         foreach (var box in occupied)
-            if (Crosses(start, end, box)) return false;
+            if (box != ownLabel && Crosses(start, end, box)) return false;
         return true;
     }
 
@@ -355,14 +359,62 @@ public sealed class PlanLayout(double paper)
         return (head, end);
     }
 
+    // Through dimensions can reach past the end of a support. Their
+    // individual extensions are only known after the row has been placed.
+    // Keep them out of the search for dimension lanes and opening routes.
+    private readonly List<PlanBox> extensions = [];
+    public void Extension(PlanPoint from, PlanPoint to) => extensions.Add(PlanBox.Span(from, to));
+
+    private static double DigitWidth(char c) => c switch { '1' => 0.68, '4' => 1.36, _ => 1.14 };
+
+    public (PlanPoint Head, PlanPoint Bend) ClearOpeningLines(PlanPoint start, PlanPoint bend, PlanPoint head,
+        PlanBox slot, string digits)
+    {
+        if (digits.Length is < 1 or > 3 || !digits.All(char.IsDigit)) return (head, bend);
+        var half = (digits.Sum(DigitWidth) + 0.45 * (digits.Length - 1)) * paper / 2;
+        var ink = new PlanBox(-half, 0.5 * paper, half, 3.1 * paper).Expand(0.1 * paper);
+        var bounds = ink.Shift(head.X, head.Y);
+        var gap = 0.25 * paper;
+        foreach (var line in extensions)
+        {
+            if (!line.Intersects(bounds)) continue;
+            var vertical = line.Right - line.Left < line.Top - line.Bottom;
+            var candidates = vertical
+                ? new[] { new PlanPoint(line.Left + (head.X < line.Left ? ink.Left - gap : ink.Right + gap), head.Y) }
+                : new[] { new PlanPoint(head.X, line.Bottom - ink.Bottom + gap),
+                    new PlanPoint(head.X, line.Bottom - ink.Top - gap) };
+            foreach (var point in candidates.OrderBy(p => Math.Abs(p.Y - head.Y)))
+            {
+                var moved = ink.Shift(point.X, point.Y);
+                if (moved.Left < slot.Left || moved.Right > slot.Right || moved.Top > slot.Top ||
+                    tagGrids.Any(moved.Intersects) || extensions.Any(moved.Intersects) ||
+                    dimensions.Any(moved.Intersects)) continue;
+                // A nearby dimension label may prevent raising the shelf.
+                // Check the extra strip before dropping it below the witness.
+                var bottom = point.Y - gap;
+                if (bottom < slot.Bottom && !Free(slot with { Bottom = bottom, Top = slot.Bottom })) continue;
+                var box = slot with { Bottom = Math.Min(slot.Bottom, bottom) };
+                var side = Math.Sign(bend.X - head.X);
+                for (int step = 0; step <= 3; step++)
+                {
+                    var elbow = new PlanPoint(bend.X + step * side * 0.5 * paper, point.Y);
+                    if ((elbow.X - point.X) * side <= 0 || Crosses(start, elbow, box) ||
+                        !LeaderFits(start, elbow, slot, (bend, head)) ||
+                        !LeaderFits(elbow, point, slot, (start, bend))) continue;
+                    return (point, elbow);
+                }
+            }
+        }
+        return (head, bend);
+    }
+
     // In a narrow slot align the existing grid with the space between
     // digits. Widths and spacing are in printed mm for the standard shelf.
     public double ThreeDigitOffset(PlanPoint head, PlanPoint end, string digits)
     {
         if (digits.Length != 3) return 0;
-        static double Width(char c) => c switch { '1' => 0.68, '4' => 1.36, _ => 1.14 };
-        double pitch = (Width(digits[1]) + 0.45) / 2;
-        double centre = (Width(digits[0]) - Width(digits[2])) / 2;
+        double pitch = (DigitWidth(digits[1]) + 0.45) / 2;
+        double centre = (DigitWidth(digits[0]) - DigitWidth(digits[2])) / 2;
         foreach (var grid in tagGrids)
         {
             if (grid.Top - grid.Bottom <= grid.Right - grid.Left ||

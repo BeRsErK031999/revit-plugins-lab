@@ -8,6 +8,7 @@ internal sealed class PlanMarks(PlanContext plan)
 {
     private readonly AutoTagPlacementService placement = new();
     private readonly List<(IndependentTag Tag, ElementId Host)> placed = [];
+    private readonly List<(IndependentTag Tag, PlanPoint Start, PlanPoint Bend, PlanPoint Head, PlanBox Slot)> shelvesToCheck = [];
     private Document Doc => plan.Document;
     private ViewPlan View => plan.View;
 
@@ -185,6 +186,28 @@ internal sealed class PlanMarks(PlanContext plan)
             plan.Layout.Reserve(bounds);
             plan.Details++;
         }
+    }
+
+    public void ClearOpeningLines()
+    {
+#if REVIT2022_OR_GREATER
+        foreach (var (tag, start, bend, head, slot) in shelvesToCheck)
+        {
+            if (!tag.IsValidObject) continue;
+            var (point, elbow) = plan.Layout.ClearOpeningLines(start, bend, head, slot, tag.TagText.TrimEnd('-'));
+            if (point == head) continue;
+            if (!plan.TryCreate("Полка марки отверстия", () =>
+            {
+                var z = tag.TagHeadPosition.Z;
+                tag.TagHeadPosition = plan.Point(point, z);
+                tag.SetLeaderElbow(tag.GetTaggedReferences().Single(), plan.Point(elbow, z));
+            })) continue;
+            if (point.Y - 0.25 * plan.Paper < slot.Bottom)
+                plan.Layout.Reserve(slot with { Bottom = point.Y - 0.25 * plan.Paper, Top = slot.Bottom });
+            plan.Layout.Leader(start, elbow);
+            plan.Layout.Leader(elbow, point);
+        }
+#endif
     }
 
     private PlanBox OpeningBox(IndependentTag independent, PlanBox relative, bool compact = false)
@@ -401,12 +424,13 @@ internal sealed class PlanMarks(PlanContext plan)
             // Try endpoints inside the opening before extending the shelf.
 #if REVIT2022_OR_GREATER
             bool freeEnd = false;
+            bool standard = false;
             if (routed && plan.Bounds(item.Host) is { } hole)
             {
                 var number = (IndependentTag)item.Tag;
                 var compact = OpeningBox(number, bounds.Value.Shift(-head.X, -head.Y), compact: true);
                 // Only a recognised single-line shelf has a compact box.
-                bool standard = compact != relative;
+                standard = compact != relative;
                 var shelf = plan.Layout.OpeningRoute(hole, ref relative, compact);
                 if (shelf is { } route)
                 {
@@ -525,6 +549,11 @@ internal sealed class PlanMarks(PlanContext plan)
             {
                 plan.Layout.Leader(start, bend);
                 plan.Layout.Leader(bend, point.Value);
+#if REVIT2022_OR_GREATER
+                if (freeEnd && standard)
+                    shelvesToCheck.Add(((IndependentTag)item.Tag, start, bend, point.Value,
+                        relative.Shift(point.Value.X, point.Value.Y)));
+#endif
             }
         }
         // Flush the new leader geometry before another dimension attempt can

@@ -6,6 +6,96 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Theory]
+    [InlineData("19", 1.0, 0.1)]
+    [InlineData("103", 2.0, 1)]
+    [InlineData("103", -2.0, 2)]
+    public void VerticalWitnessClearsOuterDigitWithoutMovingShelfBend(string number, double offset, double paper)
+    {
+        var layout = new PlanLayout(paper);
+        var head = new PlanPoint(offset * paper, 0);
+        var bend = head.Shift(4 * paper, 0);
+        var start = head.Shift(0, -6 * paper);
+        var slot = new PlanBox(-2.55 * paper, -1.2 * paper, 2.55 * paper, 4.2 * paper).Shift(head.X, 0);
+        layout.Reserve(slot);
+        layout.Leader(start, bend);
+        layout.Leader(bend, head);
+        layout.Extension(new(0, -paper), new(0, 7 * paper));
+
+        var moved = layout.ClearOpeningLines(start, bend, head, slot, number);
+
+        Assert.Equal(bend, moved.Bend);
+        Assert.Equal(head.Y, moved.Head.Y);
+        Assert.InRange((moved.Head.X - head.X) * Math.Sign(offset) / paper, 0.25, 0.55);
+        Assert.Equal(moved, layout.ClearOpeningLines(start, bend, moved.Head, slot, number));
+    }
+
+    [Theory]
+    [InlineData("120")]
+    [InlineData("94")]
+    public void DroppingShelfCanCrossItsFormerLeaderOnly(string digits)
+    {
+        var layout = new PlanLayout(1);
+        var head = new PlanPoint(0, 0);
+        var bend = new PlanPoint(-3.55, 0);
+        var start = new PlanPoint(-2, 9);
+        var slot = new PlanBox(-2.55, -1.2, 2.55, 4.2);
+        layout.Reserve(slot);
+        layout.Leader(start, bend);
+        layout.Leader(bend, head);
+        layout.Extension(new(-4, 2.95), new(6, 2.95));
+
+        var moved = layout.ClearOpeningLines(start, bend, head, slot, digits);
+
+        Assert.Equal(-0.5, moved.Head.Y, 6);
+        Assert.Equal(moved.Head.Y, moved.Bend.Y);
+        Assert.Equal(bend.X, moved.Bend.X);
+        layout.Leader(new(-3, -1), new(-3, -0.25));
+        Assert.Equal((head, bend), layout.ClearOpeningLines(start, bend, head, slot, digits));
+    }
+
+    [Fact]
+    public void ShelfCanPassBelowWitnessWhenDimensionTextBlocksTheUpperRoute()
+    {
+        var layout = new PlanLayout(1);
+        var head = new PlanPoint(0, 0);
+        var bend = new PlanPoint(10, 0);
+        var start = new PlanPoint(6.8, 7.8);
+        var slot = new PlanBox(-2.5, -1.2, 2.5, 4.2);
+        layout.Reserve(slot);
+        layout.Reserve(new(3.15, 0.18, 7.85, 5.03));
+        layout.Leader(start, bend);
+        layout.Leader(bend, head);
+        layout.Extension(new(-7, 0.95), new(8.6, 0.95));
+
+        var moved = layout.ClearOpeningLines(start, bend, head, slot, "94");
+
+        Assert.Equal(-2.5, moved.Head.Y, 6);
+        Assert.Equal(moved.Head.Y, moved.Bend.Y);
+        Assert.InRange(moved.Bend.X, 10.5, 11.5);
+        layout.Obstacle(new(-1, -3, 1, -2));
+        Assert.Equal((head, bend), layout.ClearOpeningLines(start, bend, head, slot, "94"));
+    }
+
+    [Theory]
+    [InlineData("grid")]
+    [InlineData("dimension")]
+    [InlineData("witness")]
+    public void WitnessAdjustmentMustNotPushDigitsOntoAnotherLine(string obstacle)
+    {
+        var layout = new PlanLayout(1);
+        var head = new PlanPoint(0, 0);
+        var bend = new PlanPoint(-3.5, 0);
+        var slot = new PlanBox(-2.5, -1.2, 2.5, 4.2);
+        layout.Extension(new(-1, 0), new(-1, 6));
+        var line = new PlanBox(1.48, 1, 1.54, 6);
+        if (obstacle == "grid") layout.Grid(line);
+        else if (obstacle == "dimension") layout.Dimension(line, mainLine: true);
+        else layout.Extension(new(1.5, 1), new(1.5, 6));
+
+        Assert.Equal((head, bend), layout.ClearOpeningLines(new(-5, 7), bend, head, slot, "19"));
+    }
+
+    [Theory]
     [InlineData(-1, 0.1)]
     [InlineData(1, 0.1)]
     [InlineData(-1, 1)]
