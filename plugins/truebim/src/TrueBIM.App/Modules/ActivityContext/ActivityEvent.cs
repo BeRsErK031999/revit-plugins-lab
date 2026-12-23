@@ -10,6 +10,17 @@ internal sealed record ChangeCount(string Action, string? Category, int Count);
 
 internal readonly record struct ActiveViewContext(string? ViewType, bool? SheetActive, bool? InsideSheet)
 {
+    internal static bool ConfirmedViewport(long sheet, long active, IEnumerable<long> windows, IEnumerable<long> placed)
+    {
+        int matches = 0;
+        foreach (long window in windows)
+        {
+            if (window == sheet) return false;
+            if (window == active) matches++;
+        }
+        return matches == 1 && placed.Contains(active);
+    }
+
     // On an active sheet Revit replaces its window's ID by the activated viewport's view.
     // If more than one placed view is open, only an independent focus signal can disambiguate.
     internal static long? ResolveSheetWindow(long sheet, long? focusedChild,
@@ -92,6 +103,27 @@ internal sealed class ChangeSummary
 }
 
 internal enum FileAction { Save, SaveAs, Sync }
+
+// Revit can return a different managed wrapper for the same open document on each
+// callback. Use native document equality on the UI thread, never wrapper identity.
+internal sealed class DocumentSessions<T>(Func<T, bool> valid) where T : class
+{
+    private readonly List<(T Source, DocumentActivity State)> open = new();
+
+    internal DocumentActivity For(T source)
+    {
+        open.RemoveAll(entry => !valid(entry.Source));
+        foreach (var entry in open)
+            if (entry.Source.Equals(source)) return entry.State;
+        var state = new DocumentActivity();
+        open.Add((source, state));
+        return state;
+    }
+
+    internal void Remove(T source) => open.RemoveAll(entry => !valid(entry.Source) || entry.Source.Equals(source));
+
+    internal void Clear() => open.Clear();
+}
 
 // One instance per document and permission. IDs stay in memory and never enter a ChangeCount.
 internal sealed class DocumentActivity

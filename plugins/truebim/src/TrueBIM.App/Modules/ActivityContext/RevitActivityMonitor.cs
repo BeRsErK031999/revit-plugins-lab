@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Events;
 using Autodesk.Revit.UI;
@@ -9,7 +8,8 @@ namespace TrueBIM.App.Modules.ActivityContext;
 internal sealed class RevitActivityMonitor
 {
     private readonly ActivityBuffer buffer = new(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Now);
-    private ConditionalWeakTable<Document, DocumentActivity> documents = new();
+    private readonly DocumentSessions<Document> documents = new(document => document.IsValidObject);
+    private readonly RevitObservation observation = new();
     private (DocumentActivity Document, long Id, ActiveViewContext View)? lastView;
     private long nextIdle;
     private string? session;
@@ -69,7 +69,8 @@ internal sealed class RevitActivityMonitor
     private void Reset(string? next)
     {
         session = next;
-        documents = new();
+        documents.Clear();
+        observation.ReleaseSheet();
         lastView = null;
         nextIdle = 0;
     }
@@ -108,6 +109,7 @@ internal sealed class RevitActivityMonitor
 
     private void LostView(long now)
     {
+        observation.ReleaseSheet();
         if (lastView.HasValue) Emit(now, "view", default);
         lastView = null;
     }
@@ -121,8 +123,8 @@ internal sealed class RevitActivityMonitor
     private void ObserveView(Document document, long now, View? activated = null)
     {
         if (document.IsLinked) return;
-        var state = documents.GetOrCreateValue(document);
-        var (id, context) = RevitObservation.ViewOf(document, activated);
+        var state = documents.For(document);
+        var (id, context) = observation.ViewOf(document, state, activated);
         if (id is null)
         {
             LostView(now);
@@ -136,13 +138,14 @@ internal sealed class RevitActivityMonitor
     private void Closing(object? sender, DocumentClosingEventArgs args) => Capture(_ =>
     {
         documents.Remove(args.Document);
+        observation.ReleaseSheet();
     });
 
     private void Changed(object? sender, DocumentChangedEventArgs args) => Capture(now =>
     {
         var document = args.GetDocument();
         if (document.IsLinked) return;
-        var state = documents.GetOrCreateValue(document);
+        var state = documents.For(document);
         ChangeCount[] changes = RevitObservation.Changes(args, document, state);
         string operation = args.Operation switch
         {
@@ -151,7 +154,7 @@ internal sealed class RevitActivityMonitor
             UndoOperation.TransactionRedone => "redo",
             _ => "other"
         };
-        Emit(now, "change", RevitObservation.ViewOf(document).Context, operation, changes);
+        Emit(now, "change", observation.ViewOf(document, state).Context, operation, changes);
     });
 
     private void Saving(object? sender, DocumentSavingEventArgs args) =>
@@ -169,15 +172,16 @@ internal sealed class RevitActivityMonitor
 
     private void Begin(Document document, FileAction action, long now)
     {
-        if (!document.IsLinked) documents.GetOrCreateValue(document).Begin(action, now);
+        if (!document.IsLinked) documents.For(document).Begin(action, now);
     }
 
     private void Finish(Document document, FileAction action, long now, RevitAPIEventStatus status)
     {
         if (document.IsLinked) return;
-        long? start = documents.GetOrCreateValue(document).Finish(action, now);
+        var state = documents.For(document);
+        long? start = state.Finish(action, now);
         if (status != RevitAPIEventStatus.Succeeded) return;
-        Emit(now, action == FileAction.Sync ? "sync" : "save", RevitObservation.ViewOf(document).Context, start: start);
+        Emit(now, action == FileAction.Sync ? "sync" : "save", observation.ViewOf(document, state).Context, start: start);
     }
 
     private bool Emit(long now, string kind, ActiveViewContext view, string? operation = null,

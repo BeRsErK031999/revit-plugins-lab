@@ -9,6 +9,37 @@ public sealed class ActivityEventTests
 {
     private const string Session = "0123456789abcdef0123456789abcdef";
 
+    private sealed record Wrapper(int Id);
+
+    [Fact]
+    public void RecreatedWrappersShareStateOnlyUntilCloseInvalidationOrLogout()
+    {
+        Wrapper? invalid = null;
+        var documents = new DocumentSessions<Wrapper>(wrapper => !ReferenceEquals(wrapper, invalid));
+        var first = new Wrapper(1);
+        var state = documents.For(first);
+        Assert.Same(state, documents.For(new Wrapper(1)));
+        Assert.NotSame(state, documents.For(new Wrapper(2)));
+        invalid = first;
+        var reopened = documents.For(new Wrapper(1));
+        Assert.NotSame(state, reopened);
+        documents.Remove(new Wrapper(1));
+        var afterClose = documents.For(new Wrapper(1));
+        Assert.NotSame(reopened, afterClose);
+        documents.Clear();
+        Assert.NotSame(afterClose, documents.For(new Wrapper(1)));
+    }
+
+    [Fact]
+    public void LiveSheetWindowRequiresOneMatchingOpenViewportAndCurrentPlacement()
+    {
+        Assert.True(ActiveViewContext.ConfirmedViewport(1, 2, [3, 2], [2, 4]));
+        Assert.False(ActiveViewContext.ConfirmedViewport(1, 2, [1, 2], [2]));
+        Assert.False(ActiveViewContext.ConfirmedViewport(1, 2, [2, 2], [2]));
+        Assert.False(ActiveViewContext.ConfirmedViewport(1, 2, [2], [3]));
+        Assert.False(ActiveViewContext.ConfirmedViewport(1, 2, [3], [2]));
+    }
+
     [Fact]
     public void SheetWindowRequiresAnActiveSheetAndUnambiguousViewportEvidence()
     {
