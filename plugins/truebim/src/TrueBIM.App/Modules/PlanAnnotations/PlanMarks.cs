@@ -403,19 +403,8 @@ internal sealed class PlanMarks(PlanContext plan)
             bool freeEnd = false;
             if (routed && plan.Bounds(item.Host) is { } hole)
             {
-                var shelf = plan.Layout.OpeningShelf(hole, relative, fine: true);
-                if (shelf == null)
-                {
-                    // One line of digits above a standard shelf can sit
-                    // between a shaft and a dimension line. Retain the full
-                    // width and the leader clearance on both sides.
-                    var compact = OpeningBox((IndependentTag)item.Tag, bounds.Value.Shift(-head.X, -head.Y), compact: true);
-                    if (compact != relative && plan.Layout.OpeningShelf(hole, compact, fine: true) is { } tight)
-                    {
-                        relative = compact;
-                        shelf = tight;
-                    }
-                }
+                var compact = OpeningBox((IndependentTag)item.Tag, bounds.Value.Shift(-head.X, -head.Y), compact: true);
+                var shelf = plan.Layout.OpeningRoute(hole, ref relative, compact);
                 if (shelf is { } route)
                 {
                     point = route.Head;

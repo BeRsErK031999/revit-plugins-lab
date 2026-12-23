@@ -6,6 +6,85 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void ShortThicknessUsesAClearLeaderBeforeAnInlineGridCrossing(bool horizontal, bool atStart)
+    {
+        var layout = new PlanLayout(1);
+        layout.Grid(horizontal ? new(-40, 2.7, 40, 2.9) : new(-2.9, -40, -2.7, 40));
+        // The wall hatch already puts the long span on the second row.
+        layout.Obstacle(horizontal ? new(2, 1, 19, 3) : new(-3, 2, -1, 19));
+        var lane = new DimensionLane(horizontal, 0, 1);
+        double[] ticks = atStart ? [0, 0.75, 21.5] : [0, 20.75, 21.5];
+        double[] widths = atStart ? [4, 7] : [7, 4];
+
+        Assert.True(lane.Fit(layout, ticks, 0, widths, 4.15, true, through: true));
+
+        Assert.Equal(3, lane.Lines.Count); // One section and two leaders.
+        Assert.All(lane.Labels, l => Assert.False(layout.OverGrid(l.Bounds)));
+        Assert.False(lane.Labels[0].Bounds.Intersects(lane.Labels[1].Bounds));
+        var thickness = lane.Labels[atStart ? 0 : 1];
+        Assert.True(horizontal ? thickness.Bounds.Top < 0 : thickness.Bounds.Left > 0);
+        Assert.False(layout.OverGrid(lane.Lines[atStart ? 1 : 2]));
+    }
+
+    [Fact]
+    public void ThicknessIsKeptWhenBothSidesOfTheSectionAreBlocked()
+    {
+        var layout = new PlanLayout(1);
+        layout.Grid(new(-2.9, -40, -2.7, 40));
+        layout.Obstacle(new(-30, -10, -5, 30));
+        layout.Obstacle(new(1, -10, 30, 30));
+        var lane = new DimensionLane(false, 0, 1);
+
+        Assert.True(lane.Fit(layout, [0, 0.75, 21.5], 0, [4, 7], 4.15, true, through: true));
+
+        Assert.Equal(2, lane.Labels.Count);
+        Assert.Single(lane.Lines);
+    }
+
+    [Fact]
+    public void ClearThicknessKeepsItsInlinePosition()
+    {
+        var layout = new PlanLayout(1);
+        layout.Grid(new(2, -40, 2.2, 40));
+        var lane = new DimensionLane(false, 0, 1);
+        Assert.True(lane.Fit(layout, [0, 0.75, 21.5], 0, [4, 7], 4.15, true, through: true));
+        Assert.Single(lane.Lines);
+        Assert.Equal(0, lane.Labels[0].Anchor.X);
+        Assert.True(lane.Labels[0].Anchor.Y < 0);
+    }
+
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    public void CorridorShelfCanStayBesideTheOpeningInsteadOfReachingAcrossTheGrid(
+        bool corridor, bool grid, bool useCompact)
+    {
+        var layout = new PlanLayout(1);
+        if (grid) layout.Grid(new(-0.1, -40, 0.1, 40));
+        if (corridor) layout.Dimension(new(-30, 5, 30, 5.2), mainLine: true, corridor: true);
+        layout.Obstacle(new(-1, -40, 60, -0.8));
+        layout.Obstacle(new(-1, 4.3, 60, 40));
+        var hole = new PlanBox(19, -1, 21, 1);
+        var full = new PlanBox(-2.5, -1.2, 2.5, 4.2);
+        var compact = new PlanBox(-2.5, -0.25, 2.5, 3.6);
+        var box = full;
+
+        var route = layout.OpeningRoute(hole, ref box, compact);
+
+        Assert.True(route.HasValue);
+        Assert.Equal(useCompact, route.Value.Head.X > 0);
+        Assert.Equal(useCompact ? compact : full, box);
+        var placed = box.Shift(route.Value.Head.X, route.Value.Head.Y);
+        Assert.True(layout.Free(placed));
+        Assert.NotNull(layout.ShelfBend(route.Value.End, route.Value.Head, placed));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void LongTieSlidesWithinItsTicksWhenAGridCutsTheNumber(bool horizontal)

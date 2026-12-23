@@ -181,6 +181,26 @@ public sealed class PlanLayout(double paper)
         yield return centre.Shift(-x, -y);
     }
 
+    // A long leader across a grid can occupy the only section available
+    // to the next partition. Try the printed height of a one-line tag
+    // before sending it past the grid, retaining its full shelf width.
+    public (PlanPoint Head, PlanPoint End)? OpeningRoute(PlanBox hole, ref PlanBox label, PlanBox compact)
+    {
+        var route = OpeningShelf(hole, label, fine: true);
+        if (label == compact) return route;
+        bool AcrossGrid(PlanPoint from, PlanPoint to) => grids.Any(g =>
+            g.Top - g.Bottom > g.Right - g.Left && Crosses(from, to, g));
+        if (route is { } current && (!NearCorridor(current.End) ||
+            Math.Abs(current.Head.X - current.End.X) < 20 * paper ||
+            !AcrossGrid(current.End, current.Head))) return route;
+        if (OpeningShelf(hole, compact, fine: true) is not { } shorter) return route;
+        if (route is { } original && (AcrossGrid(shorter.End, shorter.Head) ||
+            Math.Abs(shorter.Head.X - shorter.End.X) > Math.Abs(original.Head.X - original.End.X) / 2))
+            return route;
+        label = compact;
+        return shorter;
+    }
+
     public (PlanPoint Head, PlanPoint End)? OpeningShelf(PlanBox hole, PlanBox relative, bool fine = false)
     {
         var centre = new PlanPoint((hole.Left + hole.Right) / 2, (hole.Bottom + hole.Top) / 2);
@@ -347,12 +367,7 @@ public sealed class PlanLayout(double paper)
             foreach (int i in order)
             {
                 var (hole, label) = items[i];
-                var path = OpeningShelf(hole, label, fine: compact != null);
-                if (path == null && compact != null && compact[i] != label)
-                {
-                    label = compact[i];
-                    path = OpeningShelf(hole, label, fine: true);
-                }
+                var path = compact == null ? OpeningShelf(hole, label) : OpeningRoute(hole, ref label, compact[i]);
                 if (path is not { } route) { blocked.Add(i); continue; }
                 var box = label.Shift(route.Head.X, route.Head.Y);
                 var bend = ShelfBend(route.End, route.Head, box)!.Value;
@@ -975,9 +990,18 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
             }
             // In long rows a wide span leaves room to move its text off a grid.
             if ((to - from - width) / 2 > 0.2 * paper && Place(centre, 0, witnessCount >= 8)) continue;
-            if (Inline(true) || Inline(false)) continue;
+            // A grid parallel to a wall section can run through every
+            // inline position for the thickness. Try a clear leader first
+            // and keep the old inline slot if both sides are blocked.
+            bool shortTie = through && !corridor && witnessCount == 0 &&
+                widths.Count == 2 && to - from <= paper && to - from < width &&
+                layout.OverGrid(new PlanDimensionText(anchor, width, height, horizontal).Bounds);
+            if (Inline(true) || !shortTie && Inline(false)) continue;
             // A second row is useful only when the text can be moved clear of the ticks.
             double side = horizontal ? 1 : -1;
+            // Keep the leader on this side of the grid. A label beyond
+            // it can displace the perpendicular room dimension onto an axis.
+            if (shortTie) side = -side;
             var reach = Math.Min((to - from) / 2, width / 2 + 0.8 * paper);
             bool SecondRow(double offset, bool avoidGrid)
             {
@@ -1017,6 +1041,7 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
             if (through && widths.Count >= 7 && (SecondRow(row + side * 3.5 * paper, true) ||
                 SecondRow(-row - side * 3.5 * paper, true))) continue;
             if (pair && (RefitPair(row) || RefitPair(-row))) continue;
+            if (shortTie && Inline(false)) continue;
             if (SecondRow(row, false) || SecondRow(-row, false)) continue;
             // A short return can share a witness with the next dimension.
             // Centre its leader between the ticks, keeping the whole text
