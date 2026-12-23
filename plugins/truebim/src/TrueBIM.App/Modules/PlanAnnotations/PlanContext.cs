@@ -94,7 +94,11 @@ internal sealed class PlanContext
         {
             if (host is FamilyInstance && CategoryOf(host) is BuiltInCategory.OST_Doors or BuiltInCategory.OST_GenericModel or BuiltInCategory.OST_Windows
                 && ReserveSymbol(host)) continue;
-            if (Bounds(host) is { } box) Layout.Obstacle(box);
+            if (Bounds(host) is not { } box) continue;
+            Layout.Obstacle(box);
+            // Use the same projected wall ends for obstacles and witnesses.
+            // Do not request view geometry again while creating dimensions.
+            if (host is Wall) footprints[host.Id] = box;
         }
         foreach (var floor in Visible.OfType<Floor>()) ReserveFloorEdges(floor);
         foreach (var line in new FilteredElementCollector(Document, view.Id)
