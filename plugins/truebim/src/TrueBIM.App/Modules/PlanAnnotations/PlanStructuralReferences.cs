@@ -68,6 +68,14 @@ internal sealed partial class PlanDimensions
                 var value = Along(plan.Project(transform.OfPoint(face.Origin)), horizontal);
                 var station = new Station(value, face.Reference.CreateLinkReference(link));
                 supports.Add(new(station, horizontal, Along(plan.Project(normal), horizontal), span.Min(), span.Max()));
+                // In the host view the outline of a linked pier is not one
+                // of the local walls. At the cut, alternate solid and void
+                // intervals so the opening between two jambs stays free.
+                span.Sort();
+                PlanPoint Point(double at) => horizontal ? new(value, at) : new(at, value);
+                for (int i = 1; i < span.Count; i += 2)
+                    if (span[i] - span[i - 1] > Tolerance)
+                        plan.Layout.Boundary(Point(span[i - 1]), Point(span[i]));
             }
         }
     }

@@ -9,7 +9,7 @@ internal sealed partial class PlanDimensions
     private readonly HashSet<ElementId> concrete = [];
     private readonly Dictionary<ElementId, List<WallFace>> byWall = [];
     private readonly Dictionary<ElementId, (WallFace Left, WallFace Right)> sides = [];
-    private sealed record WallOpening(FamilyInstance Instance, double Min, double Max, double Bottom);
+    private sealed record WallOpening(FamilyInstance Instance, double Min, double Max, double Bottom, bool InLining);
     private readonly Dictionary<ElementId, List<WallOpening>> wallOpenings = [];
 
     private void IndexWalls()
@@ -46,11 +46,12 @@ internal sealed partial class PlanDimensions
         {
             if (PlanContext.CategoryOf(hole) != BuiltInCategory.OST_GenericModel ||
                 hole.Host is not Wall wall || !byWall.ContainsKey(wall.Id) ||
-                !mainWalls.Contains(wall.Id) && !PlanLayout.IsSheetFacing(wall.Name, wall.Width * 304.8) ||
                 Doc.GetElement(hole.LevelId) is Level floor &&
                     Math.Abs(floor.ProjectElevation - View.GenLevel.ProjectElevation) > Tolerance ||
                 !PlanLayout.MatchesFilter(hole.Symbol.FamilyName, "отверст|проём|проем|opening")) continue;
             var run = runs.First(r => r.Wall.Id == wall.Id);
+            bool inLining = !mainWalls.Contains(wall.Id) && !PlanLayout.IsSheetFacing(wall.Name, wall.Width * 304.8);
+            if (inLining && (!PlanLayout.IsFinishLayer(wall.Name) || !sides.ContainsKey(wall.Id))) continue;
             var locations = new List<double>();
             var bottom = double.MaxValue;
             try
@@ -77,10 +78,24 @@ internal sealed partial class PlanDimensions
             }
             if (locations.Count < 2 || locations.Max() - locations.Min() <= Tolerance) continue;
             if (settings.BelowPartitionCut && PlanLayout.AboveBrickPartitionCut(wall.Name, bottom, cutHeight)) continue;
-            penetrations.Add((run, locations.Min(), locations.Max()));
+            var min = locations.Min();
+            var max = locations.Max();
+            if (inLining)
+            {
+                // A high vent can belong to the separate insulation layer. Keep its
+                // family as the witness, but take the datum from the adjoining bay.
+                var layer = sides[wall.Id];
+                var backing = runs.Where(r => r.Horizontal == run.Horizontal && mainWalls.Contains(r.Wall.Id) &&
+                    sides.TryGetValue(r.Wall.Id, out var faces) &&
+                    PlanLayout.BacksOpening(layer.Left.Station.Value, layer.Right.Station.Value,
+                        faces.Left.Station.Value, faces.Right.Station.Value, r.Min, r.Max, min, max)).Take(2).ToList();
+                if (backing.Count != 1) continue;
+                run = backing[0];
+            }
+            else penetrations.Add((run, min, max));
             if (plan.Bounds(hole) is { } bounds) plan.Layout.Opening(bounds);
-            if (!wallOpenings.TryGetValue(wall.Id, out var list)) wallOpenings[wall.Id] = list = [];
-            list.Add(new(hole, locations.Min(), locations.Max(), bottom));
+            if (!wallOpenings.TryGetValue(run.Wall.Id, out var list)) wallOpenings[run.Wall.Id] = list = [];
+            list.Add(new(hole, min, max, bottom, inLining));
         }
     }
 
@@ -154,12 +169,16 @@ internal sealed partial class PlanDimensions
         var id = run.Wall.Id;
         var ends = byWall[id].Where(f => f.Horizontal == run.Horizontal).ToList();
         var cut = PlanLayout.DistinctStations(ends.Where(f => OnFace(f, run.Axis)), f => f.Station.Value);
-        double offset = Offset + run.Wall.Width / 2;
+        // Keep the doorway close enough to leave the adjacent corridor row clear.
+        bool atEnd = corridorEnds.Any(e => e.Cuts[0].Wall.Id == id) || corridorEndWalls.Contains(id);
+        var inset = atEnd || corridorCuts.Contains(id) ? 5 : steppedPartitions.Contains(id) ? 7 : 10;
+        double offset = Math.Min(Offset, inset * plan.Paper) + run.Wall.Width / 2;
         var returns = new List<(double Limit, int Side, Station From, Station To)>();
         if (wallOpenings.TryGetValue(id, out var openings))
         {
             foreach (var opening in openings)
             {
+                if (opening.InLining && !perimeter) continue;
                 if (!PlanLayout.DimensionOpening(perimeter, opening.Bottom, cutHeight)) continue;
                 if (perimeter)
                 {
@@ -244,6 +263,7 @@ internal sealed partial class PlanDimensions
                     s.Station.Value < Math.Max(t.To.Value, t.Limit) - Tolerance))
                 .GroupBy(t => t.Side).OrderByDescending(g => g.Count()).FirstOrDefault();
             var stations = new List<Station> { l.Station, r.Station };
+            if (ties != null && CorridorBays(run, ties.Key, l.Station, r.Station)) continue;
             if (LayeredReturn(run, l.Station, r.Station, offset)) continue;
             if (ties != null) stations.AddRange(ties.SelectMany(t => new[] { t.From, t.To }));
             else
@@ -275,6 +295,9 @@ internal sealed partial class PlanDimensions
                         .SelectMany(a => new[] { sides[a.Wall.Id].Left.Station, sides[a.Wall.Id].Right.Station })
                         .FirstOrDefault(s => Math.Abs(s.Value - near.Value) < Tolerance);
                     if (contact != null) returnFace = contact;
+                    else if (corridorCuts.Contains(id) && Math.Min(Math.Abs(near.Value - run.Min),
+                        Math.Abs(near.Value - run.Max)) <= Tolerance)
+                        returnFace = near;
                 }
                 if (returnFace != null) stations.Add(returnFace);
                 else if (cut.Count >= 3)
@@ -363,7 +386,7 @@ internal sealed partial class PlanDimensions
 
     private readonly HashSet<ElementId> measuredWalls = [];
 
-    private void CrossWalls(bool firstPass)
+    private void CrossWalls(bool firstPass, bool early = false)
     {
         foreach (bool horizontal in new[] { true, false })
         {
@@ -380,6 +403,11 @@ internal sealed partial class PlanDimensions
                 bool atOpening = withOpenings.Contains(run.Wall.Id) ||
                     OppositeReturn(run, (run.Min + run.Max) / 2) != null;
                 if (firstPass != atOpening) continue;
+                // Reserve the two ends of a crowded recess before the
+                // opening shelves. Other walls keep the usual drawing order.
+                bool shortPier = run.Max - run.Min <= 3 * plan.Paper;
+                if (early && (run.Wall.Width > plan.Paper || !shortPier && !wallOpenings.ContainsKey(run.Wall.Id) ||
+                    !plan.Layout.NearCorridor(plan.Project(At(run.Axis, (run.Min + run.Max) / 2, horizontal))))) continue;
                 bool SolidAt(Run r, double position)
                 {
                     if (position <= r.Min + Tolerance || position >= r.Max - Tolerance) return false;
@@ -430,6 +458,19 @@ internal sealed partial class PlanDimensions
                     tied = anchor != null;
                     cross = position;
                 }
+                if (early && (best.Count != 3 || !best.Any(s => Doc.GetElement(s.Reference.ElementId) is RevitLinkInstance) ||
+                    best.Max(s => s.Value) - best.Min(s => s.Value) < 4 * plan.Paper)) continue;
+                if (early && shortPier)
+                {
+                    var target = plan.Layout.OpenSide(plan.Project(At(run.Axis, cross, horizontal)), horizontal);
+                    if (target == 0) continue;
+                    int before = plan.Issues.Count;
+                    if (Create(best, horizontal, cross + target * 5 * plan.Paper,
+                        $"Привязка простенка к КР · стена {run.Wall.Id}", cross, fixedSection: true))
+                        done.Add(run.Wall.Id);
+                    else plan.Issues.RemoveRange(before, plan.Issues.Count - before);
+                    continue;
+                }
                 if (best.Count < 2)
                 {
                     missing.Add(run.Wall.Id);
@@ -458,6 +499,7 @@ internal sealed partial class PlanDimensions
                 if (!tied) untied.Add(run.Wall.Id);
                 // The dimension is drawn in the section through the chosen walls.
                 // Keep its text clear of the wall hatching and the other direction.
+                int issueStart = plan.Issues.Count;
                 if (Create(best, horizontal, cross, $"Толщина и привязка · стена {run.Wall.Id}", cross,
                     sections: sections.Where(SectionFits).ToList()))
                 {
@@ -467,18 +509,42 @@ internal sealed partial class PlanDimensions
                         done.Add(pair.Key);
                     continue;
                 }
+                if (early)
+                {
+                    plan.Issues.RemoveRange(issueStart, plan.Issues.Count - issueStart);
+                    continue;
+                }
                 bool SectionFits(double x) => walls.Where(w => best.Any(s => s.Reference.ElementId == w.Wall.Id))
                     .All(w => SolidAt(w, x));
                 // A failed long tie must not hide the thickness of a door
                 // pier. Keep the missing tie in the report for the designer.
-                if (tied && withOpenings.Contains(run.Wall.Id))
+                if (tied && !withOpenings.Contains(run.Wall.Id) && wallOpenings.ContainsKey(run.Wall.Id) &&
+                    run.Wall.Width <= plan.Paper && plan.Layout.NearCorridor(plan.Project(At(run.Axis, cross, horizontal))))
+                {
+                    // Even when a shelf blocks the long tie to the frame,
+                    // the solid end of the partition can still give its width.
+                    var edges = sides[run.Wall.Id];
+                    if (sections.Count > 0 && Create([edges.Left.Station, edges.Right.Station], horizontal, cross,
+                        $"Толщина у отверстия · стена {run.Wall.Id}", cross, sections: sections, fixedSection: true))
+                        done.Add(run.Wall.Id);
+                }
+                else if (tied && withOpenings.Contains(run.Wall.Id))
                 {
                     var pair = sides[run.Wall.Id];
                     var pier = new[] { 0.94, 0.06, 0.8, 0.2, 0.5 }
                         .Select(t => run.Min + t * (run.Max - run.Min)).Where(p => SolidAt(run, p))
                         .DefaultIfEmpty(cross).First();
+                    // A nearby return can leave less than a paper millimetre
+                    // between its label and the door witness. Sample both
+                    // half steps, but never move into the opening.
+                    var near = new[] { pier - 0.5 * plan.Paper, pier + 0.5 * plan.Paper }
+                        .Where(x => SolidAt(run, x)).ToList();
+                    // A shelf can block the entire near pier. Include
+                    // solid sections on the other side of a narrow door.
+                    if (run.Wall.Width <= plan.Paper && plan.Layout.NearCorridor(plan.Project(At(run.Axis, pier, horizontal))))
+                        near.AddRange(sections);
                     if (Create([pair.Left.Station, pair.Right.Station], horizontal, pier,
-                        $"Толщина у проёма · стена {run.Wall.Id}", pier)) done.Add(run.Wall.Id);
+                        $"Толщина у проёма · стена {run.Wall.Id}", pier, sections: near)) done.Add(run.Wall.Id);
                 }
             }
             if (missing.Count > 0)
