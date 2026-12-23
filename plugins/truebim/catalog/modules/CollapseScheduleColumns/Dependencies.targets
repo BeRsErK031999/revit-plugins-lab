@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup>
+    <Compile Include="$(AppSource)/Commands/TrueBimCommandActions.CollapseScheduleColumns.cs" />
+    <Compile Include="$(AppSource)/Modules/ITrueBimModule.cs" />
+  </ItemGroup>
+</Project>

@@ -58,7 +58,8 @@ internal static class PlanDimensionLayout
     }
 
     public static DimensionLane Arrange(PlanContext plan, Dimension dim, IReadOnlyList<double> stations,
-        bool horizontal, double axis, double? wallAxis, bool keepSide, IReadOnlyList<double>? sections)
+        bool horizontal, double axis, double? wallAxis, bool keepSide, IReadOnlyList<double>? sections,
+        bool corridor, bool fixedSection = false)
     {
         double paper = plan.Paper;
         var size = TextSize(plan, dim);
@@ -68,7 +69,22 @@ internal static class PlanDimensionLayout
         DimensionLane? best = null;
         double cost = double.PositiveInfinity;
         var candidates = Positions(axis, wallAxis, paper);
+        // A tight row can have only half a millimetre of play between a
+        // grid and the wall. Sample that gap as well for consecutive labels.
+        bool crowded = Enumerable.Range(1, Math.Max(0, widths.Count - 4))
+            .Any(i => DimensionLane.ShortRunEnd(stations, widths, i, paper) >= i + 2);
+        if (crowded && wallAxis.HasValue && axis != wallAxis)
+            candidates = candidates.Concat(candidates.Select(p =>
+                p + Math.Sign(p - wallAxis.Value) * (0.5 * paper + 1e-9)));
         if (sections != null) candidates = candidates.Concat(sections).Distinct();
+        if (widths.Count == 1 && wallAxis.HasValue && axis != wallAxis &&
+            stations[1] - stations[0] < 2 * paper && plan.Layout.NearCorridor(plan.Project(labels[0].Origin)))
+        {
+            // Fit a tick and a centred leader in the gap at the fold.
+            var inset = (size + 1.65 * paper) / 2 + 0.1 * paper;
+            candidates = candidates.Concat(new[] { wallAxis.Value + inset, wallAxis.Value - inset });
+        }
+        if (fixedSection) candidates = sections ?? new[] { axis };
         foreach (var position in candidates)
         {
             // A long section must stay inside the range where the walls
@@ -79,11 +95,23 @@ internal static class PlanDimensionLayout
             var lane = new DimensionLane(horizontal, position, paper);
             var origin = sections?.Contains(position) == true ? position : wallAxis ?? axis;
             if (!lane.Fit(plan.Layout, stations, origin, widths, size + 1.65 * paper, wallAxis.HasValue,
-                through: wallAxis == axis)) continue;
+                through: wallAxis == axis || fixedSection, corridor: corridor)) continue;
+            // The longitudinal section is shared with the doorway rows.
+            // Keep their clearance when the proposed position already fits.
+            if (corridor && position == axis)
+            {
+                best = lane;
+                break;
+            }
             var score = Math.Abs(position - axis) / paper;
             for (int i = 0; i < labels.Count; i++)
             {
-                if (plan.Layout.OverGrid(lane.Labels[i].Bounds)) score += 0.5;
+                var bounds = lane.Labels[i].Bounds;
+                if (plan.Layout.OverGrid(bounds))
+                    score += (crowded || widths.Count == 1 && wallAxis.HasValue &&
+                        (axis != wallAxis || !fixedSection && sections is { Count: > 2 }) &&
+                        stations[1] - stations[0] <= widths[0] + 0.4 * paper) &&
+                        plan.Layout.OverGrid(bounds.Expand((!crowded && wallAxis == axis ? -0.4 : -0.8) * paper)) ? 3 : 0.5;
                 // A short dimension over a hole can block every route for
                 // its shelf. Prefer a nearby clear section when available.
                 if (wallAxis == axis && plan.Layout.BlocksOpening(lane.Labels[i].Bounds)) score += 8;
@@ -97,6 +125,9 @@ internal static class PlanDimensionLayout
             if (cost < 1) break;
         }
         if (best == null) throw new InvalidOperationException("Нет свободного ряда для всех чисел размера.");
+        if (wallAxis == axis && !corridor && widths.Count == 2 && sections != null &&
+            Math.Min(stations[1] - stations[0], stations[2] - stations[1]) <= paper)
+            best.ClearTieGrid(plan.Layout, stations);
         var normal = horizontal ? plan.View.UpDirection : plan.View.RightDirection;
         var shift = normal * (best.Axis - axis);
         if (shift.GetLength() > 1e-7)
@@ -135,7 +166,7 @@ internal static class PlanDimensionLayout
         {
             // A narrow paper step can put the next row over the preceding text.
             // Expand outwards until it fits instead of losing the entire row.
-            for (int extra = 1; extra <= 8; extra++) yield return axis - extra * paper;
+            for (int extra = 1; extra <= PlanLayout.ExteriorSearchMm; extra++) yield return axis - extra * paper;
             yield break;
         }
         var offset = axis - wallAxis.Value;

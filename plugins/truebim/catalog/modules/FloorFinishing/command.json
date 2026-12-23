@@ -1,0 +1,8 @@
+{
+  "id": "FloorFinishing",
+  "text": "Отделка полов",
+  "icon": "FloorFinishing",
+  "module": "GeometricFinishes",
+  "command": "FloorFinishingCommand",
+  "guid": "FD848E26-C056-4221-949B-D788F6CC4B17"
+}

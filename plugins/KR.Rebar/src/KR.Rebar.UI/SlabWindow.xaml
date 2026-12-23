@@ -1,0 +1,158 @@
+<Window x:Class="KR.Rebar.UI.SlabWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:ui="clr-namespace:KR.Rebar.UI"
+ Title="KR.Rebar • Армирование плит" Width="1240" Height="840" MinWidth="960" MinHeight="620"
+ WindowStartupLocation="CenterOwner" ShowInTaskbar="False" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13"
+ Foreground="#182433" Background="#F5F7FA" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+    <Window.Resources>
+        <ResourceDictionary Source="/KR.Rebar.UI;component/Controls.xaml"/>
+    </Window.Resources>
+    <Grid Background="#F5F7FA">
+        <Grid Margin="16,12,16,14">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <DockPanel Margin="0,0,0,14">
+                <StackPanel x:Name="Profiles" Orientation="Horizontal" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center">
+                    <Button Name="LoadProfile" ToolTip="Загрузить сохранённые настройки из XML (Ctrl+O)">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Glyph}" Data="M1 14 V4 Q1 3 2 3 H7 L9 5 H14 Q15 5 15 6 V8 M1 15 L4 8 H17 L14 15 Z"/>
+                            <TextBlock Text="Открыть профиль"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Name="Save" Margin="8,0,0,0" ToolTip="Сохранить параметры в XML (Ctrl+S)">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Glyph}" Data="M2 2 H13 L16 5 V16 H2 Z M5 2 V7 H12 V2 M5 16 V11 H13 V16"/>
+                            <TextBlock Text="Сохранить"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+                <Border Width="44" Height="44" CornerRadius="12" Background="{StaticResource BlueWash}" Margin="0,0,12,0" VerticalAlignment="Center">
+                    <Canvas Width="28" Height="28">
+                        <Path Stroke="{StaticResource Primary}" StrokeThickness="1.85" StrokeLineJoin="Round"
+                              Data="M2 3 H26 V25 H2 Z M8 3 V25 M14 3 V25 M20 3 V25 M2 9 H26 M2 15 H26 M2 21 H26"/>
+                        <Rectangle Canvas.Left="11" Canvas.Top="11" Width="12" Height="8" Stroke="{StaticResource Accent}" StrokeThickness="2" Fill="#F5F7FA"/>
+                    </Canvas>
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Армирование плит" FontSize="22" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="Subtitle" Margin="0,2,0,0" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </DockPanel>
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="418"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <Border Style="{StaticResource Card}">
+                    <DockPanel Name="Inputs">
+                        <Border DockPanel.Dock="Top" BorderThickness="0,0,0,1" BorderBrush="{StaticResource Line}">
+                            <UniformGrid Rows="1">
+                                <RadioButton x:Name="MeshPage" Content="Сетки" IsChecked="True" Style="{StaticResource Page}"/>
+                                <RadioButton x:Name="HolePage" Content="Проём" Style="{StaticResource Page}"/>
+                                <RadioButton x:Name="EdgePage" Content="Торцы" Style="{StaticResource Page}"/>
+                            </UniformGrid>
+                        </Border>
+                        <Grid>
+                            <ScrollViewer x:Name="MeshScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel Margin="16,14,16,16" x:Name="Fields"/>
+                            </ScrollViewer>
+                            <ScrollViewer x:Name="HoleScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel Margin="16,14,16,16" x:Name="OpeningFields"/>
+                            </ScrollViewer>
+                            <ScrollViewer x:Name="EdgeScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel Margin="16,14,16,16" x:Name="EdgeFields"/>
+                            </ScrollViewer>
+                        </Grid>
+                    </DockPanel>
+                </Border>
+                <Border Grid.Column="1" Margin="12,0,0,0" Style="{StaticResource Card}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="14,8">
+                            <DockPanel>
+                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="4,0,0,0">
+                                    <Button x:Name="ZoomOut" Style="{StaticResource Square}" ToolTip="Уменьшить план" AutomationProperties.Name="Уменьшить">
+                                        <Path Style="{StaticResource Glyph}" Margin="0" Data="M3 9 H15"/>
+                                    </Button>
+                                    <Button x:Name="ZoomIn" Style="{StaticResource Square}" ToolTip="Увеличить план" AutomationProperties.Name="Увеличить">
+                                        <Path Style="{StaticResource Glyph}" Margin="0" Data="M3 9 H15 M9 3 V15"/>
+                                    </Button>
+                                    <Button x:Name="FitButton" ToolTip="Вписать плиту в окно. Также можно дважды щёлкнуть по плану">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Style="{StaticResource Glyph}" Data="M2 7 V2 H7 M11 2 H16 V7 M16 11 V16 H11 M7 16 H2 V11"/>
+                                            <TextBlock Text="Вписать"/>
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                                <WrapPanel VerticalAlignment="Center">
+                                    <CheckBox x:Name="SeeTop" Background="{StaticResource TopInk}" IsChecked="True" Content="Верх" Margin="0,0,16,0"/>
+                                    <CheckBox x:Name="SeeBottom" Background="{StaticResource BottomInk}" IsChecked="True" Content="Низ" Margin="0,0,16,0"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <CheckBox x:Name="SeeFrame" Background="{StaticResource FrameInk}" IsChecked="True" Content="Обрамление"/>
+                                        <ui:HelpMark x:Name="VisibilityHelp" Title="Видимость в предпросмотре" Margin="2,0,0,0"
+                                                     Text="Эти флажки показывают и скрывают сетки и обрамление на плане и разрезах. В модель попадут все стержни, включённые в настройках слева."/>
+                                    </StackPanel>
+                                </WrapPanel>
+                            </DockPanel>
+                        </Border>
+                        <ui:PreviewSurface Grid.Row="1" x:Name="Surface" Margin="1,0" AutomationProperties.Name="План армирования и два разреза"/>
+                        <TextBlock Grid.Row="2" x:Name="PickInfo" Margin="14,6,14,8" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+                        <Border Grid.Row="3" Padding="14,10" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Background="#F8FAFD" CornerRadius="0,0,8,8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.0*"/><ColumnDefinition Width="1.3*"/><ColumnDefinition Width="2.8*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="Стержней" Style="{StaticResource Caption}"/>
+                                    <TextBlock Name="Total" Text="—" FontWeight="SemiBold" FontSize="19"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="Длина по осям" Style="{StaticResource Caption}"/>
+                                    <TextBlock Name="LengthTotal" Text="—" FontWeight="SemiBold" FontSize="19"/>
+                                </StackPanel>
+                                <Border Grid.Column="2" BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0" Padding="14,0,0,0">
+                                    <UniformGrid Rows="1" VerticalAlignment="Center">
+                                        <StackPanel ToolTip="Верхняя сетка">
+                                            <TextBlock Text="Верх" Style="{StaticResource Caption}" Foreground="{StaticResource TopInk}"/>
+                                            <TextBlock Name="TopTotal" FontWeight="SemiBold" Margin="0,4,0,0" Text="—"/>
+                                        </StackPanel>
+                                        <StackPanel ToolTip="Нижняя сетка">
+                                            <TextBlock Text="Низ" Style="{StaticResource Caption}" Foreground="{StaticResource BottomInk}"/>
+                                            <TextBlock Name="BottomTotal" FontWeight="SemiBold" Margin="0,4,0,0" Text="—"/>
+                                        </StackPanel>
+                                        <StackPanel Name="FrameStats">
+                                            <TextBlock Text="Обрамление" Style="{StaticResource Caption}" Foreground="#995904"/>
+                                            <TextBlock Name="FrameTotal" FontWeight="SemiBold" Margin="0,4,0,0" Text="—"/>
+                                        </StackPanel>
+                                    </UniformGrid>
+                                </Border>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Border>
+            </Grid>
+            <DockPanel Grid.Row="2" Margin="0,12,0,0">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                    <Button Content="Отмена" x:Name="Dismiss" MinWidth="96" Height="36" Margin="0,0,8,0" Foreground="{StaticResource Ink}"/>
+                    <Button Content="Разместить" IsEnabled="False" x:Name="ApplyButton" Style="{StaticResource PrimaryButton}" MinWidth="136" Height="36"
+                            ToolTip="Проверить изменения и перейти к подтверждению в Revit"/>
+                </StackPanel>
+                <Button Name="FindOffset" DockPanel.Dock="Right" Content="Найти отступ" Visibility="Collapsed"
+                        VerticalAlignment="Center" Margin="8,0,0,0" Click="OffsetClick"/>
+                <Button Name="DeclineOffset" DockPanel.Dock="Right" Content="Отклонить" Visibility="Collapsed"
+                        VerticalAlignment="Center" Margin="8,0,0,0" Click="DeclineOffsetClick"
+                        ToolTip="Оставить исходные размеры и вернуться к сообщению об ошибке"/>
+                <Button Name="Jump" DockPanel.Dock="Right" Content="Перейти к полю" Visibility="Collapsed" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                <Border Name="StatusIcon" Height="20" Width="20" CornerRadius="10" VerticalAlignment="Center" Margin="0,0,8,0" Background="{StaticResource BlueWash}">
+                    <TextBlock Name="StatusMark" Text="i" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Bold" Foreground="{StaticResource Primary}"/>
+                </Border>
+                <ScrollViewer MaxHeight="64" VerticalScrollBarVisibility="Auto" VerticalAlignment="Center">
+                    <TextBlock x:Name="Notice" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
+                </ScrollViewer>
+            </DockPanel>
+        </Grid>
+    </Grid>
+</Window>

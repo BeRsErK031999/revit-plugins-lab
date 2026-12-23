@@ -26,13 +26,15 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
     // Façade membership is geometry, not the paper offset of the first row.
     private double FacadeDepth => 1000 / 304.8;
     private double cutHeight;
+    private bool checkShelves;
 
-    private sealed record Station(double Value, Reference Reference);
+    private sealed record Station(double Value, Reference Reference, Reference? Preferred = null);
     private sealed record WallFace(ElementId Wall, bool Horizontal, Station Station, PlanarFace Face);
     private sealed record Run(Wall Wall, bool Horizontal, double Axis, double Min, double Max);
 
     public void Place(ChainInput? pick, Action? beforeSections = null)
     {
+        checkShelves = beforeSections != null;
         if (!settings.Grids && !settings.WallChains && pick == null && !settings.RepeatDimensions) return;
         foreach (var dimension in plan.Dimensions)
         {
@@ -50,7 +52,11 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         cutHeight = level.ProjectElevation + range.GetOffset(PlanViewPlane.CutPlane);
         ReadWalls(settings.WallChains || pick != null);
         if (pick != null) PickedChain(pick);
-        if (settings.WallChains) IndexWalls();
+        if (settings.WallChains)
+        {
+            IndexWalls();
+            TiePenetrations(shaftRows: true);
+        }
         foreach (var horizontal in new[] { true, false })
         {
             var bounds = runs.SelectMany(r => r.Horizontal == horizontal
@@ -64,20 +70,38 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             }
             if (bounds.Count == 0) continue;
             double low = bounds.Min(), high = bounds.Max();
-            if (settings.WallChains) WallChains(horizontal, low, high);
+            if (settings.WallChains)
+            {
+                WallChains(horizontal, low, high);
+                ContinuousCorridors(horizontal);
+            }
             if (settings.Grids) GridChains(horizontal, low);
         }
         if (settings.WallChains)
         {
             ThroughRooms(true);
             ThroughRooms(false);
-            ReturnDepths();
-            TiePenetrations();
+            foreach (var draw in corridorRows) draw();
+            foreach (var draw in corridorOpenings) draw();
+            ClosedShafts();
+            PairedPartitions();
+            foreach (var approach in corridorApproaches) approach();
+            ReturnDepths(atCorridorEnd: false);
+            TiePenetrations(shaftRows: false);
+            ShaftReturns(shortFolds: true);
+            if (corridorEnds.Count > 0)
+            {
+                DrawCorridorEnds();
+                ReturnDepths(atCorridorEnd: true);
+            }
+            foreach (var draw in corridorPiers) draw();
+            if (corridorPiers.Count > 0) CrossWalls(firstPass: false, early: true);
             beforeSections?.Invoke();
+            foreach (var draw in localTies) draw();
             InteriorInsulation();
             CrossWalls(firstPass: true);
             CrossWalls(firstPass: false);
-            ShaftReturns();
+            ShaftReturns(shortFolds: false);
         }
     }
 
@@ -271,7 +295,9 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                     (Math.Abs(s.Station.Value - pair.Left.Station.Value) < Tolerance ||
                      Math.Abs(s.Station.Value - pair.Right.Station.Value) < Tolerance)))
                 perimeterWalls.Add(run.Wall.Id);
-            Openings(run, perimeter, run.Axis - low < high - run.Axis ? -1 : 1);
+            void Draw() => Openings(run, perimeter, run.Axis - low < high - run.Axis ? -1 : 1);
+            if (corridorCuts.Contains(run.Wall.Id)) corridorOpenings.Add(Draw);
+            else Draw();
         }
     }
 
@@ -320,7 +346,9 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         bool windows = settings.Choices.Any(c => c.Rule.Role is PlanRole.Window or PlanRole.Curtain);
         var axis = boundary - FacadeOffset - (settings.WallChains ? Step : windows ? 7 * plan.Paper : 0);
         Create(ordered, horizontal, axis, "Шаги осей");
-        if (ordered.Count > 2) Create(new[] { ordered.First(), ordered.Last() }, horizontal, axis - Step, "Габарит по осям");
+        if (ordered.Count > 2)
+            Create(new[] { ordered.First(), ordered.Last() }, horizontal, axis - Step, "Габарит по осям",
+                sections: PlanLayout.GridTotalFallback(axis, Step, plan.Paper));
     }
 
     private string Key(IEnumerable<Reference> refs) => string.Join("|", refs.Select(r =>
@@ -336,10 +364,34 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
     }).OrderBy(x => x, StringComparer.Ordinal));
 
     private bool Create(IEnumerable<Station> input, bool horizontal, double axis, string label, double? wallAxis = null,
-        bool keepSide = false, IReadOnlyList<double>? sections = null)
+        bool keepSide = false, IReadOnlyList<double>? sections = null, bool corridor = false,
+        bool fixedSection = false)
     {
         var ordered = PlanLayout.DistinctStations(input, s => s.Value);
         if (ordered.Count < 2) return false;
+        if (corridor)
+        {
+            // A change of source must not put a second chain over a
+            // previous run. Keep the references of the existing dimension.
+            if (ExistingCorridor(ordered, horizontal, axis) is { } placed) ordered = placed;
+            else if (ordered.Any(s => s.Preferred != null))
+            {
+                var preferred = ordered.Select(s => new Station(s.Value, s.Preferred ?? s.Reference)).ToList();
+                int before = plan.Issues.Count;
+                if (Write(preferred)) return true;
+                plan.Issues.RemoveRange(before, plan.Issues.Count - before);
+                plan.Issues.Add(label + " · Revit отклонил выбранные опоры, проверены исходные грани.");
+            }
+        }
+        return Write(ordered);
+
+        bool Write(List<Station> points) => WriteDimension(points, horizontal, axis, label, wallAxis,
+            keepSide, sections, corridor, fixedSection);
+    }
+
+    private bool WriteDimension(List<Station> ordered, bool horizontal, double axis, string label,
+        double? wallAxis, bool keepSide, IReadOnlyList<double>? sections, bool corridor, bool fixedSection)
+    {
         var key = Key(ordered.Select(s => s.Reference));
         if (existing.Contains(key))
         {
@@ -359,6 +411,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             return true;
         }
         DimensionLane? lane = null;
+        double? witnessGap = null;
         if (!plan.TryCreate(label, () =>
         {
             var line = Line.CreateBound(At(ordered.First().Value, axis, horizontal), At(ordered.Last().Value, axis, horizontal));
@@ -391,16 +444,51 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             bool Equal(IEnumerable<double?> measures) => measures.Zip(expected, PlanLayout.Matches).All(x => x);
             if (values.Length != expected.Count || (!Equal(values) && !Equal(values.Reverse())))
                 throw new InvalidOperationException("Длины сегментов не совпали с привязками.");
+            if (corridor && dim.Segments.Cast<DimensionSegment>().OrderBy(s => Along(plan.Project(s.Origin), horizontal))
+                .Where((s, i) => Math.Abs(Along(plan.Project(s.Origin), horizontal) -
+                    (ordered[i].Value + ordered[i + 1].Value) / 2) > Tolerance).Any())
+                throw new InvalidOperationException("Границы коридорной цепочки сместились.");
             // Equal unsigned lengths could also describe a reflected pair.
             if (ordered.Count == 2 && ordered.Any(s => Doc.GetElement(s.Reference.ElementId) is FamilyInstance) &&
                 Math.Abs(Along(plan.Project(dim.Origin), horizontal) - (ordered[0].Value + ordered[1].Value) / 2) > Tolerance)
                 throw new InvalidOperationException("Опорная плоскость не совпала с гранью отверстия.");
             lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis,
-                wallAxis, keepSide, sections);
+                wallAxis, keepSide, sections, corridor, fixedSection);
+            if (checkShelves && dim.DimensionType.get_Parameter(BuiltInParameter.DIM_WITNS_LINE_CNTRL)?.AsInteger() == 0)
+                witnessGap = dim.DimensionType.get_Parameter(BuiltInParameter.WITNS_LINE_GAP_TO_ELT)?.AsDouble() * View.Scale;
         })) return false;
-        lane!.Reserve(plan.Layout);
+        lane!.Reserve(plan.Layout, corridor);
+        if (witnessGap is { } gap)
+            foreach (var station in ordered) OpeningExtension(station, horizontal, lane.Axis, gap);
         existing.Add(key);
         plan.Chains++;
         return true;
+    }
+
+    // At a section outside the support Revit draws the witness from
+    // the nearest end of the face, even when the row has no wall offset.
+    private void OpeningExtension(Station station, bool horizontal, double axis, double gap)
+    {
+        var reference = station.Reference;
+        double from;
+        if (reference.LinkedElementId != ElementId.InvalidElementId)
+        {
+            var support = supports.FirstOrDefault(s => s.Horizontal == horizontal &&
+                s.Station.Reference.ElementId == reference.ElementId &&
+                s.Station.Reference.LinkedElementId == reference.LinkedElementId &&
+                Math.Abs(s.Station.Value - station.Value) < Tolerance);
+            if (support == null) return;
+            from = Math.Max(support.Low, Math.Min(axis, support.High));
+        }
+        else
+        {
+            var run = runs.FirstOrDefault(r => r.Horizontal != horizontal && r.Wall.Id == reference.ElementId);
+            if (run == null || axis >= run.Min && axis <= run.Max || plan.Bounds(run.Wall) is not { } box) return;
+            from = horizontal ? Math.Max(box.Bottom, Math.Min(axis, box.Top)) :
+                Math.Max(box.Left, Math.Min(axis, box.Right));
+        }
+        if (Math.Abs(axis - from) <= gap) return;
+        PlanPoint Point(double cross) => horizontal ? new(station.Value, cross) : new(cross, station.Value);
+        plan.Layout.Extension(Point(from + Math.Sign(axis - from) * gap), Point(axis));
     }
 }

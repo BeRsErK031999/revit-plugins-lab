@@ -1,0 +1,8 @@
+{
+  "id": "CopyParameters",
+  "text": "Копирование параметров",
+  "icon": "CopyParameters",
+  "module": "BimTools/CopyParameters",
+  "command": "CopyParametersCommand",
+  "guid": "DB70AF1C-6361-405A-B966-0620596856CF"
+}

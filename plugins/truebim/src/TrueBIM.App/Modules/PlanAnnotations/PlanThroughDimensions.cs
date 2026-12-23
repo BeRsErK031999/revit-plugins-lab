@@ -31,12 +31,13 @@ internal sealed partial class PlanDimensions
         }
     }
 
-    private void ReturnDepths()
+    private void ReturnDepths(bool atCorridorEnd)
     {
         foreach (var run in runs.Where(r => mainWalls.Contains(r.Wall.Id) && sides.ContainsKey(r.Wall.Id) &&
             !perimeterWalls.Contains(r.Wall.Id) && !measuredWalls.Contains(r.Wall.Id) &&
             !withOpenings.Contains(r.Wall.Id) && !penetrations.Any(p => p.Run == r) &&
-            r.Max - r.Min > FacadeDepth && r.Wall.Width < 100 / 304.8))
+            r.Max - r.Min > FacadeDepth && r.Wall.Width < 100 / 304.8 &&
+            corridorEnds.Any(e => e.Cuts.Contains(r)) == atCorridorEnd))
         {
             var mid = (run.Max + run.Min) / 2;
             var opposite = OppositeReturn(run, mid);
@@ -51,6 +52,100 @@ internal sealed partial class PlanDimensions
                 measuredWalls.Add(run.Wall.Id);
             else plan.Issues.RemoveRange(before, plan.Issues.Count - before);
         }
+    }
+
+    // Two lightweight partitions next to a pier share one transverse row.
+    // The pier ends at the shorter partition, so its remote side is not the
+    // datum in this section. Prefer a return ending flush with the support.
+    private void PairedPartitions()
+    {
+        if (settings.SelectionOnly || supports.Count == 0) return;
+        var light = runs.Where(r => mainWalls.Contains(r.Wall.Id) && sides.ContainsKey(r.Wall.Id) &&
+            !perimeterWalls.Contains(r.Wall.Id) && !withOpenings.Contains(r.Wall.Id) &&
+            r.Max - r.Min > FacadeDepth && r.Wall.Width < 100 / 304.8).ToList();
+        foreach (var run in light)
+        {
+            if (measuredWalls.Contains(run.Wall.Id)) continue;
+            var pair = sides[run.Wall.Id];
+            var horizontal = !run.Horizontal;
+            var middle = (run.Min + run.Max) / 2;
+            bool Cuts(Run r) => OnFace(sides[r.Wall.Id].Left, middle) && OnFace(sides[r.Wall.Id].Right, middle);
+            if (!Cuts(run)) continue;
+            var across = supports.Where(s => s.Horizontal == horizontal).ToList();
+            var pier = across.FirstOrDefault(s =>
+                (Math.Abs(s.High - run.Min) <= Tolerance || Math.Abs(s.Low - run.Max) <= Tolerance) &&
+                Math.Abs(s.Station.Value - (s.Normal < 0 ? pair.Left : pair.Right).Station.Value) <= Tolerance);
+            if (pier == null) continue;
+            int sign = Math.Sign(pier.Normal);
+            var other = light.Where(r => r.Horizontal == run.Horizontal &&
+                    !measuredWalls.Contains(r.Wall.Id) && Math.Abs(r.Wall.Width - run.Wall.Width) <= Tolerance &&
+                    (run.Axis - r.Axis) * sign > Tolerance && r.Min < run.Min && r.Max > run.Max && Cuts(r))
+                .OrderBy(r => Math.Abs(r.Axis - run.Axis)).FirstOrDefault();
+            if (other == null) continue;
+            var support = across.Where(s => s.Low < middle && s.High > middle &&
+                (s.Station.Value - run.Axis) * sign > Tolerance).OrderBy(s => Math.Abs(s.Station.Value - run.Axis))
+                .FirstOrDefault();
+            if (support == null || support.Normal * sign >= 0 ||
+                across.Any(s => s.Low < middle && s.High > middle && (s.Station.Value - run.Axis) * sign < 0 &&
+                    (s.Station.Value - other.Axis) * sign > 0)) continue;
+            var join = runs.FirstOrDefault(r => r.Horizontal == horizontal && mainWalls.Contains(r.Wall.Id) &&
+                byWall.ContainsKey(r.Wall.Id) && Math.Abs(r.Axis - (pier.High <= run.Min + Tolerance ?
+                    run.Max : run.Min)) <= r.Wall.Width / 2 + Tolerance &&
+                r.Min < run.Axis && r.Max > run.Axis &&
+                Math.Abs((sign < 0 ? r.Min : r.Max) - support.Station.Value) <= Tolerance);
+            if (join == null) continue;
+            var datum = byWall[join.Wall.Id].FirstOrDefault(f => f.Horizontal == horizontal &&
+                Math.Abs(f.Station.Value - support.Station.Value) <= Tolerance && OnFace(f, join.Axis));
+            if (datum == null) continue;
+            var far = sides[other.Wall.Id];
+            var positions = Enumerable.Range(1, 19).Select(t => run.Min + (run.Max - run.Min) * t / 20)
+                .Where(x => OnFace(pair.Left, x) && OnFace(pair.Right, x) &&
+                    OnFace(far.Left, x) && OnFace(far.Right, x) && x > support.Low && x < support.High).ToList();
+            var before = plan.Issues.Count;
+            if (Create([datum.Station, pair.Left.Station, pair.Right.Station, far.Left.Station, far.Right.Station],
+                horizontal, middle, $"Пара перегородок · стена {run.Wall.Id}", middle, sections: positions))
+            {
+                measuredWalls.Add(run.Wall.Id);
+                measuredWalls.Add(other.Wall.Id);
+            }
+            else plan.Issues.RemoveRange(before, plan.Issues.Count - before);
+        }
+    }
+
+    // At a short end partition against a boxed shaft, pick up its projecting
+    // face. The section stops at the back of the partition instead of spanning
+    // the empty area all the way to the opposite facade.
+    private bool ShaftEnd(Run end, List<Station> section, bool high, double cross)
+    {
+        if (end.Max - end.Min > FacadeDepth || end.Wall.Width >= 100 / 304.8) return false;
+        var pair = sides[end.Wall.Id];
+        var back = high ? pair.Right.Station.Value : pair.Left.Station.Value;
+        var edge = high ? pair.Left.Station.Value : pair.Right.Station.Value;
+        var sign = high ? 1 : -1;
+        var caps = runs.Where(r => r.Horizontal != end.Horizontal && mainWalls.Contains(r.Wall.Id) &&
+            sides.ContainsKey(r.Wall.Id) && r.Max - r.Min < FacadeDepth &&
+            (Math.Abs(sides[r.Wall.Id].Left.Station.Value - end.Max) <= Tolerance ||
+             Math.Abs(sides[r.Wall.Id].Right.Station.Value - end.Min) <= Tolerance));
+        foreach (var cap in caps)
+        {
+            double outer = (high ? cap.Max : cap.Min) + sign * cap.Wall.Width / 2;
+            if (Math.Abs(outer - back) > Tolerance) continue;
+            var other = runs.FirstOrDefault(r => r.Horizontal == end.Horizontal &&
+                r.Wall.GetTypeId() == cap.Wall.GetTypeId() && sides.ContainsKey(r.Wall.Id) &&
+                Math.Abs(r.Axis - (high ? cap.Min : cap.Max)) <= Tolerance &&
+                Math.Min(Math.Abs(r.Min - cap.Axis), Math.Abs(r.Max - cap.Axis)) <= Tolerance);
+            if (other == null) continue;
+            var front = (high ? sides[other.Wall.Id].Left : sides[other.Wall.Id].Right).Station;
+            var row = section.OrderBy(s => sign * s.Value).ToList();
+            if (!PlanLayout.ShaftEndFits(sign * row[row.Count - 4].Value, sign * front.Value,
+                sign * edge, sign * back, sign * row.Last().Value)) continue;
+            row.RemoveAt(row.Count - 1);
+            row.Insert(row.Count - 2, front);
+            int before = plan.Issues.Count;
+            if (Create(row, !end.Horizontal, cross, $"Зашивка у шахты · стена {end.Wall.Id}", cross)) return true;
+            plan.Issues.RemoveRange(before, plan.Issues.Count - before);
+        }
+        return false;
     }
 
     // One section through several rooms replaces short, disconnected ties.
@@ -129,11 +224,13 @@ internal sealed partial class PlanDimensions
             var cut = group.First();
             if (cut.Runs.All(r => measuredWalls.Contains(r.Wall.Id))) continue;
             int before = plan.Issues.Count;
-            bool placed = false;
+            bool placed = ShaftEnd(cut.Runs.Last(), cut.Stations, true, cut.Cross) ||
+                ShaftEnd(cut.Runs.First(), cut.Stations, false, cut.Cross);
             // A shaft enclosure narrows the clear corridor. Include the
             // finished faces, not a pair of 12.5 mm sheet thicknesses.
             foreach (var section in group)
             {
+                if (placed) break;
                 var hits = linings.Where(r => Intersects(r, section.Cross)).OrderBy(r => r.Axis).ToList();
                 if (hits.Count < 2) continue;
                 var row = section.Stations.ToList();

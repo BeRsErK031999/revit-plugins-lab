@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.IO.Compression" />
+    <ProjectReference Include="..\..\src\KR.Rebar.Core\KR.Rebar.Core.csproj" />
+    <ProjectReference Include="..\..\src\KR.Rebar.Slabs\KR.Rebar.Slabs.csproj" />
+    <ProjectReference Include="..\..\src\KR.Rebar.UI\KR.Rebar.UI.csproj" />
+  </ItemGroup>
+</Project>

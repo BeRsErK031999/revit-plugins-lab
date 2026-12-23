@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup>
+    <Page Include="$(AppSource)/Modules/BimTools/JoinCut/UI/*.xaml" Link="Modules/BimTools/JoinCut/UI/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

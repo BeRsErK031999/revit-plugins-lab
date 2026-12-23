@@ -1,0 +1,8 @@
+{
+  "id": "CollapseScheduleColumns",
+  "icon": "ScheduleCollapse",
+  "text": "Свернуть ВРС",
+  "module": "ScheduleColumnCollapse",
+  "command": "CollapseScheduleColumnsCommand",
+  "guid": "93770C82-FB0E-4326-BFDF-FF572C57631B"
+}

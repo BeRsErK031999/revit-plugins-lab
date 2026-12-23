@@ -1,0 +1,10 @@
+{
+  "id": "FamilyManager",
+  "text": "Диспетчер семейств",
+  "icon": "FamilyManager",
+  "module": "BimTools/FamilyManager",
+  "command": "FamilyManagerCommand",
+  "guid": "6269FD73-74DF-43EC-AE76-4C9B13F0BC93",
+  "application": "TrueBIM.Catalog.FamilyManagerApplication",
+  "applicationGuid": "9C1D001B-03E4-481D-BB07-E2BAB61930AE"
+}

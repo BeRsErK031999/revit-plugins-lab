@@ -1,0 +1,11 @@
+{
+  "id": "OpeningViews",
+  "text": "Фасады проёмов",
+  "icon": "OpeningViews",
+  "module": "BimTools/OpeningViews",
+  "command": "OpeningViewsCommand",
+  "guid": "FD4590D2-4A0B-400B-97EA-8F8C8887403B",
+  "application": "TrueBIM.Catalog.OpeningViewsRibbonApplication",
+  "applicationGuid": "D612E276-FECE-4F92-A316-8BF062FBB70C",
+  "applicationOnly": true
+}

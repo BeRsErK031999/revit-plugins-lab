@@ -47,19 +47,20 @@ internal static class LagarmaRibbon
 
     internal static void AddButtons(RibbonPanel panel)
     {
-        PushButtonData Button(int i)
-        {
-            var item = Items[i];
-            var icon = Icon(item.Action, 32);
-            return new PushButtonData(PanelId + item.Action, item.Text, item.Command.Assembly.Location, item.Command.FullName)
-            {
-                Image = Icon(item.Action, 16), LargeImage = icon, ToolTip = item.Hint
-            };
-        }
+        PushButtonData Button(int i) => ButtonData(Items[i].Action, PanelId);
         panel.AddItem(Button(0));
         panel.AddItem(Button(1));
         panel.AddStackedItems(Button(2), Button(3), Button(4));
         panel.AddItem(Button(5));
+    }
+
+    internal static PushButtonData ButtonData(LagarmaAction action, string prefix)
+    {
+        var item = Items.Single(x => x.Action == action);
+        return new PushButtonData(prefix + action, item.Text, item.Command.Assembly.Location, item.Command.FullName)
+        {
+            Image = Icon(action, 16), LargeImage = Icon(action, 32), ToolTip = item.Hint
+        };
     }
 
     internal static void Unregister(UIControlledApplication app)

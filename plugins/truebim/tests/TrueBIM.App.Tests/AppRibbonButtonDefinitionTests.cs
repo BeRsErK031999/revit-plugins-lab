@@ -137,6 +137,14 @@ public sealed class AppRibbonButtonDefinitionTests
             "моделей RVT"
         },
         {
+            "TrueBIM_LinkedElementId",
+            TrueBimRibbon.BimCoordinationPanelName,
+            "ID элемента из связи",
+            $"TrueBIM.App.Commands.{nameof(LinkedElementIdCommand)}",
+            TrueBimIcon.SelectionBox,
+            "в RVT-связи"
+        },
+        {
             "TrueBIM_ClashReport",
             TrueBimRibbon.BimCoordinationPanelName,
             "Отчёт\nколлизий",

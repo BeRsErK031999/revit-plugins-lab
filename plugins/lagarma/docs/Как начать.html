@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ЛАГАРМА · Первая нарезка в Revit 2021</title>
+<style>
+:root{--ink:#163542;--sea:#006b66;--paper:#f0f5f4;--line:#cbdedb;--muted:#49636c;--orange:#be4800}
+*{box-sizing:border-box}body{overflow-wrap:anywhere}body{margin:0;color:var(--ink);background:var(--paper);font:17px/1.53 "Segoe UI",sans-serif}main,nav{max-width:1140px;margin:auto;padding:0 32px}
+header{background:#11343e;color:white}nav,.brand,.choices,.tabs{display:flex;align-items:center;gap:12px;flex-wrap:wrap}nav{justify-content:space-between;padding-top:16px;padding-bottom:16px}
+.brand{font-weight:750;letter-spacing:.05em}.brand small{color:#acdbd6;font-weight:400;letter-spacing:0}
+nav a{font-size:15px;color:white;text-decoration:none;padding:6px}a{color:var(--sea);text-underline-offset:3px}a:hover{text-decoration-thickness:2px}
+h1,h2,h3,p{margin:0 0 .65em}h1,h2,h3{line-height:1.16;letter-spacing:-.025em}h1{font-size:clamp(34px,4vw,48px);margin-top:34px;margin-bottom:12px}h2{font-size:27px}h3{font-size:20px;margin-top:1.3em}h3:first-child{margin-top:0}
+.lead{max-width:860px;color:var(--muted);margin-bottom:26px}.card{background:white;border:1px solid var(--line);border-radius:16px;padding:26px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}.steps{padding:0;list-style:none;margin:0;counter-reset:step}
+.steps li{position:relative;padding-left:44px;counter-increment:step;margin:0 0 21px}.steps li:last-child{margin-bottom:0}
+.steps li:before{content:counter(step);position:absolute;left:0;top:0;width:31px;height:31px;display:grid;place-items:center;background:var(--sea);color:white;border-radius:50%;font-weight:650}
+li b:first-child{display:block;color:var(--sea);margin-bottom:3px}b{font-weight:650}kbd{border:1px solid #b5c9ca;border-bottom-width:2px;border-radius:5px;font:600 .93em "Segoe UI";padding:0 5px;background:#f7faf9;white-space:nowrap}strong{color:var(--sea)}
+figure{margin:0}.tabs{gap:4px;padding:4px;background:var(--paper);border-radius:10px;display:inline-flex}button{font:600 16px "Segoe UI",sans-serif;cursor:pointer;border:none;background:transparent;color:var(--muted);padding:9px 18px;border-radius:8px}button[aria-pressed=true]{background:var(--sea);color:white}button:focus-visible,a:focus-visible{outline:3px solid #ed832c}
+#figure{position:relative;margin:14px 0 10px}img{width:100%;display:block}#counter{position:absolute;inset:30% 23% auto 5%;font-size:clamp(14px,1.65vw,19px);color:var(--muted);line-height:1.33}#counter b{display:block;color:var(--sea);font-size:1.5em;margin-bottom:5px}#counter em{color:var(--orange);font-style:normal;font-weight:650}
+figcaption,small,footer{font-size:15px;color:var(--muted)}.band{background:#e5f4f0;border-radius:10px;margin-top:18px;padding:15px 18px}.band p:last-child{margin:0}
+section{margin-top:22px;scroll-margin-top:14px}table{width:100%;text-align:left;border-collapse:collapse;font-size:16px}th,td{border-bottom:1px solid var(--line);padding:13px 10px;vertical-align:top}th{color:var(--sea);background:#eff7f5}td:first-child{font-weight:600}
+details{border-top:1px solid var(--line);padding:12px 0}summary{cursor:pointer;font-weight:650}details p{margin:10px 0 0}
+footer{padding:22px 0 34px}.choices{gap:6px}.hide{display:none}
+@media(max-width:850px){.grid{grid-template-columns:1fr}#counter{font-size:clamp(14px,3vw,20px)}main,nav{padding-left:16px;padding-right:16px}.card{padding:19px}nav{gap:4px}.choices{gap:2px}body{font-size:16px}nav a{font-size:14px}table,tbody,thead,tr,td{display:block}thead{display:none}td{border:none;padding:3px 0}td:first-child{color:var(--sea);padding-top:10px}td:last-child{border-bottom:1px solid var(--line);padding-bottom:10px}}
+@media print{body{background:white;font-size:11pt}nav,.tabs,.hide{display:none}main{padding:0}section,figure,li,tr{break-inside:avoid}.grid{display:block}.card{border:none;padding:4px}#figure{width:77%;margin:auto}details{display:block}details>p{display:block}a{color:inherit}}
+</style></head>
+<body><header><nav><div class="brand">ЛАГАРМА <small>Revit 2021 · 1.0.0</small></div>
+<div class="choices"><a href="#start">Первый запуск</a><a href="#order">Спецификации</a><a href="#model">Своя модель</a><a href="#help">Помощь</a></div></nav></header>
+<main><h1>Первая нарезка труб</h1>
+<p class="lead">Откроем готовую трассу со стояком и шестью поворотами, разделим трубы на отрезки из каталога Р11 и получим список для заказа. Рисовать трассу для первого упражнения не нужно.</p>
+<div class="grid" id="start">
+<div class="card"><h2>От установки до результата</h2>
+<ol class="steps">
+<li><b>Установите ЛАГАРМА</b>Сохраните работу и закройте Revit. Если получили ZIP, нажмите на него правой кнопкой и выберите «Извлечь всё». Откройте <strong>Lagarma-Revit-2021-Setup-1.0.0.exe</strong> и нажмите «Установить», затем «Завершить». Если вы открыли эту инструкцию из плагина, переходите к шагу 3.</li>
+<li><b>Запустите Autodesk Revit 2021</b>Если видите страницу «Последние файлы», нажмите круглую стрелку <strong>←</strong> слева вверху. Появится лента с вкладками «Архитектура», «Вставка» и другими. Нажмите <strong>ЛАГАРМА</strong>. До открытия модели доступны две кнопки — «Открыть пример» и «Как начать».</li>
+<li><b>Нажмите «Открыть пример»</b>Откроется новая копия каталога. Убедитесь, что видите бирюзовую трассу. Вкладки сверху могли переключиться. Снова нажмите <strong>ЛАГАРМА</strong>.</li>
+<li><b>Нажмите «Все трубы проекта»</b>Для упражнения ничего выделять не нужно. Команда охватывает и скрытые на виде трубы ЛАГАРМА в текущем проекте. Проверьте числа в окне и нажмите «Да». В новом примере должно быть 7 участков, 12 отрезков и 5 новых раструбов.</li>
+<li><b>Снимите выделение</b>Нажмите <kbd>Esc</kbd> дважды. На трубе появятся пять оранжевых стыков. Если нужно начать заново, нажмите «Открыть пример» ещё раз.</li>
+</ol></div>
+<figure class="card"><h2>Сравните со своим экраном</h2>
+<div class="tabs" role="group" aria-label="Пример из Revit"><button type="button" aria-pressed="false" id="raw">До</button><button type="button" aria-pressed="true" id="done">После</button></div>
+<div id="figure"><img src="После.png" id="photo" alt="Трасса после нарезки с пятью оранжевыми раструбами">
+<div id="counter" aria-live="polite"><b>12 отрезков</b><em>5 новых стыков</em><br>6 отводов на месте</div></div>
+<figcaption>Снимок 3D-вида из Revit. Нажмите «До» и «После», чтобы увидеть изменения. В рабочем проекте цвет деталей зависит от настроек вида.</figcaption>
+<div class="band"><p><b>Как осмотреть модель</b></p><p>Колесо мыши приближает и отдаляет. Зажмите колесо и двигайте мышь, чтобы сдвинуть вид. Для поворота удерживайте <kbd>Shift</kbd> и нажатое колесо. Дважды нажмите колесо, чтобы увидеть всю трассу.</p></div>
+<h3>Если открыт другой вид</h3><p>В «Диспетчере проекта» слева раскройте «Виды» и «3D виды». Дважды щёлкните по виду <b>00 ЛАГАРМА • Попробуйте нарезку</b>. На вкладке «Вид» в меню «Интерфейс пользователя» можно включить диспетчер.</p>
+<a href="ЛАГАРМА — После нарезки.rvt">Открыть готовую модель с тремя ведомостями</a></figure></div>
+<section class="card" id="order"><h2>Как получить спецификации</h2>
+<p>Спецификация — таблица внутри проекта. На вкладке <strong>ЛАГАРМА</strong> нажмите одну из трёх кнопок ниже. Оставьте предложенное имя или впишите своё, затем нажмите <b>Создать</b>. Таблица откроется в новой вкладке. Для следующей таблицы снова выберите «ЛАГАРМА».</p>
+<table><thead><tr><th>Кнопка</th><th>Что показывает</th><th>В этом примере</th></tr></thead><tbody>
+<tr><td>Трубы Р11</td><td>Сколько заводских труб заказать по каждому артикулу и сколько они весят. Для общего итога сложите массы строк.</td><td>5 позиций, 12 заготовок, 73,41 кг.</td></tr>
+<tr><td>Отводы Р20</td><td>Сколько поворотов из каталога установлено в проекте.</td><td>6 отводов Ø110 под 45°, всего 3,36 кг.</td></tr>
+<tr><td>Монтаж Р11</td><td>Какую длину оставить и сколько отрезать от заготовки, куда направлен раструб.</td><td>12 строк. От заготовки 750 мм нужно отрезать 43 мм, чтобы осталось 707 мм.</td></tr>
+</tbody></table><p class="band">Чтобы вернуться к модели, нажмите вкладку с названием 3D-вида над таблицей. Уже созданные таблицы находятся слева в «Диспетчере проекта» под заголовком «Ведомости/Спецификации». Дважды щёлкните по названию. Повторная команда создания добавит новую таблицу.</p></section>
+<section class="card" id="model"><h2>Если нужно нарезать только часть трассы</h2>
+<div class="grid"><div><h3>Выбрать трубы по одной</h3><p>Откройте свежий пример. Нажмите <b>Нарезка труб по каталогу</b>. Щёлкните по одной или нескольким бирюзовым трубам и нажмите <b>Готово</b> под лентой. Чтобы отказаться от выбора, нажмите <kbd>Esc</kbd>.</p><p>Если выделить трубы заранее, команда сразу обработает выделение. Для добавления труб к выделению удерживайте <kbd>Ctrl</kbd>.</p></div>
+<div><h3>Обвести группу рамкой</h3><p>Нажмите <b>Нарезка рамкой</b>. На свободном месте зажмите левую кнопку мыши и протяните рамку слева направо вокруг нужных труб целиком. Отпустите кнопку. Обработка начнётся автоматически.</p>
+<p>Сразу после нарезки <kbd>Ctrl</kbd> + <kbd>Z</kbd> отменит её одним действием. Для сохранения тренировочной модели под своим именем используйте «Файл → Сохранить как → Проект».</p></div></div>
+<h3>Как построить собственную трассу</h3>
+<ol><li>Для первой тренировки откройте копию каталога. В диспетчере проекта выберите план этажа. На вкладке «Системы» нажмите «Труба». В раскрывающемся списке «Свойства» выберите системную трубу ЛАГАРМА нужной стали, на панели параметров — Ø50, 75 или 110 мм.</li>
+<li>Щёлкните на свободном месте, укажите мышью направление, введите длину в миллиметрах, например 6500, и нажмите Enter. Продолжите под 45°, чтобы Revit вставил отвод по правилам трассировки. Нажмите Esc дважды. Для тренировки на одной новой трубе выделите её и нажмите «Нарезка труб по каталогу».</li>
+<li>В рабочей модели сначала проложите трассу, установите отводы, арматуру и стояки. Сохраните копию проекта. Затем выберите нужные трубы или весь проект. Границы каждого участка остаются в местах существующих соединений.</li></ol>
+<p><b>Перед работой в своём проекте</b> проверьте типы ЛАГАРМА AISI 304 или 316L, толщину стенки 1 мм и правила трассировки. Для соединений нужен <a href="ЛАГАРМА — Раструб Р11.rfa">короткий раструб Р11</a>, для поворотов — <a href="ЛАГАРМА Р20 — Отвод.rfa">отвод Р20</a>. Проект RVT содержит системные настройки, которые не переносятся одной загрузкой семейств RFA. Образец длинной трубы Р11 предназначен для просмотра профиля.</p>
+<p>Используйте копию каталога для тренировки. Если переносите решение в рабочий проект, не копируйте в него демонстрационную трассу. Её реальные детали попадут в общий заказ.</p></section>
+<section class="card" id="help"><h2>Если результат отличается</h2>
+<details open><summary>Как увидеть расчёт до нарезки?</summary><p>Откройте «Настройки», отметьте «Показывать расчёт перед нарезкой» и нажмите «Сохранить». В окне расчёта выберите участок слева, проверьте заводскую и монтажную длины, затем нажмите «Применить». Для первого упражнения оставьте «Меньше стыков» и минимум 150 мм. В режиме «Только целые трубы» не каждая длина имеет решение.</p></details>
+<details><summary>Что означает красная сфера на повороте?</summary><p>Угол отвода отсутствует в каталоге Р20. Доступны 15°, 30°, 45° и 87,5°. Например, отвод 90° останется на месте, соседние трубы можно нарезать, а сам отвод не попадёт в закупку. Уточните решение у проектировщика. Снятие флажка «Показывать предупреждение» только скрывает сферу.</p></details>
+<details><summary>Почему пропущены трубы или нет позиций в заказе?</summary><p>Проверьте список причин в окне. Образцы каталога, связи, другие типы труб и уже обработанные отрезки повторно не нарезаются. Закреплённые трубы, группы, изоляция и врезки внутри участка требуют отдельной проверки. Если есть сообщение о направлениях, проверьте стыки в модели. Для Р11 и монтажной ведомости сначала выполните нарезку. Вручную разделённые отрезки можно выделить и включить в заказ флажком при создании ведомости.</p></details>
+<details><summary>Как оставить исходный файл без изменений?</summary><p>Кнопка «Открыть пример» создаёт отдельную модель в папке «Документы → ЛАГАРМА → Примеры». Вы можете работать и сохраняться в этой копии. Если открываете <a href="ЛАГАРМА — Каталог и системные трубы.rvt">каталог RVT</a> напрямую из папки «Материалы», сначала сохраните его под новым именем.</p></details>
+<details><summary>Что делать, если вкладки нет?</summary><p>Проверьте, что установлены ЛАГАРМА и Revit 2021, затем перезапустите Revit. При запросе о неподписанной надстройке проверьте происхождение файла и правила вашей организации. Обычная установка TrueBIM не заменяет установку отдельной ЛАГАРМА. Если обе вкладки доступны, для этой инструкции выбирайте «ЛАГАРМА».</p></details>
+</section>
+<footer>ЛАГАРМА · Каталог Р11 и Р20 · Revit 2021. Для сохранения инструкции в PDF нажмите Ctrl + P и выберите печать в PDF.</footer></main>
+<script>
+const byId=id=>document.getElementById(id);
+function choose(after){
+  byId("photo").src=after?"После.png":"До.png";
+  byId("photo").alt=after?"Трасса после нарезки с пятью оранжевыми раструбами":"Семь исходных труб со стояком и отводами";
+  byId("counter").innerHTML=after?"<b>12 отрезков</b><em>5 новых стыков</em><br>6 отводов на месте":"<b>7 участков</b>6 отводов<br>1 стояк";
+  byId("done").setAttribute("aria-pressed",String(after));byId("raw").setAttribute("aria-pressed",String(!after));
+}
+byId("raw").onclick=()=>choose(false);byId("done").onclick=()=>choose(true);
+window.addEventListener("beforeprint",()=>document.querySelectorAll("details").forEach(d=>d.open=true));
+</script></body></html>

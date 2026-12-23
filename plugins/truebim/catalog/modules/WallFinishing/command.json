@@ -1,0 +1,8 @@
+{
+  "id": "WallFinishing",
+  "text": "Отделка стен",
+  "icon": "WallFinishing",
+  "module": "GeometricFinishes",
+  "command": "WallFinishingCommand",
+  "guid": "2DA3BC5F-2800-4241-8BD5-659CEC2F5891"
+}
