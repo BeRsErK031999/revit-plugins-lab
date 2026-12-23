@@ -13,6 +13,29 @@ internal sealed class CurtainPreferences
     public long? DimensionType { get; set; }
     public long? TextType { get; set; }
     public long? Level { get; set; }
+    public int Version { get; set; }
+    public long[]? LevelIds { get; set; }
+    public bool Doors { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? Notice { get; private set; }
+
+    public HashSet<long>? RestoreLevels(IEnumerable<long> available)
+    {
+        var stored = Version < 2 && LevelIds == null && Level.HasValue ? new[] { Level.Value } : LevelIds;
+        if (stored == null) return null;
+        var ids = new HashSet<long>(stored);
+        int before = ids.Count;
+        ids.IntersectWith(available);
+        if (before != ids.Count) Notice = $"Уровней из настроек не найдено: {before - ids.Count}. Проверьте фильтр.";
+        return ids;
+    }
+
+    public void SetLevels(HashSet<long>? selected)
+    {
+        Version = 2;
+        LevelIds = selected?.OrderBy(x => x).ToArray();
+        Level = LevelIds?.Length == 1 ? LevelIds[0] : null;
+    }
     public long[]? TypeIds { get; set; }
     public int Scale { get; set; } = 50;
     public bool Outside { get; set; } = true;
@@ -42,10 +65,12 @@ internal sealed class CurtainPreferences
             {
                 var value = JsonSerializer.Deserialize<CurtainPreferences>(File.ReadAllText(path));
                 if (value is not null && new[] { value.Left, value.Right, value.Top, value.Bottom }.All(CurtainFormatOptions.ValidGap)
-                    && value.Margin >= 50 && value.Margin <= 10000) return value;
+                    && value.Margin >= 50 && value.Margin <= 10000 && value.Version >= 0 && value.Version <= 2)
+                    return value;
+                return new CurtainPreferences { Notice = "Настройки повреждены или несовместимы. Восстановлены исходные значения." };
             }
         }
-        catch { }
+        catch (Exception) { return new CurtainPreferences { Notice = "Ошибка чтения настроек. Восстановлены исходные значения." }; }
         return new CurtainPreferences();
     }
     public static bool Save(string? path, CurtainPreferences value)
