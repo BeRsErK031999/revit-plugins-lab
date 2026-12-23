@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup>
+    <Compile Include="$(AppSource)/Commands/GeometricFinishCommands.cs" />
+  </ItemGroup>
+</Project>

@@ -1,4 +1,4 @@
-#if REVIT2024_OR_GREATER && NET48
+#if TRUEBIM_SLAB_OPENINGS
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.ExtensibleStorage;
 using Autodesk.Revit.DB.Structure;
@@ -55,6 +55,7 @@ internal static class SlabReinforcementService
         return list;
     }
 
+#if REVIT2024_OR_GREATER && NET48
     internal static SlabResult Apply(Floor floor, XYZ direction, Line? firstEdge, Line? secondEdge, SlabOptions options)
     {
         var d = floor.Document;
@@ -184,6 +185,7 @@ internal static class SlabReinforcementService
         }
     }
 
+#endif
     internal sealed class SlabFailures : IFailuresPreprocessor
     {
         internal string Message { get; private set; } = "";

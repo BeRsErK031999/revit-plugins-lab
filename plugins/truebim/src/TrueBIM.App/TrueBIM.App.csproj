@@ -50,6 +50,10 @@
     <DefineConstants>$(DefineConstants);REVIT2026_OR_GREATER</DefineConstants>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net48' and ('$(RevitVersion)' == '2021' or '$(RevitVersion)' == '2024')">
+    <DefineConstants>$(DefineConstants);TRUEBIM_SLAB_OPENINGS</DefineConstants>
+  </PropertyGroup>
+
   <Target Name="ValidateRevitApiTarget" BeforeTargets="ResolveReferences">
     <Error
       Condition="'$(TargetFramework)' == 'net48' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(RevitVersion)', '^(2019|2020|2021|2022|2023|2024)$'))"

@@ -1,0 +1,8 @@
+{
+  "id": "SketchSplit",
+  "text": "Разделить контуры",
+  "icon": "FloorFinishing",
+  "module": "SketchSplit",
+  "command": "SketchSplitCommand",
+  "guid": "71C847CA-2FE9-4326-83C0-727BF75F9035"
+}

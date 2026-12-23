@@ -1,0 +1,8 @@
+{
+  "id": "ElectricalSchematic",
+  "text": "Обновить схему",
+  "icon": "ElectricalSchematic",
+  "module": "ElectricalSchematic",
+  "command": "ElectricalSchematicCommand",
+  "guid": "902EC3D3-3427-46FE-A114-34328E080D95"
+}

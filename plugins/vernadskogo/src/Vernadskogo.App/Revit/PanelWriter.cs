@@ -19,7 +19,7 @@ internal static class PanelWriter
             .SetFailuresPreprocessor(failures).SetClearAfterRollback(true).SetForcedModalHandling(true));
         foreach (PanelMark mark in marks)
         {
-            Element element = document.GetElement(new ElementId(mark.Panel.Id));
+            Element element = document.GetElement(PanelApi.ElementIdFromValue(mark.Panel.Id));
             Set(element, PanelReader.NamedParameter(element, "• Секция"), "• Секция", mark.Section);
             Set(element, PanelReader.NamedParameter(element, "GP_Этаж"), "GP_Этаж", mark.Panel.Floor);
             Set(element, element.get_Parameter(BuiltInParameter.ALL_MODEL_MARK), "Марка", mark.Mark);
@@ -39,8 +39,7 @@ internal static class PanelWriter
             else if (name == "GP_Этаж" && parameter.StorageType == StorageType.Integer)
                 parameter.Set(int.Parse(value, CultureInfo.InvariantCulture));
             else if (name == "GP_Этаж" && parameter.StorageType == StorageType.Double
-                && (parameter.Definition.GetDataType() == SpecTypeId.Currency
-                    || parameter.Definition.GetDataType() == SpecTypeId.Number))
+                && PanelApi.IsCurrencyOrNumber(parameter.Definition))
                 // Currency and Number store the numeric value without a physical-unit conversion.
                 // Keep the existing parameter definition and project display format unchanged.
                 parameter.Set(double.Parse(value, CultureInfo.InvariantCulture));

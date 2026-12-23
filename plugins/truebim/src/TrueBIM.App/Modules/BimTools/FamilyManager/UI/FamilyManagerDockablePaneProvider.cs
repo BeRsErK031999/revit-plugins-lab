@@ -10,7 +10,12 @@ namespace TrueBIM.App.Modules.BimTools.FamilyManager.UI;
 
 public sealed class FamilyManagerDockablePaneProvider : IDockablePaneProvider
 {
-    public static readonly DockablePaneId PaneId = new(new Guid("9C06F88A-4782-4F1E-8C43-81DD5F50F45E"));
+#if TRUEBIM_STANDALONE_FAMILY_MANAGER
+    private const string PaneGuid = "0FD38963-C267-4C5A-B9D7-293B49813D68";
+#else
+    private const string PaneGuid = "9C06F88A-4782-4F1E-8C43-81DD5F50F45E";
+#endif
+    public static readonly DockablePaneId PaneId = new(new Guid(PaneGuid));
 
     private static readonly FamilyManagerDockablePaneHost Host = new();
     private static bool compactPaneRequested;
