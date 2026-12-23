@@ -327,6 +327,7 @@ public sealed class AppRibbonButtonDefinitionTests
             TrueBimRibbon.QuickAccessPanelName,
             TrueBimRibbon.BimViewsPanelName,
             TrueBimRibbon.ToolsPanelName,
+            TrueBimRibbon.IszhPanelName,
             TrueBimRibbon.HelpPanelName
         ];
 
@@ -365,6 +366,7 @@ public sealed class AppRibbonButtonDefinitionTests
             [TrueBimRibbon.QuickAccessPanelName] = 3,
             [TrueBimRibbon.BimViewsPanelName] = 5,
             [TrueBimRibbon.ToolsPanelName] = 4,
+            [TrueBimRibbon.IszhPanelName] = 9,
             [TrueBimRibbon.HelpPanelName] = 2
         };
 
@@ -414,10 +416,15 @@ public sealed class AppRibbonButtonDefinitionTests
     public void CompactRibbon_StacksQuickAccessViewsAndHelp()
     {
         var stacks = TrueBimRibbon.Panels.Where(panel => panel.IsStacked).ToArray();
-        Assert.Equal(new[] { TrueBimRibbon.QuickAccessPanelName, TrueBimRibbon.BimViewsPanelName, TrueBimRibbon.HelpPanelName }, stacks.Select(panel => panel.Name));
+        Assert.Equal(new[] { TrueBimRibbon.QuickAccessPanelName, TrueBimRibbon.BimViewsPanelName,
+            TrueBimRibbon.IszhPanelName, TrueBimRibbon.HelpPanelName }, stacks.Select(panel => panel.Name));
         foreach (TrueBimRibbonPanelDefinition stack in stacks)
         {
-            Assert.Equal(stack.Name == TrueBimRibbon.BimViewsPanelName ? 5 : stack.Name == TrueBimRibbon.HelpPanelName ? 2 : 3, stack.Buttons.Count);
+            Assert.Equal(stack.Name switch
+            {
+                TrueBimRibbon.BimViewsPanelName => 5, TrueBimRibbon.HelpPanelName => 2,
+                TrueBimRibbon.IszhPanelName => 9, _ => 3
+            }, stack.Buttons.Count);
             Assert.All(stack.Buttons, button => Assert.DoesNotContain('\n', button.Text));
         }
     }

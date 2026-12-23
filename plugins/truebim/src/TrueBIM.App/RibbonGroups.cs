@@ -38,6 +38,7 @@ public static class RibbonGroups
 
         foreach (var panel in panels)
         {
+            if (panel.Name == TrueBimRibbon.IszhPanelName && !enabled.Contains("common")) continue;
             if (hidden.Count == 0) { yield return panel; continue; }
 
             var buttons = new List<TrueBimRibbonButtonDefinition>();
