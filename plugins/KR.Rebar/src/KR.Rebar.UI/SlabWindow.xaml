@@ -140,6 +140,11 @@
                     <Button Content="Разместить" IsEnabled="False" x:Name="ApplyButton" Style="{StaticResource PrimaryButton}" MinWidth="136" Height="36"
                             ToolTip="Проверить изменения и перейти к подтверждению в Revit"/>
                 </StackPanel>
+                <Button Name="FindOffset" DockPanel.Dock="Right" Content="Найти отступ" Visibility="Collapsed"
+                        VerticalAlignment="Center" Margin="8,0,0,0" Click="OffsetClick"/>
+                <Button Name="DeclineOffset" DockPanel.Dock="Right" Content="Отклонить" Visibility="Collapsed"
+                        VerticalAlignment="Center" Margin="8,0,0,0" Click="DeclineOffsetClick"
+                        ToolTip="Оставить исходные размеры и вернуться к сообщению об ошибке"/>
                 <Button Name="Jump" DockPanel.Dock="Right" Content="Перейти к полю" Visibility="Collapsed" VerticalAlignment="Center" Margin="8,0,0,0"/>
                 <Border Name="StatusIcon" Height="20" Width="20" CornerRadius="10" VerticalAlignment="Center" Margin="0,0,8,0" Background="{StaticResource BlueWash}">
                     <TextBlock Name="StatusMark" Text="i" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Bold" Foreground="{StaticResource Primary}"/>

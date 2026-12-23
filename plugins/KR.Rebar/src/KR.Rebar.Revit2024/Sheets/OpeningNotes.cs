@@ -30,7 +30,7 @@ namespace KR.Rebar.Revit2024.Sheets
                 string label = "Отв. " + hole.Label;
                 var at = Math.Round(point.DotProduct(right)/Mm) + " / " + Math.Round(point.DotProduct(up)/Mm);
                 result.Add(new IssueRow {
-                    Number = "Отверстие", Title = "Плита " + slab.Id.Value + " · " + at, Proposed = label,
+                    Number = "Отверстие", Title = "Плита " + slab.Id.NumericValue() + " · " + at, Proposed = label,
                     Hint = "По контурам верха и низа, мм. Текстовая выноска. При изменении размеров исправьте текст вручную.",
                     Failure = style == ElementId.InvalidElementId ? "В проекте отсутствует тип текста." : null,
                     Write = s => {

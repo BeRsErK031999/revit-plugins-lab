@@ -4,14 +4,25 @@ param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('Install','Rollback','Uninstall','Status')]
     [string]$Action,
-    [string]$TestRoot
+    [string]$TestRoot,
+    [ValidateSet('2022','2024')][string]$RevitYear
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $id = '33A29403-6FBC-4A92-A616-BD7C48DB46AB'
 $className = 'KR.Rebar.Revit2024.App'
-$files = @('KR.Rebar.Core.dll', 'KR.Rebar.Slabs.dll', 'KR.Rebar.UI.dll', 'KR.Rebar.Revit2024.dll')
+$package = Join-Path $PSScriptRoot 'payload'
+$adapters = @('2022','2024' | Where-Object { [IO.File]::Exists((Join-Path $package "KR.Rebar.Revit$_.dll")) })
+if ($adapters.Count -gt 1) { throw 'В распакованном комплекте смешаны версии Revit. Распакуйте один архив в пустую папку.' }
+if ($adapters.Count -eq 1) {
+    if ($RevitYear -and $RevitYear -ne $adapters[0]) { throw 'Год Revit не совпадает с версией комплекта.' }
+    $RevitYear = $adapters[0]
+} elseif (!$RevitYear -or $Action -eq 'Install') {
+    throw 'Отсутствует библиотека KR.Rebar для Revit. Распакуйте архив целиком.'
+}
+$main = "KR.Rebar.Revit$RevitYear.dll"
+$files = @('KR.Rebar.Core.dll', 'KR.Rebar.Slabs.dll', 'KR.Rebar.UI.dll', $main)
 $pdf = 'KR.Rebar.Pdf.exe'
 $marker = '.kr-rebar-release'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -32,13 +43,11 @@ if ($testing) {
     $local = [Environment]::GetFolderPath('LocalApplicationData')
     $common = [Environment]::GetFolderPath('CommonApplicationData')
 }
-$addinDir = Join-Path $roaming 'Autodesk\Revit\Addins\2024'
-$allUsers = Join-Path $common 'Autodesk\Revit\Addins\2024'
-$package = Join-Path $PSScriptRoot 'payload'
-$releases = Join-Path $local 'KR.Rebar\Revit2024\Releases'
+$addinDir = Join-Path $roaming "Autodesk\Revit\Addins\$RevitYear"
+$allUsers = Join-Path $common "Autodesk\Revit\Addins\$RevitYear"
+$releases = Join-Path $local "KR.Rebar\Revit$RevitYear\Releases"
 $manifest = Join-Path $addinDir 'KR.Rebar.addin'
 $previous = Join-Path $addinDir 'KR.Rebar.previous'
-$main = 'KR.Rebar.Revit2024.dll'
 
 function Assert-KRPhysical([string]$Path) {
     if (Test-Path -LiteralPath $Path) {
@@ -109,7 +118,7 @@ function Read-KRManifest([string]$Path) {
     if (!(Test-Path -LiteralPath $Path)) { return '' }
     $text = [IO.File]::ReadAllText($Path)
     # Из изменённого XML нельзя брать произвольные пути или команды.
-    if ($text -cmatch '\\(v[a-f0-9]{64})\\KR\.Rebar\.Revit2024\.dll</Assembly>') {
+    if ($text -cmatch ('\\(v[a-f0-9]{64})\\' + [regex]::Escape($main) + '</Assembly>')) {
         $release = $Matches[1]
         if ($text -ceq (Get-KRManifestText $release)) {
             Assert-KRRelease $release
@@ -201,7 +210,7 @@ try {
     if (!$testing -and $Action -ne 'Status' -and (Get-Process -Name Revit -ErrorAction SilentlyContinue)) {
         throw 'Закройте Revit перед установкой, откатом или удалением.'
     }
-    foreach ($anchor in @((Join-Path $local 'KR.Rebar'), (Join-Path $local 'KR.Rebar\Revit2024'),
+    foreach ($anchor in @((Join-Path $local 'KR.Rebar'), (Join-Path $local "KR.Rebar\Revit$RevitYear"),
                           $releases, $addinDir)) { Assert-KRPhysical $anchor }
     $active = Read-KRManifest $manifest
     $backup = Read-KRManifest $previous
@@ -243,6 +252,7 @@ try {
     $backup = Read-KRManifest $previous
     [PSCustomObject]@{
         Installed = [bool]$active
+        RevitYear = $RevitYear
         Manifest = $manifest
         VersionId = $active
         PreviousId = $backup

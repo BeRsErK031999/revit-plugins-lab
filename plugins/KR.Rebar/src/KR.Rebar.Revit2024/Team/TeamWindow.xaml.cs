@@ -397,7 +397,7 @@ namespace KR.Rebar.Revit2024.Team
         {
             try
             {
-                string path = Path.Combine(LocalRoot, "Logs", "Revit2024.log");
+                string path = Path.Combine(LocalRoot, "Logs", HostIds.Product + ".log");
                 LogTitle.Text = "Последние события KR.Rebar  ·  время UTC  ·  до 128 КБ";
                 LogView.Text = TeamLog.ReadTail(path);
                 LogView.ScrollToEnd();
@@ -413,11 +413,11 @@ namespace KR.Rebar.Revit2024.Team
                 var text = new StringBuilder();
                 text.AppendLine("Загруженная версия  " + typeof(TeamWindow).Assembly.GetName().Version);
                 text.AppendLine(InstallDirectory).AppendLine();
-                var releases = Path.Combine(LocalRoot, "Revit2024", "Releases");
+                var releases = Path.Combine(LocalRoot, HostIds.Product, "Releases");
                 if (Directory.Exists(releases) && (File.GetAttributes(releases) & FileAttributes.ReparsePoint) == 0)
                 {
                     foreach (var dir in Directory.EnumerateDirectories(releases, "v*").Take(32))
-                        text.AppendLine(TeamLog.InspectRelease(dir) + "   " + Path.GetFileName(dir).Substring(0, Math.Min(12, Path.GetFileName(dir).Length))
+                        text.AppendLine(TeamLog.InspectRelease(dir, HostIds.Product) + "   " + Path.GetFileName(dir).Substring(0, Math.Min(12, Path.GetFileName(dir).Length))
                             + (string.Equals(InstallDirectory, dir, StringComparison.OrdinalIgnoreCase) ? "   ·   загружено" : ""));
                 }
                 else text.AppendLine("Каталог локальных выпусков не найден.");

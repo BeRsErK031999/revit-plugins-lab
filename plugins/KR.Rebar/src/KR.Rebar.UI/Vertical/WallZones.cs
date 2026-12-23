@@ -186,7 +186,8 @@ namespace KR.Rebar.UI.Vertical
 
         List<Draft> ParseZones(XElement root, IDictionary<string, string> fields)
         {
-            if ((string)root.Attribute("version") == "1")
+            if ((string)root.Attribute("version") == "1" ||
+                ((string)root.Attribute("version") == "3" && !root.Elements("Zone").Any()))
             {
                 RequireProfile(!root.Elements("Zone").Any());
                 return cage ? null : new List<Draft> { new Draft { Values = ZoneFields.Select(k => fields[k]).ToArray() } };

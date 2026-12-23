@@ -129,7 +129,7 @@ namespace KR.Rebar.Revit2024.Vertical
                     unavailable = true;
                     continue;
                 }
-                ids.Add(e.Id.Value.ToString());
+                ids.Add(e.Id.NumericValue().ToString());
                 versions.Add(e.UniqueId + ":" + e.VersionGuid);
                 using (var data = RebarHostData.GetRebarHostData(e))
                 {

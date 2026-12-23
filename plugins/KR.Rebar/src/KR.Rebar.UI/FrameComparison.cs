@@ -39,7 +39,7 @@ namespace KR.Rebar.UI
             HelpMark.Describe(candidateTypes,allowed.Help);
             AutomationProperties.SetName(candidateTypes,allowed.Text);
             RegisterName("AllowedTypes",candidateTypes);
-            candidateTypes.SelectionChanged+=delegate { CancelComparison(); };
+            candidateTypes.SelectionChanged+=delegate { ResetOffset(); CancelComparison(); };
             content.Children.Add(candidateTypes);
             compareButton=new Button { Content="Сравнить типы" };
             useType=new Button { Content="В предпросмотр", IsEnabled=false };
@@ -68,13 +68,16 @@ namespace KR.Rebar.UI
             useType.IsEnabled=false;
             comparisonResult.Text="";
             compareButton.Content="Сравнить типы";
+            UpdateOffsetButtons();
         }
 
         async void CompareTypesAsync()
         {
             if(busy || stale || closed)return;
+            ResetOffset();
             CancelComparison();
             var job=comparison=new CancellationTokenSource();
+            UpdateOffsetButtons();
             try
             {
                 var options=types.Where((t,i)=>candidateTypes.SelectedItems.Contains(typeOptions[i])).ToArray();
@@ -107,6 +110,7 @@ namespace KR.Rebar.UI
                 {
                     compareButton.Content="Сравнить типы";
                     comparison=null;
+                    UpdateOffsetButtons();
                     ApplyButton.IsEnabled=vm.CanWrite && !busy && !stale && !closed;
                 }
                 job.Dispose();

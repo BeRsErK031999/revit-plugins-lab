@@ -25,7 +25,11 @@ namespace KR.Rebar.Core
     {
         public readonly string Key, Name;
         public readonly double Length, Width, Thickness;
-        // Contours[0] is the exterior. Opening is kept for single-opening callers.
+        // Contours[0] is the bounding box. Outline is the actual open list
+        // of exterior vertices at local Z=0, without a repeated last vertex.
+        public readonly IReadOnlyList<PointMm> Outline;
+        public readonly bool IsRectangular;
+        public const int MaxVertices = 256;
         public readonly IReadOnlyList<RectMm> Contours;
         public readonly IReadOnlyList<RectMm> Openings;
         public RectMm Opening { get { return Openings.Count == 0 ? null : Openings[0]; } }
@@ -38,8 +42,18 @@ namespace KR.Rebar.Core
 
         public SlabSnapshot(string key, string name, double length, double width, double thickness,
                             PointMm origin, PointMm axisX, PointMm axisY, IEnumerable<RectMm> openings)
+            : this(key,name,length,width,thickness,origin,axisX,axisY,openings,null) { }
+
+        public SlabSnapshot(string key, string name, double length, double width, double thickness,
+                            PointMm origin, PointMm axisX, PointMm axisY, IEnumerable<RectMm> openings,
+                            IEnumerable<PointMm> outline)
         {
             Key = key; Name = name; Length = length; Width = width; Thickness = thickness;
+            IsRectangular = outline == null;
+            Outline = Array.AsReadOnly(outline == null ? new[] {
+                new PointMm(0,0,0), new PointMm(length,0,0),
+                new PointMm(length,width,0), new PointMm(0,width,0)
+            } : outline.ToArray());
             var outer = new RectMm(0, 0, length, width);
             Openings = Array.AsReadOnly(openings.OrderBy(r=>r.X0).ThenBy(r=>r.Y0).ToArray());
             Contours = Array.AsReadOnly(new[] { outer }.Concat(Openings).ToArray());

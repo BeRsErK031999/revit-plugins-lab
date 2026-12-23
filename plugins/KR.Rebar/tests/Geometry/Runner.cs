@@ -96,6 +96,54 @@ internal static class GeometryRunner
         }
     }
 
+    static void CheckPolygons()
+    {
+        var top = new[] {
+            new PointMm(0,0,Z+H),new PointMm(6000,0,Z+H),new PointMm(6000,4000,Z+H),
+            new PointMm(4000,4000,Z+H),new PointMm(4000,1400,Z+H),
+            new PointMm(2000,1400,Z+H),new PointMm(2000,4000,Z+H),new PointMm(0,4000,Z+H)
+        };
+        var bottom=top.Select(p=>new PointMm(p.X,p.Y,Z)).Reverse().ToArray();
+        var hole=Box(450,1700,600,600,Z+H);
+        var holeB=Box(450,1700,600,600,Z);
+        const double volume=H*(6000.0*4000-2000*2600-600*600);
+        foreach(double angle in new double[]{0,30,90,135,333})
+        {
+            SlabSnapshot reference=null;
+            for(int i=0;i<top.Length;i++)
+            {
+                var up=top.Skip(i).Concat(top.Take(i)).Select(p=>Pose(p,angle)).ToArray();
+                if(i%2==1)Array.Reverse(up);
+                var slab=SlabGeometry.Parse("u","U",new[]{Permute(hole,i,angle),up},
+                    new[]{bottom.Select(p=>Pose(p,angle)).ToArray(),Permute(holeB,7-i,angle)},volume);
+                Check(!slab.IsRectangular && slab.Outline.Count==8 && slab.Openings.Count==1,"U shape");
+                Check(Near(slab.Length,6000) && Near(slab.Width,4000),"U bounding box");
+                Check(Near(SlabOutline.SignedArea(slab.Outline),18800000),"U area");
+                foreach(var corner in slab.Outline)
+                    Check(bottom.Any(p=>Same(Pose(p,angle),slab.ToWorld(corner))),"U round trip");
+                if(reference!=null)
+                    Check(reference.Outline.Zip(slab.Outline,Same).All(x=>x),"U canonical ordering");
+                reference=slab;
+            }
+        }
+        var skew=new[] { top[0],top[1],top[3],top[7] };
+        var bevel=SlabGeometry.Parse("t","T",new[]{skew},
+            new[]{skew.Select(p=>new PointMm(p.X,p.Y,Z)).ToArray()},H*20000000.0);
+        Check(!bevel.IsRectangular && bevel.Outline.Count==4 && Near(bevel.Length,6000),"four-sided bevel");
+        var tri=new[]{top[0],top[1],top[7]};
+        var triangle=SlabGeometry.Parse("tri","Triangle",new[]{tri},
+            new[]{tri.Select(p=>new PointMm(p.X,p.Y,Z)).ToArray()},H*12000000.0);
+        Check(!triangle.IsRectangular && triangle.Outline.Count==3,"triangle");
+        Reject("U opening crosses notch",new[]{top,Box(1700,1700,2500,600,Z+H)},
+            new[]{bottom,Box(1700,1700,2500,600,Z)},H*(18800000.0-2500*600));
+        Reject("U opening outside",new[]{top,Box(2200,1700,600,600,Z+H)},
+            new[]{bottom,Box(2200,1700,600,600,Z)},volume);
+        var changed=(PointMm[])bottom.Clone();
+        changed[2]=new PointMm(2001,1400,Z);
+        Reject("U shifted internal corner",new[]{top},new[]{changed},H*18800000.0);
+        Reject("U volume mismatch",new[]{top},new[]{bottom},Complete);
+    }
+
     static int Main()
     {
         try
@@ -138,11 +186,12 @@ internal static class GeometryRunner
             Reject("duplicate", new[] { new[] { top[0], top[1], top[1], top[2], top[3] } }, new[] { bot }, Complete);
             Reject("slope", new[] { new[] { top[0], top[1], top[2], new PointMm(0, 4000, Z + H + 1) } },
                    new[] { bot }, Complete);
-            Reject("trapezoid", new[] { new[] { top[0], top[1], top[2], new PointMm(50, 4000, Z + H) } },
+            Reject("different top and bottom", new[] { new[] { top[0], top[1], top[2], new PointMm(50, 4000, Z + H) } },
                    new[] { bot }, Complete);
             Reject("non-parallel jamb", new[] { top, new[] { hole[0], hole[1], hole[2], new PointMm(1300, 1200, Z + H) } },
                    new[] { bot, holeB }, Cut);
-            Console.WriteLine("Geometry PASS: {0} assertions, 160 transformed cases, {1} expected rejections.", checks, rejected);
+            CheckPolygons();
+            Console.WriteLine("Geometry PASS: {0} assertions, 200 transformed cases, {1} expected rejections.", checks, rejected);
             return 0;
         }
         catch (Exception ex)

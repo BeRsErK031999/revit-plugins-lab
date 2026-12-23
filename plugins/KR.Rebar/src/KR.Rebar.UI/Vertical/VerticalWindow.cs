@@ -30,7 +30,9 @@ namespace KR.Rebar.UI.Vertical
         readonly TextBlock message = new TextBlock(), summary = new TextBlock();
         readonly CheckBox border = new CheckBox(), extra = new CheckBox(), pins = new CheckBox();
         readonly Dictionary<string, double> releases = new Dictionary<string, double>();
+        readonly Dictionary<string, ReleaseTurn> releaseTurns = new Dictionary<string, ReleaseTurn>();
         readonly TextBlock selected = new TextBlock();
+        readonly TextBlock releaseHint = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
         readonly Button assign = new Button(), reset = new Button();
         readonly VerticalPreview preview;
         ChoiceBar ties;
@@ -231,6 +233,7 @@ namespace KR.Rebar.UI.Vertical
                 "На сколько миллиметров основные стержни выступают над верхней гранью. Ноль оставляет защитный слой. Для отдельных стержней выпуск можно изменить на плане.");
             Note((cover.HasValue ? "Слой из модели." : "Уточните слой по проекту.") +
                 " При нулевом выпуске стержни заканчиваются под защитным слоем.");
+            ProjectionFields();
             Types(main, types, cage ? 16 : 12, cage ? "Продольные стержни" : "Вертикальные стержни", cage
                 ? "Тип и диаметр продольных стержней по периметру сечения. Список берётся из текущего проекта Revit."
                 : "Тип и диаметр вертикальных стержней на обеих гранях стены. Тот же тип используется для вертикального усиления зон.");
@@ -281,6 +284,7 @@ namespace KR.Rebar.UI.Vertical
                         Toggle(border, "Обрамить проёмы прямыми",
                             "Добавляет прямые стержни по краям проёмов на обеих гранях стены. Для проёма от основания нижний стержень не создаётся."));
                 ZoneFieldsPanel();
+                JointFields();
             }
             Heading("Поперечные связи");
             var links = Toggle(pins, "П-связи промежуточных пар",
@@ -314,6 +318,9 @@ namespace KR.Rebar.UI.Vertical
             Layer(legend, cage ? "Tie" : "Cross", cage ? "Хомуты / скобы" : "Горизонтальные", "#128370");
             if (!cage && shape.Openings.Count > 0) Layer(legend, "Border", "Проёмы", "#BE6B13");
             if (!cage) Layer(legend, "Extra", "Зоны", "#7A4BC4");
+            if (!cage && (shape.StartReturn != null || shape.EndReturn != null))
+                Layer(legend, "Joint", "Г-узлы", "#A45118");
+            if (shape.Incoming.Count != 0) Layer(legend, "Incoming", "Смежные", "#607288");
             Layer(legend, "Pin", "П-связи", "#B94676");
             Place(panel, WithHelp(legend, "Видимость арматуры", VisibilityHelp), Dock.Top);
             Place(panel, editor, Dock.Top);
@@ -325,6 +332,12 @@ namespace KR.Rebar.UI.Vertical
             summary.TextWrapping = TextWrapping.Wrap;
             summary.Margin = new Thickness(0, 9, 0, 6);
             Place(panel, summary, Dock.Bottom);
+            panel.SizeChanged += delegate
+            {
+                var room = panel.ActualHeight < 445 ? Visibility.Collapsed : Visibility.Visible;
+                hint.Visibility = room;
+                releaseHint.Visibility = room;
+            };
             panel.Children.Add(preview);
             return panel;
         }
@@ -352,6 +365,18 @@ namespace KR.Rebar.UI.Vertical
             value.Children.Add(edit);
             value.Children.Add(HelpMark.Beside(Text(" мм", "Muted"), releaseTitle, releaseHelp));
             row.Children.Add(value);
+            var turnChoice = new ComboBox
+            {
+                ItemsSource = new[] { "Как у всех", "Прямой", "Наружу", "+X", "−X", "+Y", "−Y" },
+                SelectedIndex = 0, Width = 110
+            };
+            var turnPicker = WithHelp(turnChoice, "Направление выпуска",
+                "Для выбранных точек можно оставить общую настройку, сделать прямой выпуск или указать направление полки. Нулевой выпуск отменяет загиб.");
+            turnPicker.Visibility = Visibility.Collapsed;
+            turnPicker.Margin = new Thickness(0, 0, 6, 0);
+            bend.Checked += delegate { turnPicker.Visibility = Visibility.Visible; };
+            bend.Unchecked += delegate { turnChoice.SelectedIndex = 0; turnPicker.Visibility = Visibility.Collapsed; };
+            row.Children.Add(turnPicker);
             assign.Content = "Назначить";
             reset.Content = "Сбросить все";
             reset.Margin = new Thickness(6, 0, 0, 0);
@@ -366,20 +391,26 @@ namespace KR.Rebar.UI.Vertical
                     edit.SelectAll();
                     return;
                 }
-                foreach (string key in preview.Marked) releases[key] = n;
+                foreach (string key in preview.Marked)
+                {
+                    releases[key] = n;
+                    if (n > 0 && bend.IsChecked == true && turnChoice.SelectedIndex > 0)
+                        releaseTurns[key] = (ReleaseTurn)(turnChoice.SelectedIndex - 1);
+                    else releaseTurns.Remove(key);
+                }
                 Queue();
             };
             edit.TextChanged += delegate { edit.ClearValue(Control.BorderBrushProperty); };
-            reset.Click += delegate { releases.Clear(); Queue(); };
+            reset.Click += delegate { releases.Clear(); releaseTurns.Clear(); Queue(); };
             row.Children.Add(assign);
             row.Children.Add(reset);
             preview.SelectionChanged += SelectionStatus;
             SelectionStatus();
             var box = new StackPanel();
-            var note = Text("Выберите точки на плане. Оранжевым отмечены индивидуальные выпуски. Ноль оставляет защитный слой.", "Muted", 12);
-            note.TextWrapping = TextWrapping.Wrap;
-            note.Margin = new Thickness(0, 0, 0, 6);
-            box.Children.Add(note);
+            releaseHint.Text = "Выберите точки на плане. Оранжевым отмечены индивидуальные выпуски. Ноль оставляет защитный слой.";
+            releaseHint.Foreground = Brush("Muted");
+            releaseHint.Margin = new Thickness(0, 0, 0, 6);
+            box.Children.Add(releaseHint);
             box.Children.Add(row);
             return new Border { Background = Brush("BlueWash"), CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(10, 8, 10, 8), Child = box, Visibility = Visibility.Collapsed };
@@ -436,6 +467,7 @@ namespace KR.Rebar.UI.Vertical
                     Main = main.SelectedIndex < 0 ? null : barTypes[main.SelectedIndex],
                     Cross = cross.SelectedIndex < 0 ? null : barTypes[cross.SelectedIndex],
                     CrossStep = Number("cross"), Releases = releases, Pins = pins.IsChecked == true };
+                ReadBends(p);
                 if (p.Pins)
                 {
                     p.PinEvery = (int)Number("pinEvery", true);
@@ -469,15 +501,19 @@ namespace KR.Rebar.UI.Vertical
                 if (paths.Count * hosts > VerticalLayout.Limit)
                     throw new ArgumentException("Более 3 000 стержней в группе. Сократите выбор или измените шаг.");
                 Current = paths;
-                preview.Update(paths, p.Extension);
+                preview.Update(paths, p.Turn == ReleaseTurn.Straight ? 0 : p.ReceivingDepth);
                 string[] groups = paths.GroupBy(b => b.Group).Select(g =>
                     (g.Key == "Main" ? (cage ? "Продольные" : "Вертикальные") : g.Key == "Tie" ? (p.Paired ? "Скобы" : "Хомуты") :
                     g.Key == "Cross" ? "Горизонтальные" : g.Key == "Extra" ? "Усиление" :
+                    g.Key == "JointStart" ? "Г слева" : g.Key == "JointEnd" ? "Г справа" :
                     g.Key == "Pin" ? "П-связи" : "Обрамление") + " " + g.Count()).ToArray();
                 summary.Text = string.Join("   ·   ", groups) + "   ·   Всего " + (hosts > 1 ? paths.Count + " × " + hosts + " = " : "") + paths.Count * hosts;
+                if (p.Turn != ReleaseTurn.Straight)
+                    summary.Text += "   ·   Г-выпусков " + (paths.Count(b => b.Group == "Main" && b.Points.Count == 3) * hosts);
                 apply.IsEnabled = string.IsNullOrEmpty(blocked);
                 message.Foreground = Brush(apply.IsEnabled ? "Muted" : "Danger");
                 message.Text = !apply.IsEnabled ? blocked :
+                    (p.Turn != ReleaseTurn.Straight ? "Плита показана условно. " : "") +
                     (p.Zones != null ? "Зон усиления " + p.Zones.Count + ". " : "") +
                     (shape.Openings.Count > 0 && !p.Border ? "Обрамление проёмов отключено. " : "") +
                     "Проверьте защитные слои, анкеровку и выпуски. Скрытые слои также войдут в модель.";

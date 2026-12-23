@@ -1,6 +1,9 @@
 ﻿#Requires -Version 5.1
 [CmdletBinding()]
-param([string]$PayloadDirectory)
+param(
+    [string]$PayloadDirectory,
+    [ValidateSet('2022','2024')][string]$RevitYear = '2024'
+)
 
 # Везде передаётся -TestRoot. В журнал установки Revit и в профиль нет записи.
 Set-StrictMode -Version Latest
@@ -10,7 +13,7 @@ $root = Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts'
 $testName = 'kr-test-' + [Guid]::NewGuid().ToString('N')
 # Windows PowerShell 5.1 can report a missing marker for a valid release beyond MAX_PATH.
 # Only shorten the isolated test root. Keep the same marker, GUID and validation rules.
-$longest = Join-Path $testName ('Local\KR.Rebar\Revit2024\Releases\v' + ('0' * 64) + '\KR.Rebar.Revit2024.dll')
+$longest = Join-Path $testName ("Local\KR.Rebar\Revit$RevitYear\Releases\v" + ('0' * 64) + "\KR.Rebar.Revit$RevitYear.dll")
 if ((Join-Path $root $longest).Length -ge 248) {
     $root = Join-Path ([IO.Path]::GetTempPath()) 'KR.Rebar\artifacts'
     if ((Join-Path $root $longest).Length -ge 248) { throw 'Set TEMP to a shorter path for installation tests.' }
@@ -18,16 +21,20 @@ if ((Join-Path $root $longest).Length -ge 248) {
 $stage = Join-Path $root $testName
 $box = Join-Path $stage 'пакет & проверка'
 $payload = Join-Path $box 'payload'
-$addinDir = Join-Path $stage 'Roaming\Autodesk\Revit\Addins\2024'
-$common = Join-Path $stage 'Common\Autodesk\Revit\Addins\2024'
-$localRoot = Join-Path $stage 'Local\KR.Rebar\Revit2024\Releases'
+$addinDir = Join-Path $stage "Roaming\Autodesk\Revit\Addins\$RevitYear"
+$common = Join-Path $stage "Common\Autodesk\Revit\Addins\$RevitYear"
+$localRoot = Join-Path $stage "Local\KR.Rebar\Revit$RevitYear\Releases"
+$otherYear = if ($RevitYear -eq '2022') { '2024' } else { '2022' }
+$otherDir = Join-Path $stage "Roaming\Autodesk\Revit\Addins\$otherYear"
+$otherManifest = Join-Path $otherDir 'KR.Rebar.addin'
 $manifest = Join-Path $addinDir 'KR.Rebar.addin'
 $installer = Join-Path $box 'Manage-KRRebar.ps1'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-foreach ($folder in @($payload, $addinDir, $common)) {
+foreach ($folder in @($payload, $addinDir, $common, $otherDir)) {
     [void][IO.Directory]::CreateDirectory($folder)
 }
 [IO.File]::WriteAllText((Join-Path $stage '.kr-test-root'), 'Test')
+[IO.File]::WriteAllText($otherManifest, 'separate host')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Manage-KRRebar.ps1') -Destination $installer
 Write-Host "Тестовый каталог: $stage"
 
@@ -46,16 +53,16 @@ function Assert-KRTest([bool]$Condition, [string]$Reason) {
     Write-Host "PASS  $Reason"
 }
 
-function Assert-KRTestFailure([string]$Action, [string]$Expected) {
+function Assert-KRTestFailure([string]$Action, [string]$Expected, [string]$Year = $RevitYear) {
     $errorText = ''
-    try { & $installer -TestRoot $stage -Action $Action | Out-Null }
+    try { & $installer -TestRoot $stage -Action $Action -RevitYear $Year | Out-Null }
     catch { $errorText = $_.Exception.Message }
     if ($errorText -notmatch $Expected) { throw "Ожидался отказ '$Expected', получено '$errorText'" }
     $script:verified++
     Write-Host "PASS  $Expected"
 }
 
-$main = 'KR.Rebar.Revit2024.dll'
+$main = "KR.Rebar.Revit$RevitYear.dll"
 $assemblies = @('KR.Rebar.Core.dll', 'KR.Rebar.Slabs.dll', 'KR.Rebar.UI.dll', $main)
 if ($PayloadDirectory) {
     # Имитируем состав 0.1.1 только в изолированном корне. Новый комплект берём из сборки.
@@ -107,6 +114,12 @@ foreach ($filename in $assemblies) {
     New-KRTestAssembly $filename 1
 }
 [IO.File]::WriteAllText((Join-Path $payload 'Other.txt'), 'foreign')
+Assert-KRTestFailure Install 'Год Revit не совпадает' $otherYear
+$mixed = "KR.Rebar.Revit$otherYear.dll"
+New-KRTestAssembly $mixed 1
+Assert-KRTestFailure Install 'смешаны версии Revit'
+[IO.File]::Delete((Join-Path $payload $mixed))
+Assert-KRTest (![IO.File]::Exists($manifest)) 'До проверки версии регистрация не создаётся'
 $other = Join-Path $addinDir 'Other.addin'
 [IO.File]::WriteAllText($other, 'keep')
 [IO.File]::WriteAllText($manifest, 'other product')
@@ -118,6 +131,7 @@ $duplicate = Join-Path $common 'Duplicate.addin'
 Assert-KRTestFailure Install 'другая регистрация'
 Remove-Item -LiteralPath $duplicate
 $one = & $installer -TestRoot $stage -Action Install
+Assert-KRTest ($one.RevitYear -eq $RevitYear -and $one.Manifest -eq $manifest) "Автовыбор Revit $RevitYear"
 $oneDir = Join-Path $localRoot $one.VersionId
 [xml]$xml = [IO.File]::ReadAllText($manifest)
 Assert-KRTest ($one.Installed -and $xml.RevitAddIns.AddIn.Type -eq 'Application' -and
@@ -130,7 +144,7 @@ Assert-KRTest ($repeat.VersionId -eq $one.VersionId -and !$repeat.PreviousId) '�
 Assert-KRTestFailure Rollback 'Нет предыдущей версии'
 Remove-Item -LiteralPath (Join-Path $payload $main)
 Assert-KRTestFailure Install 'Отсутствует'
-$newStatus = & $installer -TestRoot $stage -Action Status
+$newStatus = & $installer -TestRoot $stage -Action Status -RevitYear $RevitYear
 Assert-KRTest ($newStatus.VersionId -eq $one.VersionId) 'Неудачная подготовка не прерывает работу предыдущей версии'
 New-KRTestAssembly $main 2
 $handle = [IO.File]::Open($manifest, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
@@ -163,4 +177,6 @@ Assert-KRTest (!$gone.Installed -and !$gone.PreviousId -and [IO.File]::ReadAllTe
     !(Test-Path -LiteralPath (Join-Path $localRoot $three.VersionId))) 'Удаление только собственных файлов'
 $repeat = & $installer -TestRoot $stage -Action Uninstall
 Assert-KRTest (!$repeat.Installed) 'Повторное удаление'
+Assert-KRTest ([IO.File]::ReadAllText($otherManifest) -ceq 'separate host' -and
+    ![IO.Directory]::Exists((Join-Path $stage "Local\KR.Rebar\Revit$otherYear"))) "Регистрация Revit $otherYear не изменилась"
 Write-Host "Завершено. Проверок регистрации пройдено $script:verified. Revit не запускался."

@@ -71,6 +71,19 @@ namespace KR.Rebar.Revit2024
             return path + "|" + uid + "|" + state;
         }
 
+        private static bool CanModify(Element element)
+        {
+#if REVIT2022
+            // Element.IsModifiable is unavailable. Recheck access inside the
+            // guarded transaction. Any native rejection still rolls it back.
+            if (!element.IsValidObject) return false;
+            var doc = element.Document;
+            return doc.IsModifiable && !doc.IsReadOnly && !doc.IsLinked && AccessConflict(element) == "";
+#else
+            return element.IsModifiable;
+#endif
+        }
+
         private static string AccessConflict(Element element)
         {
             if (element.Pinned) return "Элемент закреплён.";
@@ -91,7 +104,7 @@ namespace KR.Rebar.Revit2024
 
         private static WriteState Blocked(Element element, string message)
         {
-            return new WriteState("", "", new Dictionary<string, string>(), "Элемент " + element.Id.Value + ". " + message);
+            return new WriteState("", "", new Dictionary<string, string>(), "Элемент " + element.Id.NumericValue() + ". " + message);
         }
 
         private static string ReadShapeCatalog(Document doc)

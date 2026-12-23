@@ -174,6 +174,7 @@ namespace KR.Rebar.Slabs.IsoFields
         public static IsoMap Create(SlabSnapshot s,IReadOnlyList<IsoFace> faces,IsoRegistration t,CancellationToken cancel)
         {
             if(s==null || !(s.Length>0 && s.Width>0))throw new InvalidDataException("Проверьте габариты плиты.");
+            if(!s.IsRectangular)throw new InvalidDataException("Привязка изополей требует прямоугольной плиты.");
             var patches=new List<IsoPatch>();
             bool slopes=false;int unverified=0;
             foreach(var f in faces)

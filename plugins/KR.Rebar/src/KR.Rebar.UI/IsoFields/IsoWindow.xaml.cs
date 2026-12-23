@@ -91,24 +91,26 @@ namespace KR.Rebar.UI.IsoFields
             bool idle=!loading && !building && !saving;
             bool available=idle && Map!=null && Raster!=null;
             bool checkedByUser=available && Reviewed.IsChecked==true;
-            Remove.IsEnabled=idle && planBlock=="";
+            Remove.IsEnabled=survey==null && idle && planBlock=="";
             OpenFile.IsEnabled=idle;
             Export.IsEnabled=available;
-            Calculate.IsEnabled=!whole && available && steelBlock=="" && Map.BlockReason=="";
+            Calculate.IsEnabled=survey==null && !whole && available && steelBlock=="" && Map.BlockReason=="";
             Minimum.IsEnabled=idle && Level.SelectedIndex>=0;
-            Place.IsEnabled=!whole && checkedByUser && planBlock=="";
+            Place.IsEnabled=survey==null && !whole && checkedByUser && planBlock=="";
             Write.IsEnabled=checkedByUser && Calculate.IsEnabled && Steel!=null && Steel.Plan.IsValid;
-            Issues.Text=string.Join(" ",new[]{planBlock,steelBlock,Map==null?"":Map.BlockReason}.Where(x=>!string.IsNullOrEmpty(x)).Distinct());
+            Issues.Text=string.Join(" ",new[]{planBlock,steelBlock,Map==null?"":Map.BlockReason,
+                survey==null?null:survey.Clash}.Where(x=>!string.IsNullOrEmpty(x)).Distinct());
         }
         void ClearSteel()
         {
-            Steel=null;Summary.Visibility=Visibility.Collapsed;
+            Options.ItemsSource=null;ChoicePanel.Visibility=Visibility.Collapsed;
+            Steel=null;Summary.Visibility=Visibility.Collapsed;Supplement.Data=null;
             Bars.IsChecked=false;Bars.IsEnabled=false;Linework.Data=null;
             Reviewed.IsChecked=false;
         }
         void ClearPicture()
         {
-            Raster=null;Picture.Source=null;Linework.Data=null;PointInfo.Text="";
+            Raster=null;Balance=null;Picture.Source=null;Linework.Data=null;Supplement.Data=null;PointInfo.Text="";
             Sheet.Width=0;Sheet.Height=0;UpdateActions();
         }
         async void Open(object sender,RoutedEventArgs e)
@@ -210,6 +212,7 @@ namespace KR.Rebar.UI.IsoFields
         void ParameterChanged(object sender,RoutedEventArgs e)
         {
             if(!ready || loading)return;
+            if(sender==BarType)HidePrimaryType();
             if(building){work.Cancel();building=false;}
             ClearSteel();UpdateActions();
         }
@@ -249,7 +252,9 @@ namespace KR.Rebar.UI.IsoFields
                 var transform=new IsoRegistration(IsoCsv.Number(OriginX.Text),IsoCsv.Number(OriginY.Text),
                     Elevation,Turn.SelectedIndex);
                 int layer=Component,alpha=(int)Alpha.Value;bool labels=Labels.IsChecked==true;
-                string steps=Limits.Text;
+                bool compare=survey!=null && BalanceMode.IsChecked==true;
+                string steps=compare?"":Limits.Text;
+                double trim=compare?IsoCsv.Number(Trim.Text):0;
                 var source=faces;
                 var map=Map;
                 var timer=Stopwatch.StartNew();
@@ -268,12 +273,25 @@ namespace KR.Rebar.UI.IsoFields
                     cancel.ThrowIfCancellationRequested();
                 }
                 var bands=IsoScale.Parse(steps,map.Peaks[layer]);
-                var frame=await Task.Run(()=>IsoRender.Create(map,layer,bands,alpha,labels,angle,viewScale,cancel),cancel);
+                var balance=compare && survey.Clash==null && map.BlockReason=="" ?
+                    await Task.Run(()=>survey.Compare(map,layer,trim,cancel),cancel) : null;
                 cancel.ThrowIfCancellationRequested();
-                Map=map;Raster=frame;scale=bands;
+                var frame=await Task.Run(()=>IsoRender.Create(map,layer,bands,alpha,labels,angle,viewScale,cancel,balance),cancel);
+                cancel.ThrowIfCancellationRequested();
+                Map=map;Raster=frame;scale=bands;Balance=balance;
+                if(survey!=null)Bars.IsEnabled=true;
                 Sheet.Width=frame.Image.PixelWidth;Sheet.Height=frame.Image.PixelHeight;
                 Picture.Source=frame.Image;
                 DrawBars();FitSize();
+                if(survey!=null)
+                {
+                    PointInfo.Text="Щёлкните по расчётной ячейке. Белые участки без КЭ не оценены.";
+                    Status(balance==null ? "Показана только потребность ЛИРА. Проверьте оси, отсутствие пересечений и сверку As." :
+                        string.Format("{0}    ·    по осям    ·    дефицит {1} из {2} КЭ    ·    запас свыше 10 % у {3}    ·    без оценки {4}{5}",
+                            IsoFace.Labels[layer],balance.Deficit,map.Patches.Count,balance.Reserve,balance.Unknown,
+                            balance.Partial?"    ·    Неполная проверка, есть пропуски или пересечения.":""));
+                    return;
+                }
                 PointInfo.Text=whole?"Щёлкните по полю, чтобы узнать КЭ и As. DXF включает все отметки. PNG сохраняет этот этаж.":
                     "Щёлкните внутри плиты, чтобы узнать номер КЭ и значение As. Кружок обозначает начало осей.";
                 if(whole)
@@ -297,17 +315,17 @@ namespace KR.Rebar.UI.IsoFields
             ClearSteel();UpdateActions();
             try
             {
-                var type=BarType.SelectedItem as BarTypeSpec;
+                var types=new List<BarTypeSpec>{BarType.SelectedItem as BarTypeSpec};
                 var map=Map;
-                double pitch=IsoCsv.Number(Pitch.Text),min=IsoCsv.Number(MinPitch.Text),gap=IsoCsv.Number(Gap.Text);
-                var sw=Stopwatch.StartNew();Status("Проверяю покрытие и подбираю шаг по полосам…");
-                var steel=await Task.Run(()=>IsoSteel.Build(slab,map.Cells,type,pitch,min,
-                    covers[0].Value,covers[1].Value,covers[2].Value,gap,true,token),token);
+                var request=ReadOptions();
+                if(request.Compare)foreach(CheckBox box in TypeList.Children)
+                    if(box.IsChecked==true && !types.Contains((BarTypeSpec)box.Tag))types.Add((BarTypeSpec)box.Tag);
+                var sw=Stopwatch.StartNew();Status("Проверяю покрытие, шаг и пересечения…");
+                var results=await Task.Run(()=>request.Evaluate(slab,map.Cells,types,token),token);
                 token.ThrowIfCancellationRequested();
-                if(!steel.Plan.IsValid){Status(string.Join(" ",steel.Plan.Errors),true);return;}
-                Steel=steel;Bars.IsEnabled=true;Bars.IsChecked=true;
-                ShowSummary();
-                Status(sw.ElapsedMilliseconds+" мс    ·    "+string.Join(" ",steel.Plan.Warnings));
+                ChoicePanel.Visibility=results.Length>1?Visibility.Visible:Visibility.Collapsed;
+                Options.ItemsSource=results;Options.SelectedIndex=0;
+                if(Steel!=null)Status(sw.ElapsedMilliseconds+" мс    ·    "+string.Join(" ",Steel.Plan.Warnings));
             }
             catch(Exception ex){if(!token.IsCancellationRequested)Status(ex.Message,true);}
             finally{if(!token.IsCancellationRequested){building=false;UpdateActions();}}
@@ -316,8 +334,9 @@ namespace KR.Rebar.UI.IsoFields
         void ShowSummary()
         {
             Summary.Visibility=Visibility.Visible;
-            Totals.Text=string.Format("{0} стержней    /    {1} элементов Revit    /    {2:N1} м",
-                Steel.Plan.Bars.Count,Steel.Plan.Elements.Count,Steel.Layers.Sum(s=>s.LengthMm)*.001);
+            Totals.Text=string.Format("{0} шт.   ·   {1} эл.   ·   {2:N1} м   ·   {3:N1} кг{4}",
+                Steel.Plan.Bars.Count,Steel.Plan.Elements.Count,Steel.Layers.Sum(s=>s.LengthMm)*.001,Selected.MassKg,
+                Selected.Extension>0?"   ·   добавки "+Selected.ExtraCount+" шт.":"");
             Report.Children.Clear();Report.RowDefinitions.Clear();
             Row("Сетка","As, макс.","Дано в пике","Шаг, мм","Стержни");
             foreach(var s in Steel.Layers)
@@ -345,9 +364,17 @@ namespace KR.Rebar.UI.IsoFields
         }
         void DrawBars()
         {
-            Linework.Clip=Raster==null?null:Raster.LineClip;
-            Linework.Data=Bars.IsChecked==true && Raster!=null && Steel!=null?
-                Raster.Paths(Steel.Plan,Steel.Layers[Component].Group):null;
+            Linework.Clip=Supplement.Clip=Raster==null?null:Raster.LineClip;
+            Linework.Data=Supplement.Data=null;
+            if(Bars.IsChecked!=true || Raster==null || Component<0)return;
+            if(survey!=null)Linework.Data=Raster.Paths(survey.Bars,IsoFace.Labels[Component]);
+            else if(Steel!=null)
+            {
+                string group=Steel.Layers[Component].Group;
+                Linework.Data=Raster.Paths(Steel.Plan,group);
+                if(Selected!=null && Selected.ExtraCount>0)
+                    Supplement.Data=Raster.Paths(Steel.Plan,IsoSteel.ExtraPrefix+group);
+            }
         }
         void BarsChanged(object sender,RoutedEventArgs e){if(ready)DrawBars();}
         void ReviewedChanged(object sender,RoutedEventArgs e){if(ready)UpdateActions();}
@@ -356,7 +383,8 @@ namespace KR.Rebar.UI.IsoFields
             if(Raster==null)return;
             var p=e.GetPosition(Sheet);
             var q=Raster.Local(p.X,p.Y);
-            var patch=Map.At(q.X,q.Y,Component);
+            var patch=Balance!=null?Balance.At(Map,q.X,q.Y):Map.At(q.X,q.Y,Component);
+            if(patch!=null && Balance!=null){PointInfo.Text=Balance.Describe(patch);return;}
             PointInfo.Text=patch==null?"Здесь нет расчётного элемента.":!patch.AxisAligned?
                 "КЭ "+patch.Id+"    /    другие местные оси. Значение для этого направления не определено.":whole?
                 string.Format("КЭ {0}    /    {1}    /    As = {2:0.####} см²/м    /    X = {3:0.#}, Y = {4:0.#} мм в ЛИРА",
@@ -381,8 +409,15 @@ namespace KR.Rebar.UI.IsoFields
             var dialog=new SaveFileDialog { Filter="План с легендой (*.png)|*.png|Все отметки · 3D DXF (*.dxf)|*.dxf|Отметка в осях ЛИРА (*.csv)|*.csv"+
                 (whole?"|Все этажи и направления · PNG + DXF (*.zip)|*.zip":""),
                 AddExtension=true,OverwritePrompt=false,FileName="As-"+new[]{"TopX","TopY","BottomX","BottomY"}[Component]};
+            var balance=Balance;
+            var current=Map;
+            if(survey!=null)
+            {
+                dialog.Filter="Карта с легендой (*.png)|*.png"+(balance!=null?"|Сверка по КЭ (*.csv)|*.csv":"");
+                dialog.FileName=(balance==null?"LIRA-":"Audit-")+dialog.FileName;
+            }
             if(dialog.ShowDialog(this)!=true)return;
-            var dest=dialog.FileName;int kind=dialog.FilterIndex;
+            var dest=dialog.FileName;int kind=survey!=null && dialog.FilterIndex==2?3:dialog.FilterIndex;
             string expected=new[]{"",".png",".dxf",".csv",".zip"}[kind];
             if(!Path.GetExtension(dest).Equals(expected,StringComparison.OrdinalIgnoreCase))
             {Status("Укажите расширение "+expected+" для выбранного формата.",true);return;}
@@ -409,6 +444,7 @@ namespace KR.Rebar.UI.IsoFields
                                 else using(var w=new StreamWriter(stream,kind==2?Encoding.ASCII:Encoding.UTF8,65536))
                                 {
                                     if(kind==2)IsoDxf.Write(w,raw,bounds,t,layer,bands,token);
+                                    else if(balance!=null)WriteBalances(w,current,balance,token);
                                     else IsoCsv.Write(w,raw.Where(f=>f.Z==t.Z).ToArray(),token);
                                 }
                             }
@@ -425,7 +461,7 @@ namespace KR.Rebar.UI.IsoFields
         }
         void Accept(object sender,RoutedEventArgs e)
         {
-            if(!((Button)sender).IsEnabled)return;
+            if(survey!=null || !((Button)sender).IsEnabled)return;
             Action=sender==Remove?IsoAction.Remove:sender==Place?IsoAction.Overlay:IsoAction.Reinforce;
             DialogResult=true;
         }

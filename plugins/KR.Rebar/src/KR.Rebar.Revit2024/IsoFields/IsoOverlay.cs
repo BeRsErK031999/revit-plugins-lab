@@ -212,7 +212,7 @@ namespace KR.Rebar.Revit2024.IsoFields
             if (a.Key != b.Key || Math.Abs(a.Length - b.Length) > epsilon || Math.Abs(a.Width - b.Width) > epsilon ||
                 Math.Abs(a.Thickness - b.Thickness) > epsilon || !SamePoint(a.Origin, b.Origin, epsilon) ||
                 !SamePoint(a.AxisX, b.AxisX, 1e-9) || !SamePoint(a.AxisY, b.AxisY, 1e-9) ||
-                a.Openings.Count != b.Openings.Count) return false;
+                !a.IsRectangular || !b.IsRectangular || a.Openings.Count != b.Openings.Count) return false;
             for (int i = 0; i < a.Openings.Count; i++)
             {
                 var x = a.Openings[i];

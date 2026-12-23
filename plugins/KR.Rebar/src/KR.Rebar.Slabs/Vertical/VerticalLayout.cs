@@ -12,9 +12,18 @@ namespace KR.Rebar.Slabs.Vertical
     {
         public readonly double Length, Depth, Height;
         public readonly IReadOnlyList<RectMm> Openings;
+        public readonly WallReturn StartReturn, EndReturn;
+        public readonly IReadOnlyList<WallLeg> Incoming;
 
         public VerticalSection(double length, double depth, double height, IEnumerable<RectMm> openings)
+            : this(length, depth, height, openings, null, null) { }
+
+        public VerticalSection(double length, double depth, double height, IEnumerable<RectMm> openings,
+            WallReturn start, WallReturn end, IEnumerable<WallLeg> incoming = null)
         {
+            StartReturn = start;
+            EndReturn = end;
+            Incoming = Array.AsReadOnly(incoming == null ? new WallLeg[0] : incoming.OrderBy(b => b.Z).ToArray());
             Length = length;
             Depth = depth;
             Height = height;
@@ -63,12 +72,17 @@ namespace KR.Rebar.Slabs.Vertical
         public double ExtraStep;
         public IReadOnlyList<WallZone> Zones;
         public IReadOnlyDictionary<string, double> Releases;
+        public IReadOnlyDictionary<string, ReleaseTurn> ReleaseTurns;
+        public ReleaseTurn Turn;
+        public double ReleaseLeg, ReceivingDepth, ReceivingCover;
+        public bool JointStart, JointEnd;
+        public double JointAlong, JointInto;
         public bool Pins;
         public int PinEvery, PinRows;
         public double PinTail;
     }
 
-    public static class VerticalLayout
+    public static partial class VerticalLayout
     {
         const double Eps = 0.0001;
         public const int Limit = 3000;
@@ -100,12 +114,17 @@ namespace KR.Rebar.Slabs.Vertical
             var bars = new List<BarPath>();
             if (p.Cage)
             {
+                Check(!p.JointStart && !p.JointEnd, "Г-узлы доступны только для стен.");
                 Check(p.Extra == null && (p.Zones == null || p.Zones.Count == 0), "Зоны усиления доступны только для стен.");
                 Cage(s, p, bars);
             }
             else Wall(s, p, bars);
             Check(bars.Count > 0, "В этих границах нет стержней.");
             ApplyReleases(bars, p, s);
+            if (p.Turn != ReleaseTurn.Straight) BendReleases(s, p, bars);
+            else Check(p.ReleaseTurns == null || p.ReleaseTurns.Count == 0,
+                "Включите Г-выпуски либо сбросьте индивидуальные направления.");
+            CheckIncoming(bars, s.Incoming);
             return bars.AsReadOnly();
         }
 
@@ -162,6 +181,7 @@ namespace KR.Rebar.Slabs.Vertical
                 length += segment;
             }
             if (path.Length == 4) length += (Math.PI - 4) * (type.BendDiameter + type.Diameter) / 2;
+            if (path.Length == 3) length += BendCorrection(type);
             result.Add(new BarPath(group + "." + result.Count, group, type, path, length));
         }
 
@@ -259,8 +279,10 @@ namespace KR.Rebar.Slabs.Vertical
             Check(2 * (added + extraDepth) <= s.Depth + Eps,
                 "Сетки двух граней пересекаются по толщине. Проверьте диаметры, слой и усиление.");
             Check(Size(p.MainStep) && p.MainStep >= d, "Шаг вертикальных стержней меньше диаметра.");
-            var stations = Positions(v, s.Length - v, p.MainStep, d, 0).ToArray();
             var levels = Positions(cover + e / 2, s.Height - cover - e / 2, p.CrossStep, e, 0).ToArray();
+            var stations = p.JointStart || p.JointEnd
+                ? Junctions(s, p, v, h0, levels, zones, bars)
+                : Positions(v, s.Length - v, p.MainStep, d, 0).ToArray();
             foreach (double x in stations)
                 Clip(s, p, bars, true, x, v, cover, s.Height - cover, "Main");
             foreach (double z in levels)

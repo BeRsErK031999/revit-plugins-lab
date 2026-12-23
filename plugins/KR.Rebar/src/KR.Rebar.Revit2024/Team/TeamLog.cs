@@ -46,13 +46,13 @@ namespace KR.Rebar.Revit2024.Team
             catch (DirectoryNotFoundException) { return empty; }
         }
 
-        internal static string InspectRelease(string dir)
+        internal static string InspectRelease(string dir, string host = "Revit2024")
         {
             try
             {
                 Version version = null;
                 if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) return "пропущено перенаправление";
-                foreach (var part in new[] { "Core", "Slabs", "UI", "Revit2024" })
+                foreach (var part in new[] { "Core", "Slabs", "UI", host })
                 {
                     string name = "KR.Rebar." + part;
                     string path = Path.Combine(dir, name + ".dll");

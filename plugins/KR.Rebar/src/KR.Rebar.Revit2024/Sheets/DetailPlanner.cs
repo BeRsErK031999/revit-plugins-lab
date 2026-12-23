@@ -70,7 +70,7 @@ namespace KR.Rebar.Revit2024.Sheets
         internal List<IssueRow> Read()
         {
             ReadAnnotations();
-            var chosen = new HashSet<long>(selected.OfType<Grid>().Select(g => g.Id.Value));
+            var chosen = new HashSet<long>(selected.OfType<Grid>().Select(g => g.Id.NumericValue()));
             foreach (Grid g in new FilteredElementCollector(doc,view.Id).OfClass(typeof(Grid)))
             {
                 if (g.IsCurved) continue;
@@ -88,12 +88,12 @@ namespace KR.Rebar.Revit2024.Sheets
                 });
             }
             if (selected.Count == 0 || chosen.Count > 0) GridActions(chosen);
-            foreach (var e in selected.OrderBy(x => x.Id.Value))
+            foreach (var e in selected.OrderBy(x => x.Id.NumericValue()))
             {
                 var dim = e as Dimension;
                 if (dim != null && !(dim is SpotDimension)) ShiftText(dim);
                 else if (e is Floor || e is Wall || (e is FamilyInstance && e.Category != null &&
-                    e.Category.Id.Value == (long)BuiltInCategory.OST_StructuralColumns)) Structure(e);
+                    e.Category.Id.NumericValue() == (long)BuiltInCategory.OST_StructuralColumns)) Structure(e);
             }
             return result;
         }
@@ -112,24 +112,24 @@ namespace KR.Rebar.Revit2024.Sheets
                 if (refs == null) continue;
                 if (d is SpotDimension)
                 {
-                    foreach (Reference r in refs) spotted.Add(r.ElementId.Value);
+                    foreach (Reference r in refs) spotted.Add(r.ElementId.NumericValue());
                 }
                 else if (refs.Size > 1)
                     dimensions.Add(Signature(refs.Cast<Reference>()));
             }
             foreach (IndependentTag tag in new FilteredElementCollector(doc,view.Id).OfClass(typeof(IndependentTag)))
-                foreach (var id in tag.GetTaggedLocalElementIds()) tagged.Add(id.Value);
+                foreach (var id in tag.GetTaggedLocalElementIds()) tagged.Add(id.NumericValue());
         }
 
         private string Signature(IEnumerable<Reference> refs)
         {
             return string.Join("|", refs.Select(r => doc.GetElement(r.ElementId) is Grid
-                ? "g" + r.ElementId.Value : r.ConvertToStableRepresentation(doc)).OrderBy(v => v, StringComparer.Ordinal));
+                ? "g" + r.ElementId.NumericValue() : r.ConvertToStableRepresentation(doc)).OrderBy(v => v, StringComparer.Ordinal));
         }
 
         private void GridActions(HashSet<long> chosen)
         {
-            var applicable = axes.Where(a => chosen.Count == 0 || chosen.Contains(a.Element.Id.Value)).ToList();
+            var applicable = axes.Where(a => chosen.Count == 0 || chosen.Contains(a.Element.Id.NumericValue())).ToList();
             while (applicable.Count > 0)
             {
                 var seed = applicable[0];
@@ -187,7 +187,7 @@ namespace KR.Rebar.Revit2024.Sheets
                 .OrderByDescending(f => f.Origin.Z).ThenByDescending(f => f.Area).FirstOrDefault();
             var point = top == null ? center : top.Interior;
             string label = host is Floor ? "Плита" : host is Wall ? "Стена" : "Колонна";
-            string caption = label + " · " + host.Id.Value;
+            string caption = label + " · " + host.Id.NumericValue();
             if (flat.Count != 0)
             {
                 var first = flat.OrderByDescending(f => f.Area).First().Normal.Normalize();
@@ -207,7 +207,7 @@ namespace KR.Rebar.Revit2024.Sheets
                     Chain("Размеры",caption + " · Y",ys,y,x,x0,x1,false);
                 }
             }
-            if (!tagged.Contains(host.Id.Value))
+            if (!tagged.Contains(host.Id.NumericValue()))
                 result.Add(new IssueRow {
                     Number = "Марка", Title = caption, Proposed = "По категории",
                     Hint = "В проекте должна быть загружена подходящая марка.",
@@ -218,7 +218,7 @@ namespace KR.Rebar.Revit2024.Sheets
                             throw new InvalidOperationException("Не создана марка " + caption);
                     }
                 });
-            if (host is Floor && top != null && !spotted.Contains(host.Id.Value))
+            if (host is Floor && top != null && !spotted.Contains(host.Id.NumericValue()))
                 result.Add(new IssueRow {
                     Number = "Отметка", Title = caption, Proposed = "Верх плиты",
                     Hint = "Высотная отметка с выноской на горизонтальной верхней грани.",
@@ -343,7 +343,7 @@ namespace KR.Rebar.Revit2024.Sheets
             }
             if (moves.Count == 0) return;
             result.Add(new IssueRow {
-                Number = "Текст", Title = "Размер · " + dim.Id.Value, Proposed = "Сдвиг подписей · " + moves.Count,
+                Number = "Текст", Title = "Размер · " + dim.Id.NumericValue(), Proposed = "Сдвиг подписей · " + moves.Count,
                 Hint = "Короткие интервалы до 8 мм на бумаге. Ручные позиции подписей заменяются.",
                 Write = s => { foreach (var set in moves) set(s.Distance * scale * Mm); }
             });

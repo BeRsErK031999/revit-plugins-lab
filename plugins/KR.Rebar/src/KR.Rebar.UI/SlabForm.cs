@@ -237,12 +237,12 @@ namespace KR.Rebar.UI
         void BuildPerimeter()
         {
             EdgeFields.Children.Add(Heading("Наружный контур"));
-            var enabled=Register("Edge",new CheckBox { Content="П-скобы по четырём сторонам",
+            var enabled=Register("Edge",new CheckBox { Content="П-скобы по наружному контуру",
                 Background=Ink("FrameInk"), Margin=new Thickness(0,12,0,12) },"Обрамить наружный контур плиты");
             enabled.Checked+=delegate { Changed(true); };
             enabled.Unchecked+=delegate { Changed(true); };
             EdgeFields.Children.Add(WithHelp(enabled,"П-скобы по контуру",
-                "Добавляет скобы по всем четырём наружным сторонам плиты. Полки направлены внутрь. Обрамление проёмов задаётся отдельно."));
+                "Добавляет скобы вдоль всех сторон плиты с прямыми углами, включая вырезы. На косой грани задайте обрамление отдельно. Полки направлены внутрь."));
             edgeDetails=new StackPanel();
             EdgeFields.Children.Add(edgeDetails);
             Pair(edgeDetails,HintLabel("Тип скобы",BarHelp),TypeChoice("Edge.Type"));
@@ -261,7 +261,7 @@ namespace KR.Rebar.UI
                 "Расстояние между осями соседних скоб вдоль торца плиты, мм. Шаг должен быть не меньше диаметра. Для ввода снимите флажок «Брать шаг из сеток»."),
                 Number("Edge.Step","Шаг П-образных скоб, мм"));
             Pair(edgeDetails,HintLabel("До оси по высоте",HeightHelp),Number("Edge.ZInset","От поверхности плиты до оси полки, мм"));
-            Help(EdgeFields,Caption("Полки направлены внутрь плиты. На двух противоположных торцах они смещены по высоте на диаметр и зазор. Проверьте углы на плане и форму на разрезах."));
+            Help(EdgeFields,Caption("Полки направлены внутрь плиты. На торцах вдоль Y они смещены по высоте на диаметр и зазор относительно торцов вдоль X. Проверьте углы на плане и форму на разрезах."));
         }
 
         void BuildOpening(double? sideCover)
@@ -284,6 +284,7 @@ namespace KR.Rebar.UI
             var limits=Caption("");
             cutSummary=Caption("");
             openingPicker.SelectionChanged+=delegate {
+                ResetOffset();
                 if(openingPicker.SelectedIndex<0) return;
                 hole=slab.Openings[openingPicker.SelectedIndex];
                 limits.Text=string.Format("X   {0:0.##} – {1:0.##}     ·     Y   {2:0.##} – {3:0.##}",hole.X0,hole.X1,hole.Y0,hole.Y1);

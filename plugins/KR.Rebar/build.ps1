@@ -1,28 +1,41 @@
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
-    [string]$RevitDir = "$env:ProgramW6432\Autodesk\Revit 2024",
+    [string]$RevitDir,
     [string]$OfflinePackages,
     [switch]$TestUI,
-    [switch]$TestInstaller
+    [switch]$TestInstaller,
+    [ValidateSet('2022','2024')][string]$RevitYear = '2024'
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    $versions = foreach ($dll in @('RevitAPI.dll', 'RevitAPIUI.dll')) {
-        $file = Get-Item -LiteralPath (Join-Path $RevitDir $dll)
-        if ($file.VersionInfo.FileMajorPart -ne 24) { throw "Expected Revit 2024 API: $dll" }
+    if (!$RevitDir) { $RevitDir = "$env:ProgramW6432\Autodesk\Revit $RevitYear" }
+    if ($OfflinePackages) { $source = (Resolve-Path -LiteralPath $OfflinePackages).Path }
+    $api = @{}
+    # Do not silently substitute a reference package for a user-specified installation.
+    $referenceOnly = $RevitYear -eq '2022' -and $OfflinePackages -and !$PSBoundParameters.ContainsKey('RevitDir') -and
+        !(Test-Path -LiteralPath (Join-Path $RevitDir 'RevitAPI.dll'))
+    if ($referenceOnly) { Write-Host 'Using offline Revit 2022 reference assemblies (Nice3point 2022.1.80).' }
+    $versions = foreach ($lib in @('RevitAPI', 'RevitAPIUI')) {
+        $directory = $RevitDir
+        if ($referenceOnly) {
+            $directory = Join-Path $source "nice3point.revit.api.$($lib.ToLowerInvariant())\2022.1.80\ref\net48"
+        }
+        $file = Get-Item -LiteralPath (Join-Path $directory "$lib.dll")
+        if ($file.VersionInfo.FileMajorPart -ne ([int]$RevitYear - 2000)) { throw "Expected Revit $RevitYear API: $lib" }
+        $api[$lib] = $file.FullName
         $file.VersionInfo.FileVersion
     }
     if ($versions[0] -ne $versions[1]) { throw 'Revit API versions differ.' }
     Write-Host "Revit API $($versions[0])"
     $options = @('build', 'KR.Rebar.sln', '-c', 'Release', '-t:Rebuild', '-m:1',
-        '--disable-build-servers', '-v:minimal', "-p:RevitDir=$RevitDir",
+        '--disable-build-servers', '-v:minimal', "-p:RevitYear=$RevitYear",
+        "-p:RevitApiPath=$($api.RevitAPI)", "-p:RevitApiUIPath=$($api.RevitAPIUI)",
         '-p:IntegrationProbe=false', '-p:TestRollback=false')
     if ($OfflinePackages) {
-        $source = (Resolve-Path -LiteralPath $OfflinePackages).Path
         $options += @("-p:RestoreSources=$source", '-p:NuGetAudit=false')
     }
     & dotnet @options
@@ -40,7 +53,9 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'WPF checks failed.' }
     }
 
-    $bin = Join-Path $PSScriptRoot 'src\KR.Rebar.Revit2024\bin\Release\net48'
+    $output = Join-Path $PSScriptRoot 'src\KR.Rebar.Revit2024\bin\Release'
+    if ($RevitYear -eq '2022') { $output = Join-Path $output 'Revit2022' }
+    $bin = Join-Path $output 'net48'
     $pdf = Join-Path $bin 'KR.Rebar.Pdf.exe'
     Copy-Item -LiteralPath 'src\KR.Rebar.Pdf\bin\Release\net48\KR.Rebar.Pdf.exe' -Destination $pdf -Force
     $check = Start-Process -FilePath $pdf -ArgumentList '--test' -PassThru -WindowStyle Hidden -Wait
@@ -51,7 +66,7 @@ try {
     }
     Write-Host "PASS  Standalone PDF page update and original preservation"
     if ($TestInstaller) {
-        & '.\deploy\Test-KRRebar.ps1' -PayloadDirectory $bin
+        & '.\deploy\Test-KRRebar.ps1' -PayloadDirectory $bin -RevitYear $RevitYear
     }
     $files = [ordered]@{
         'Manage-KRRebar.ps1' = 'deploy\Manage-KRRebar.ps1'
@@ -66,6 +81,7 @@ try {
         'docs/area.md' = 'docs\area.md'
         'docs/isofields.md' = 'docs\isofields.md'
         'examples/As-5400x3800.csv' = 'examples\As-5400x3800.csv'
+        'examples/As-local-6000x4000.csv' = 'examples\As-local-6000x4000.csv'
         'docs/reference.md' = 'docs\reference.md'
         'docs/third-party.md' = 'docs\third-party.md'
         'payload/KR.Rebar.Pdf.exe' = $pdf
@@ -74,7 +90,7 @@ try {
     $guide = @(Get-ChildItem -LiteralPath '.\deploy' -File -Filter '*.md')
     if ($guide.Count -ne 1) { throw 'Expected one installation guide.' }
     $files['deploy/' + $guide[0].Name] = $guide[0].FullName
-    foreach ($name in @('Core','Slabs','UI','Revit2024')) {
+    foreach ($name in @('Core','Slabs','UI',"Revit$RevitYear")) {
         $dll = "KR.Rebar.$name.dll"
         $path = Join-Path $bin $dll
         $assembly = [Reflection.AssemblyName]::GetAssemblyName($path)
@@ -86,7 +102,7 @@ try {
     Add-Type -AssemblyName System.IO.Compression
     $artifacts = Join-Path $PSScriptRoot 'artifacts'
     [void][IO.Directory]::CreateDirectory($artifacts)
-    $target = Join-Path $artifacts 'KR.Rebar-Revit2024.zip'
+    $target = Join-Path $artifacts "KR.Rebar-Revit$RevitYear.zip"
     foreach ($path in $files.Values) {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing file: $path" }
     }
@@ -101,7 +117,7 @@ try {
     if ([IO.File]::Exists($target)) { [IO.File]::Replace($temp, $target, [System.Management.Automation.Language.NullString]::Value) }
     else { [IO.File]::Move($temp, $target) }
     $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
-    [IO.File]::WriteAllText("$target.sha256", "$hash  KR.Rebar-Revit2024.zip", [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText("$target.sha256", "$hash  KR.Rebar-Revit$RevitYear.zip", [Text.Encoding]::ASCII)
     Write-Host "Package $target"
     Write-Host "SHA256 $hash"
 } finally { Pop-Location }

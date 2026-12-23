@@ -93,6 +93,7 @@ namespace KR.Rebar.UI
             Closed+=delegate
             {
                 closed=true;
+                ClearOffset();
                 CancelComparison();
                 progress.Stop();
                 progress.Tick-=ShowProgress;
@@ -124,6 +125,7 @@ namespace KR.Rebar.UI
         }
         void Toggle(object sender,RoutedEventArgs e)
         {
+            ResetOffset();
             Surface.SetVisible(SeeTop.IsChecked==true,SeeBottom.IsChecked==true,SeeFrame.IsChecked==true);
             UpdateHint();
         }
@@ -134,6 +136,7 @@ namespace KR.Rebar.UI
         }
         void DisplayPage()
         {
+            ResetOffset();
             MeshScroll.Visibility=MeshPage.IsChecked==true?Visibility.Visible:Visibility.Collapsed;
             HoleScroll.Visibility=HolePage.IsChecked==true?Visibility.Visible:Visibility.Collapsed;
             EdgeScroll.Visibility=EdgePage.IsChecked==true?Visibility.Visible:Visibility.Collapsed;
@@ -327,6 +330,7 @@ namespace KR.Rebar.UI
 
         void ProfileAction(bool write)
         {
+            ResetOffset();
             try
             {
                 if(custom.Count>0 && MessageBox.Show(this,write?
@@ -394,6 +398,7 @@ namespace KR.Rebar.UI
         }
         async void Refresh(bool typing=false)
         {
+            ClearOffset();
             CancelComparison();
             vm.Invalidate();
             CoverWarning=null;
@@ -454,6 +459,7 @@ namespace KR.Rebar.UI
             {
                 ClearTotals();
                 Mark(plan.Errors.FirstOrDefault()??"Нет стержней для размещения.");
+                OfferOffset(input,plan);
                 return;
             }
             double length=0;
@@ -488,6 +494,7 @@ namespace KR.Rebar.UI
         }
         public void EndWrite(string text,bool stale)
         {
+            ClearOffset();
             this.stale=stale;
             busy=false;
             Dismiss.IsEnabled=true;

@@ -58,6 +58,9 @@ namespace KR.Rebar.Slabs
                 "Некорректное начало координат, уклон или оси. Заново выберите горизонтальную плиту.");
             Require(ValidSize(slab.Length) && ValidSize(slab.Width) && ValidSize(slab.Thickness),
                 "Slab", "Проверьте длину, ширину и толщину плиты. Допустимы только положительные размеры.");
+            if (!slab.IsRectangular)
+                Require(SlabOutline.IsSimple(slab.Outline,slab.Length,slab.Width),
+                    "Slab", "Проверьте наружный контур, его габариты, пересечения и касания.");
             Require(slab.Openings.Count <= SlabSnapshot.MaxOpenings, "Opening", "Превышен предел числа проёмов.");
             for(int i=0;i<slab.Openings.Count;i++)
             {
@@ -65,6 +68,9 @@ namespace KR.Rebar.Slabs
                 Require(r.X0 > Epsilon && r.Y0 > Epsilon && r.X1 < slab.Length-Epsilon &&
                     r.Y1 < slab.Width-Epsilon && r.X1-r.X0 > Epsilon && r.Y1-r.Y0 > Epsilon,
                     "Opening", "Нужен прямоугольный проём строго внутри плиты. Проверьте координаты и касания края.");
+                if (!slab.IsRectangular)
+                    Require(SlabOutline.Encloses(slab.Outline,r),
+                        "Opening", "Проём касается наружного контура или попадает в вырез плиты.");
                 for(int j=0;j<i;j++)
                 {
                     var q=slab.Openings[j];

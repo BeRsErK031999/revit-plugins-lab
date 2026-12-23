@@ -55,7 +55,7 @@ namespace KR.Rebar.Revit2024
             transaction.Run(doc,
                 delegate
                 {
-                    if (!floor.IsModifiable)
+                    if (!CanModify(floor))
                         throw new InvalidOperationException("Редактирование плиты недоступно. Проверьте права и режим Revit.");
                     DeleteReplaced(floor, delta.Remove);
                     foreach (var item in delta.Paths)
@@ -170,7 +170,7 @@ namespace KR.Rebar.Revit2024
             foreach (string uid in uids)
             {
                 NativeBar bar = doc.GetElement(uid) as NativeBar;
-                if (bar == null || !bar.IsModifiable || bar.Pinned || !IsManagedLayout(bar, floor,bar.Quantity))
+                if (bar == null || !CanModify(bar) || bar.Pinned || !IsManagedLayout(bar, floor,bar.Quantity))
                     throw new InvalidOperationException("Не удалось подтвердить возможность замены стержня. Проверьте права и привязки.");
                 removed.Add(bar.Id);
             }

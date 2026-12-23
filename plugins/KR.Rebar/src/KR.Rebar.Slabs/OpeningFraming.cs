@@ -16,6 +16,7 @@ namespace KR.Rebar.Slabs
         internal int Count { get; private set; }
 
         private readonly bool exterior;
+        private readonly int openingIndex;
         private readonly RectMm boundary;
         private readonly string prefix;
         internal static List<OpeningFraming> Prepare(SlabSnapshot slab, SlabSettings settings, CancellationToken token)
@@ -29,7 +30,7 @@ namespace KR.Rebar.Slabs
                     if(settings.ForOpening(i).Mode==FrameMode.None)continue;
                     OpeningFraming item;
                     try { item=new OpeningFraming(slab,settings,i);item.Validate(); }
-                    catch(LayoutError e) { throw new LayoutError(e.Field,"Проём №"+(i+1)+". "+e.Message); }
+                    catch(LayoutError e) { throw OpeningError(settings,i,e.Field,e.Message); }
                     SlabValidator.CheckVolume(count+=item.Count);
                     result.Add(item);
                 }
@@ -44,16 +45,26 @@ namespace KR.Rebar.Slabs
             return result;
         }
 
+        static LayoutError OpeningError(SlabSettings input,int index,string field,string reason)
+        {
+            bool pinned=input.Overrides!=null && input.Overrides.ContainsKey(index);
+            if(pinned && field=="Frame.ZInset")
+                return new LayoutError("Frame","Проём №"+(index+1)+". "+reason+
+                    " Закреплена своя схема. Чтобы изменить отступ, верните для этого проёма общую схему.");
+            return new LayoutError(field,"Проём №"+(index+1)+". "+reason);
+        }
+
         private OpeningFraming(SlabSnapshot slab, SlabSettings settings,int index)
         {
             this.slab = slab;
             this.settings = settings;
+            openingIndex=index;
             exterior=index<0;
             prefix=exterior?"Edge:":index==0?"Frame:":"Frame:"+index.ToString(CultureInfo.InvariantCulture)+":";
             frame = exterior?settings.Perimeter:settings.ForOpening(index);
             RectMm r = boundary = slab.Contours[index+1];
             int sign=exterior?-1:1;
-            edges = new[] {
+            edges = exterior && !slab.IsRectangular ? PerimeterEdges(slab,frame) : new[] {
                 new Edge(prefix+"X0", "Слева", true, -sign, r.X0, r.Y0, r.Y1, frame.Offset),
                 new Edge(prefix+"X1", "Справа", true, sign, r.X1, r.Y0, r.Y1, frame.Offset),
                 new Edge(prefix+"Y0", "Снизу на плане", false, -sign, r.Y0, r.X0, r.X1, frame.Offset),
@@ -62,7 +73,7 @@ namespace KR.Rebar.Slabs
             for (int i = 0; i < edges.Length; i++)
             {
                 var edge = edges[i];
-                var side = frame.Sides[i];
+                var side = exterior ? default(SideDimensions) : frame.Sides[i];
                 var offset = side.Offset ?? frame.Offset;
                 edge.Extension = side.Extension ?? frame.Extension;
                 edge.Web += edge.Sign * (offset - frame.Offset);
@@ -78,6 +89,31 @@ namespace KR.Rebar.Slabs
             }
             if(frame.Mode==FrameMode.Compensation && !exterior)
                 edges=OpeningCompensation.Rows(slab,settings,r,edges,frame);
+        }
+
+        static Edge[] PerimeterEdges(SlabSnapshot host,FrameSpec settings)
+        {
+            var ring=host.Outline;
+            int winding=SlabOutline.SignedArea(ring)>0 ? 1 : -1;
+            var result=new Edge[ring.Count];
+            for(int i=0;i<ring.Count;i++)
+            {
+                var a=ring[i];
+                var b=ring[(i+1)%ring.Count];
+                bool normalX=Math.Abs(a.X-b.X)<=SlabValidator.Epsilon;
+                SlabValidator.Require(normalX || Math.Abs(a.Y-b.Y)<=SlabValidator.Epsilon,
+                    "Edge","У плиты есть косая грань. Отключите П-скобы по контуру и проверьте торцы отдельно.");
+                // Inward is the left normal for a counterclockwise exterior.
+                // A reentrant edge can face either way, independently of its
+                // position relative to the centre of the bounding rectangle.
+                int sign=winding*(normalX?Math.Sign(a.Y-b.Y):Math.Sign(b.X-a.X));
+                double n=normalX?a.X:a.Y, m=normalX?b.X:b.Y;
+                double u=normalX?a.Y:a.X, v=normalX?b.Y:b.X;
+                double face=sign>0?Math.Max(n,m):Math.Min(n,m);
+                result[i]=new Edge("Edge:P"+i.ToString(CultureInfo.InvariantCulture),
+                    "Грань №"+(i+1),normalX,sign,face,Math.Min(u,v),Math.Max(u,v),settings.Offset);
+            }
+            return result;
         }
 
         private static double Spacing(GridSpec grid)
@@ -151,7 +187,7 @@ namespace KR.Rebar.Slabs
                 "Frame.ZInset", "Обрамление нарушает верхний или нижний защитный слой. Увеличьте отступ оси.");
             if (u)
             {
-                if(exterior)
+                if(exterior && slab.IsRectangular)
                     SlabValidator.Require(2*(frame.Offset+frame.Extension)+d<=Math.Min(slab.Length,slab.Width)+eps,
                         "Frame.Extension","Полки скоб на противоположных торцах пересекаются.");
                 SlabValidator.Require(SlabValidator.ValidSize(frame.Type.BendDiameter) &&
@@ -217,7 +253,9 @@ namespace KR.Rebar.Slabs
                 }
                 SlabValidator.CheckVolume(Count);
             }
-            if (u)
+            // Nonrectangular exteriors have a varying number of edges. Their
+            // mutual clashes are checked for every pair of nearby bars in 3D.
+            if (u && (!exterior || slab.IsRectangular))
             {
                 double x = edges[0].First - edges[0].From + Math.Min(frame.Sides[2].Offset ?? frame.Offset, frame.Sides[3].Offset ?? frame.Offset);
                 double y = edges[2].First - edges[2].From + Math.Min(frame.Sides[0].Offset ?? frame.Offset, frame.Sides[1].Offset ?? frame.Offset);
@@ -238,7 +276,8 @@ namespace KR.Rebar.Slabs
         // One conservative plan envelope per edge, independent of the number of stirrups.
         internal void VerifyNeighbours(List<Envelope> previous,CancellationToken token)
         {
-            if(slab.Openings.Count==0 || (slab.Openings.Count==1 && settings.Perimeter==null))return;
+            if(slab.IsRectangular && (slab.Openings.Count==0 || (slab.Openings.Count==1 && settings.Perimeter==null)))return;
+            var strip=slab.IsRectangular?null:new PolygonStrip(slab,true);
             int before=previous.Count;
             foreach(var edge in edges)
             {
@@ -249,6 +288,18 @@ namespace KR.Rebar.Slabs
                 var b=edge.At(u?edge.First+(edge.Positions-1)*edge.Step:edge.To+edge.Extension,u?edge.Extension:0,0);
                 var box=new Envelope{X0=Math.Min(a.X,b.X)-r,X1=Math.Max(a.X,b.X)+r,
                     Y0=Math.Min(a.Y,b.Y)-r,Y1=Math.Max(a.Y,b.Y)+r};
+                if(strip!=null)
+                {
+                    double c=settings.SideCover;
+                    strip.Slice((box.Y0+box.Y1)*.5,(box.Y1-box.Y0)*.5+c,c);
+                    bool inside=false;
+                    foreach(var part in strip.Pieces)
+                        if(part.Start<=box.X0+SlabValidator.Epsilon && part.End>=box.X1-SlabValidator.Epsilon)
+                        { inside=true; break; }
+                    if(!inside)
+                        throw new LayoutError(exterior?"Edge.Extension":"Frame.Extension",
+                            edge.Caption+". Габарит обрамления с защитным слоем выходит за наружный контур.");
+                }
                 foreach(var h in slab.Openings)
                     if(h!=boundary && box.Hits(h.X0,h.Y0,h.X1,h.Y1,settings.OpeningCover-SlabValidator.Epsilon))
                         throw new LayoutError(exterior?"Edge.Extension":"Frame.Extension",
@@ -271,9 +322,11 @@ namespace KR.Rebar.Slabs
                     if (Conflicts(edge, bars[i]))
                     {
                         PointMm v = bars[i].Points[0];
-                        throw new LayoutError(exterior?"Edge.ZInset":"Frame.ZInset", edge.Caption + (exterior?" на торце":" от проёма")+" обнаружен конфликт с осью " +
+                        string reason=edge.Caption + (exterior?" на торце":" от проёма")+" обнаружен конфликт с осью " +
                             bars[i].Key + " на высоте " + v.Z.ToString("0.###") +
-                            " мм. Проверьте отступы, высоты и зоны загибов.");
+                            " мм. Проверьте отступы, высоты и зоны загибов.";
+                        if(exterior)throw new LayoutError("Edge.ZInset",reason);
+                        throw OpeningError(settings,openingIndex,"Frame.ZInset",reason);
                     }
                 }
                 double z0 = edge.NearZ;

@@ -63,6 +63,10 @@ namespace KR.Rebar.Slabs.Tests
             Verify("Spatial DXF output and elevation legends", IsoFields.IsoDxfTests.Run);
             Verify("As units, registration, mesh integrity and source locking", IsoTests.Run);
             Verify("Strip projection and spacing from four As fields", IsoSteelTests.Run);
+            Verify("Local reinforcement, optimisation and anchorage", IsoUpgradeTests.Local);
+            Verify("3D bar clearance and bend zones", IsoUpgradeTests.Clearance);
+            Verify("Read-only observed As, coverage and openings", IsoUpgradeTests.Audit);
+            Verify("Polygon clipping and cover", KR.Rebar.Slabs.Tests.PolygonTests.Run);
             Verify("Openings, compensation and slab edges", ContourTests.Run);
             Verify("Area geometry and preview integrity", AreaTests.Run);
             Verify("Vertical reinforcement", VerticalTests.Run);

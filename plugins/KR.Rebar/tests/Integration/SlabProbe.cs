@@ -216,7 +216,7 @@ namespace KR.Rebar.Revit2024
                         int match = axes.FindIndex(pair =>
                             (a.DistanceTo(pair[0]) <= tolerance && b.DistanceTo(pair[1]) <= tolerance) ||
                             (b.DistanceTo(pair[0]) <= tolerance && a.DistanceTo(pair[1]) <= tolerance));
-                        Require(match >= 0, "Ось стержня " + bar.Id.Value + " не совпала с планом в пределах 0,01 мм.");
+                        Require(match >= 0, "Ось стержня " + bar.Id.NumericValue() + " не совпала с планом в пределах 0,01 мм.");
                         axes.RemoveAt(match);
                         length += UnitUtils.ConvertFromInternalUnits(curves[0].Length, UnitTypeId.Millimeters);
                     }

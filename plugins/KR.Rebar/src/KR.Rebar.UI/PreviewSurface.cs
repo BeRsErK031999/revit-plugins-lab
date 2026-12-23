@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using KR.Rebar.Core;
+using KR.Rebar.Slabs;
 
 namespace KR.Rebar.UI
 {
@@ -47,6 +47,7 @@ namespace KR.Rebar.UI
         readonly List<Mark> candidates = new List<Mark>();
         readonly Dictionary<string, double> nearest = new Dictionary<string, double>(StringComparer.Ordinal);
         readonly View[] sections = new View[2];
+        readonly IReadOnlyList<GridLayout.SectionSpan>[] concrete = new IReadOnlyList<GridLayout.SectionSpan>[2];
         DrawingGroup sectionDrawing;
         Size sectionSize;
         View paper;
@@ -72,6 +73,7 @@ namespace KR.Rebar.UI
                 focusIndex=0;
                 pan = new Vector();
                 zoom = 1;
+                concrete[0]=concrete[1]=null;
             }
             this.slab = slab;
             this.plan = plan;
@@ -207,6 +209,7 @@ namespace KR.Rebar.UI
         {
             if(slab==null || index<0 || index>=slab.Openings.Count || focusIndex==index)return;
             focusIndex=index;
+            concrete[0]=concrete[1]=null;
             sectionDrawing=null;
             marks[0].Clear();
             marks[1].Clear();
@@ -219,6 +222,12 @@ namespace KR.Rebar.UI
             var h = FocusHole;
             if (h == null) return (x ? slab.Width : slab.Length) / 2;
             return x ? (h.Y0 + h.Y1) / 2 : (h.X0 + h.X1) / 2;
+        }
+
+        IReadOnlyList<GridLayout.SectionSpan> ConcreteAt(bool x)
+        {
+            int i=x?0:1;
+            return concrete[i] ?? (concrete[i]=GridLayout.Section(slab,x,Station(x)));
         }
 
         // Conventional section: exact transverse intersections plus nearest longitudinal
@@ -258,8 +267,22 @@ namespace KR.Rebar.UI
             foreach (var m in candidates)
             {
                 string key = m.Bent ? (m.A < m.B ? "UL" : "UR") : m.Bar.Group;
-                if (Math.Abs(Length(m.Bar.Points[0], !x) - station) <= nearest[key] + 1e-7)
-                    result.Add(m);
+                if (Math.Abs(Length(m.Bar.Points[0], !x) - station) > nearest[key] + 1e-7) continue;
+                if(slab.IsRectangular) { result.Add(m); continue; }
+                // A nearby longitudinal bar may extend past the actual cut
+                // at an oblique edge. Keep its selectable projection in concrete.
+                foreach(var span in ConcreteAt(x))
+                {
+                    if(m.Bent)
+                    {
+                        if(Math.Min(m.A,m.B)>=span.Start && Math.Max(m.A,m.B)<=span.End) result.Add(m);
+                        continue;
+                    }
+                    var clipped=m;
+                    clipped.A=Math.Max(m.A,span.Start);
+                    clipped.B=Math.Min(m.B,span.End);
+                    if(clipped.B>clipped.A)result.Add(clipped);
+                }
             }
             candidates.Clear();
             nearest.Clear();
@@ -331,7 +354,18 @@ namespace KR.Rebar.UI
             var plate = new Rect(left, y, width, height);
 
             dc.PushClip(new RectangleGeometry(viewBox));
-            dc.DrawRectangle(Plate, Edge, plate);
+            if(slab.IsRectangular)dc.DrawRectangle(Plate, Edge, plate);
+            else if(slab.Outline.Count>=3)
+            {
+                var path=new StreamGeometry();
+                using(var ctx=path.Open())
+                {
+                    ctx.BeginFigure(paper.Plan(slab.Outline[0]),true,true);
+                    for(int i=1;i<slab.Outline.Count;i++)ctx.LineTo(paper.Plan(slab.Outline[i]),true,false);
+                }
+                path.Freeze();
+                dc.DrawGeometry(Plate,Edge,path);
+            }
             DrawHole(dc, paper);
             Rect visibleArea = viewBox;
             visibleArea.Inflate(2, 2);
@@ -387,7 +421,7 @@ namespace KR.Rebar.UI
             }
             Dims(dc, plate);
 
-            // Local origin is the bottom-left slab corner regardless of model orientation.
+            // The local origin is the lower left of the bounding rectangle.
             dc.DrawEllipse(Accent, null, plate.BottomLeft, 2.4, 2.4);
             Text(dc, "0", left - 6, plate.Bottom + 6, 10, Muted, -1);
             dc.Pop();
@@ -462,14 +496,7 @@ namespace KR.Rebar.UI
             dc.PushClip(new RectangleGeometry(box));
             Text(dc, x ? "Разрез X–X" : "Разрез Y–Y", v.Left, box.Top + 16, 12, Ink, 0, true);
             Text(dc, "h = " + Mm(slab.Thickness) + " мм", box.Right - 16, box.Top + 16, 11.5, Muted, -1);
-            double station=Station(x),cursor=0;
-            foreach(var h in slab.Openings.OrderBy(r=>x?r.X0:r.Y0))
-            {
-                if(station<=(x?h.Y0:h.X0) || station>=(x?h.Y1:h.X1))continue;
-                Block(dc,v,cursor,x?h.X0:h.Y0);
-                cursor=x?h.X1:h.Y1;
-            }
-            Block(dc,v,cursor,span);
+            foreach(var part in ConcreteAt(x))Block(dc,v,part.Start,part.End);
 
             Mark? highlight = null;
             var list = marks[index];

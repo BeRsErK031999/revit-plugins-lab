@@ -25,7 +25,7 @@ namespace KR.Rebar.Slabs
         {
             internal readonly List<Direction> Directions;
             internal readonly IReadOnlyList<BarPath> Bars;
-            internal readonly double EndCover, OpeningCover;
+            internal readonly double EndCover, OpeningCover, SideCover;
 
             internal CacheEntry(List<Direction> directions, LayoutPlan plan, SlabSettings settings)
             {
@@ -33,6 +33,7 @@ namespace KR.Rebar.Slabs
                 Bars = plan.Bars;
                 EndCover = settings.EndCover;
                 OpeningCover = settings.OpeningCover;
+                SideCover = settings.SideCover;
             }
         }
 
@@ -58,7 +59,7 @@ namespace KR.Rebar.Slabs
             internal double Z;
             internal string Group, Label;
             internal int Count;
-            internal int Start, SegmentCount;
+            internal int Start, SegmentCount, Skipped;
             internal string[] AxisKeys;
         }
 
@@ -127,6 +128,10 @@ namespace KR.Rebar.Slabs
                     d.Start = bars.Count;
                     if (!TryReuse(d, previous)) Generate(d);
                     d.SegmentCount = bars.Count - d.Start;
+                    SlabValidator.Require(d.SegmentCount>0,d.Group+".First",
+                        d.Label+". В контуре с заданными отступами нет стержней. Проверьте первую ось, шаг и защитный слой.");
+                    if(d.Skipped>0)warnings.Add(d.Label+". Участков без места для стержня после отступов — "+
+                        d.Skipped+". Проверьте узкие места плиты.");
                 }
                 SlabValidator.CheckVolume(bars.Count + framing);
                 int gridCount=bars.Count;
@@ -142,6 +147,8 @@ namespace KR.Rebar.Slabs
                     warnings.Add("Компенсация по площади прерванных осей. Сверьте класс стали, выпуски и анкеровку.");
                 }
                 token.ThrowIfCancellationRequested();
+                // Plain rectangular grids are checked analytically by AddMesh.
+                if(framing>0 || !slab.IsRectangular)BarClearance.RequireClear(bars,token);
                 var plan = new LayoutPlan(slab.Key, revision, bars, warnings,
                     settings.GroupBars ? BuildArrays(gridCount) : null);
                 // Публикуем только готовый набор. Параллельные расчёты читают один
@@ -222,9 +229,11 @@ namespace KR.Rebar.Slabs
                     if (old.Z != d.Z || old.Grid.Type != d.Grid.Type ||
                         old.Grid.Step != d.Grid.Step || old.Grid.First != d.Grid.First ||
                         previous.EndCover != settings.EndCover ||
+                        (!slab.IsRectangular && previous.SideCover != settings.SideCover) ||
                         previous.OpeningCover != settings.OpeningCover) return false;
 
                     SlabValidator.CheckVolume(bars.Count + old.SegmentCount);
+                    d.Skipped=old.Skipped;
                     for (int i = 0; i < old.SegmentCount; i++)
                     {
                         if ((i & 63) == 0) token.ThrowIfCancellationRequested();
@@ -242,6 +251,7 @@ namespace KR.Rebar.Slabs
                 double end = (d.AlongX ? slab.Length : slab.Width) - start;
                 var holes = d.AlongX ? slab.Openings : slab.Openings.OrderBy(r=>r.Y0).ToArray();
                 double gap = settings.OpeningCover + spec.Type.Diameter * 0.5;
+                var strip = slab.IsRectangular ? null : new PolygonStrip(slab,d.AlongX);
                 bool createKeys = d.AxisKeys == null;
                 if (createKeys) d.AxisKeys = new string[d.Count];
                 for (int i = 0; i < d.Count; i++)
@@ -250,6 +260,12 @@ namespace KR.Rebar.Slabs
                     double p = spec.First + i * spec.Step;
                     if (createKeys) d.AxisKeys[i] = d.Group + ":" + i.ToString(CultureInfo.InvariantCulture);
                     string key = d.AxisKeys[i];
+                    if(strip!=null)
+                    {
+                        strip.Slice(p,settings.SideCover+spec.Type.Diameter*.5,settings.EndCover);
+                        AddPolygonRow(d,key,p,holes,gap,strip.Pieces);
+                        continue;
+                    }
                     double cursor=start;
                     int piece=0;
                     for(int h=0;h<holes.Count;h++)
@@ -264,6 +280,44 @@ namespace KR.Rebar.Slabs
                     }
                     AddSegment(d, piece==0?key:key+":B", p, cursor, end);
                 }
+                if(strip!=null)d.Skipped=strip.Skipped;
+            }
+
+            // Both the exterior intervals and holes are in increasing order.
+            // Each interrupted opening needs real concrete on both sides.
+            // Otherwise a compensation based on the interrupted axis is unsafe.
+            private void AddPolygonRow(Direction d,string key,double p,IReadOnlyList<RectMm> holes,
+                                       double gap,List<PolygonStrip.Span> spans)
+            {
+                int index=0, piece=0;
+                double cursor=spans.Count>0 ? spans[0].Start : 0;
+                for(int h=0;h<holes.Count;h++)
+                {
+                    var cut=GridLayout.Clip(d.AlongX,p,holes[h],settings.OpeningCover,gap);
+                    if(!cut.Split)continue;
+                    while(index<spans.Count && spans[index].End<=cut.FirstEnd)
+                    {
+                        AddSegment(d,PartKey(key,piece++),p,cursor,spans[index].End);
+                        index++;
+                        if(index<spans.Count)cursor=spans[index].Start;
+                    }
+                    if(index==spans.Count || cut.FirstEnd<=cursor || cut.SecondStart>=spans[index].End)
+                        throw new LayoutError("OpeningCover",d.Label+", ось "+(d.AlongX?"Y":"X")+" = "+
+                            p.ToString("0.###")+" мм. Не хватает места между проёмом и краем плиты или соседним проёмом.");
+                    AddSegment(d,PartKey(key,piece++),p,cursor,cut.FirstEnd);
+                    cursor=cut.SecondStart;
+                }
+                while(index<spans.Count)
+                {
+                    AddSegment(d,PartKey(key,piece++),p,cursor,spans[index].End);
+                    index++;
+                    if(index<spans.Count)cursor=spans[index].Start;
+                }
+            }
+
+            private static string PartKey(string axis,int piece)
+            {
+                return piece==0 ? axis : axis+":P"+piece.ToString(CultureInfo.InvariantCulture);
             }
 
             private void AddSegment(Direction d, string key, double p, double start, double end)

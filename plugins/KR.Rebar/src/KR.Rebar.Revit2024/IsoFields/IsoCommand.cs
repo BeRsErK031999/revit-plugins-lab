@@ -53,6 +53,7 @@ namespace KR.Rebar.Revit2024.IsoFields
                 var floor=doc.GetElement(id) as Floor;
                 if(floor==null)return Explain("Выберите плиту перекрытия или фундаментную плиту текущей модели.");
                 var snapshot=SlabReader.Read(floor);
+                if(!snapshot.IsRectangular)return Explain("Подбор по изополям доступен для прямоугольной плиты. Для многоугольного фона используйте «Плиты».");
                 var covers=SlabReader.Covers(floor);
                 var state=RebarWriter.Inspect(floor);
                 var version=floor.VersionGuid;var viewId=view.Id;
@@ -91,7 +92,7 @@ namespace KR.Rebar.Revit2024.IsoFields
                     delta=new RebarWriter.Changes(snapshot,plan,state);
                     string change=RebarWriter.DescribeChanges(delta);
                     if(delta.AddCount==0 && delta.Remove.Count==0)return Explain(change);
-                    if(!Confirm("Записать четыре сетки по полной требуемой As?",info+change+"\n"+
+                    if(!Confirm("Записать четыре сетки по полной требуемой As?",info+dialog.Selected+"\n"+change+"\n"+
                         (delta.Remove.Count>0?"Старые сетки и обрамления KR.Rebar, отсутствующие в новом плане, будут удалены.\n":"")+
                         string.Join(" ",plan.Warnings)))return Result.Cancelled;
                 }

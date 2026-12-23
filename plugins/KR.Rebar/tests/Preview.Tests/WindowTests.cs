@@ -398,6 +398,9 @@ static class WindowTests
             HelpTests.Inspect(w,2);
             w.Close();
             IsoWindowTests.Run();
+            OffsetTests.Run();
+            IsoWindowTests.Upgrade(folder,Save);
+            VerticalWindowTests.Run();
             Console.WriteLine("PASS WPF help, compact layouts, mode changes, focus and tooltip reuse");
             DensePreview();
             for(int i=0;i<5;i++){Cycle(i);Pump(2);}

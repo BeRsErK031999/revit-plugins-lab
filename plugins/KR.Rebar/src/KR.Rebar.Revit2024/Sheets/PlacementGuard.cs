@@ -68,7 +68,7 @@ namespace KR.Rebar.Revit2024.Sheets
                     (e is ScheduleSheetInstance && !((ScheduleSheetInstance)e).IsTitleblockRevisionSchedule) ||
                     (e.OwnerViewId == sheet.Id && (e is TextNote || e is ImageInstance ||
                     (e is FamilyInstance && e.Category != null &&
-                     e.Category.Id.Value == (long)BuiltInCategory.OST_GenericAnnotation)))).ToList();
+                     e.Category.Id.NumericValue() == (long)BuiltInCategory.OST_GenericAnnotation)))).ToList();
         }
 
         internal static Box Measure(Element e, ViewSheet sheet)

@@ -39,6 +39,8 @@ namespace KR.Rebar.Revit2024.Area
                 var doc = ui.Document;
                 var floor = doc.GetElement(id) as Floor;
                 var slab = SlabReader.Read(floor);
+                if (!slab.IsRectangular)
+                    throw new InvalidOperationException("Для многоугольной плиты используйте команду «Плиты». Система по площади доступна для прямоугольника.");
                 RequireEmpty(floor);
                 var raw = SlabReader.Covers(floor);
                 if (raw.Any(c => !c.HasValue || !(c.Value >= 0)))
@@ -169,7 +171,7 @@ namespace KR.Rebar.Revit2024.Area
             RequireEmpty(floor);
             var actual = SlabReader.Read(floor);
             const string changed = "Изменилась геометрия плиты или защитный слой. Откройте настройки заново.";
-            if (actual.Name != expected.Name || !actual.Origin.Equals(expected.Origin) ||
+            if (!actual.IsRectangular || actual.Name != expected.Name || !actual.Origin.Equals(expected.Origin) ||
                 !actual.AxisX.Equals(expected.AxisX) || !actual.AxisY.Equals(expected.AxisY) ||
                 actual.Thickness != expected.Thickness || actual.Contours.Count != expected.Contours.Count ||
                 !SlabReader.Covers(floor).SequenceEqual(cover)) throw new InvalidOperationException(changed);

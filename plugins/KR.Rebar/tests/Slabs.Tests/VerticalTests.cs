@@ -268,6 +268,129 @@ namespace KR.Rebar.Slabs.Tests
             Reject(() => VerticalLayout.Build(s, p));
         }
 
+        static void BentReleases()
+        {
+            foreach (bool cage in new[] { false, true })
+            {
+                var s = new VerticalSection(600, 400, 3000, new RectMm[0]);
+                var p = Defaults(cage);
+                p.Extension = 150;
+                var simple = VerticalLayout.Build(s, p);
+                p.Turn = ReleaseTurn.Outward;
+                p.ReleaseLeg = 250;
+                p.ReceivingDepth = 200;
+                p.ReceivingCover = 30;
+                var bent = VerticalLayout.Build(s, p);
+                var main = bent.Where(b => b.Group == "Main").ToArray();
+                Check(bent.Count == simple.Count && main.Length > 0, "bend preserves count");
+                foreach (var bar in main)
+                {
+                    var a = bar.Points[0];
+                    var b = bar.Points[1];
+                    var tip = bar.Points[2];
+                    Check(a.X == b.X && a.Y == b.Y && b.Z == 3150 && tip.Z == b.Z &&
+                        Math.Abs(tip.X - b.X) + Math.Abs(tip.Y - b.Y) == 250, "release dimensions");
+                    Check(Math.Abs(bar.Length - (b.Z - a.Z + 250 - 80 + 20 * Math.PI)) < 1e-8, "fillet length");
+                }
+                p.Turn = ReleaseTurn.PlusX;
+                Reject(() => VerticalLayout.Build(s, p));
+                p.Turn = ReleaseTurn.Outward;
+                string key = VerticalLayout.PositionKey(main[0].Points[0]);
+                p.Releases = new Dictionary<string, double> { { key, 0 } };
+                Check(VerticalLayout.Build(s, p).Count(b => b.Group == "Main" && b.Points.Count == 3) == main.Length - 1,
+                    "individual zero disables bend");
+                p.ReleaseTurns = new Dictionary<string, ReleaseTurn> { { key, ReleaseTurn.MinusX } };
+                Reject(() => VerticalLayout.Build(s, p));
+                p.Releases = new Dictionary<string, double> { { key, 120 } };
+                var changed = VerticalLayout.Build(s, p).First(b => b.Group == "Main");
+                Check(changed.Points[2].X == changed.Points[0].X - 250 && changed.Points[2].Z == 3120,
+                    "individual direction and height");
+                p.ReleaseTurns = new Dictionary<string, ReleaseTurn> { { key, ReleaseTurn.Straight } };
+                Check(VerticalLayout.Build(s, p).First(b => b.Group == "Main").Points.Count == 2, "individual straight");
+                p.Extension = 163;
+                Reject(() => VerticalLayout.Build(s, p));
+                p.Extension = 45;
+                Reject(() => VerticalLayout.Build(s, p));
+                p.Extension = 120;
+                p.ReleaseLeg = 41;
+                Reject(() => VerticalLayout.Build(s, p));
+                p.ReleaseLeg = 250;
+                p.ReceivingDepth = double.NaN;
+                Reject(() => VerticalLayout.Build(s, p));
+            }
+            var split = Defaults(false);
+            split.Extension = 130;
+            split.ReceivingDepth = 200;
+            split.ReceivingCover = 30;
+            split.ReleaseLeg = 300;
+            split.Turn = ReleaseTurn.Outward;
+            var segments = VerticalLayout.Build(Geometry(), split).Where(b => b.Group == "Main").ToList();
+            Check(segments.Any(b => b.Points.Count == 2) && segments.Any(b => b.Points.Count == 3) &&
+                segments.All(b => (b.Points.Count == 3) == (b.Points[1].Z > 3000)), "only top piece bent");
+        }
+
+        static void WallReturns()
+        {
+            var identity = Guid.NewGuid();
+            var first = new WallReturn(200, 1250, true, "wall", null, "uid1", identity);
+            Check(first.StillAvailable(new WallReturn(200, 1250, true, "wall", null, "uid1", identity)), "unchanged neighbour");
+            Check(!first.StillAvailable(null) &&
+                !first.StillAvailable(new WallReturn(200, 1250, true, "wall", null, "uid2", identity)) &&
+                !first.StillAvailable(new WallReturn(200, 1250, true, "wall", null, "uid1", Guid.NewGuid())) &&
+                !first.StillAvailable(new WallReturn(200, 1250, true, "wall", "occupied", "uid1", identity)) &&
+                !first.StillAvailable(new WallReturn(200, 1250, false, "wall", null, "uid1", identity)),
+                "replaced, occupied, deleted or rotated neighbour");
+            var mate = new WallReturn(220, 1000, false, "mate");
+            var shape = new VerticalSection(6000, 200, 3000, new RectMm[0], first, mate);
+            var plain = new VerticalSection(6000, 200, 3000, new RectMm[0]);
+            var p = Defaults(false);
+            var original = VerticalLayout.Build(plain, p);
+            var incoming = new[] { new WallLeg("ID 11", 0, 300, 70, 130, 8) };
+            VerticalLayout.CheckIncoming(original, incoming);
+            var touching = new[] { new WallLeg("ID 12", 0, 300, 50, 130, 8) };
+            VerticalLayout.CheckIncoming(original, touching);
+            var intrusion = new[] { new WallLeg("ID 13", 0, 300, 49, 130, 8) };
+            Reject(() => VerticalLayout.Build(new VerticalSection(6000, 200, 3000,
+                new RectMm[0], null, null, intrusion), p));
+            Reject(() => VerticalLayout.CheckIncoming(original, new[] { new WallLeg("ID 14", 5800, 6000, 150, 34, 8) }));
+            Reject(() => new WallLeg("invalid", 0, 0, 12, 14, 8));
+            var pass = VerticalLayout.Build(shape, p);
+            Check(original.Count == pass.Count && original.Zip(pass, (a, b) => a.Points.SequenceEqual(b.Points)).All(x => x),
+                "disabled junction does not change standard wall");
+            p.JointAlong = p.JointInto = 300;
+            p.JointStart = p.JointEnd = true;
+            var paths = VerticalLayout.Build(shape, p);
+            var cross = paths.Where(b => b.Group == "Cross").Select(b => b.Points[0].Z).Distinct().ToArray();
+            var entries = paths.Where(b => b.Group == "JointStart").ToArray();
+            var exits = paths.Where(b => b.Group == "JointEnd").ToArray();
+            Check(entries.Length == 2 * (cross.Length - 1) && entries.Length == exits.Length, "two links per interval");
+            Check(entries.All(b => b.Points.Count == 3 && b.Points[0].X == 500 && b.Points[2].Y == 500) &&
+                exits.All(b => b.Points.Count == 3 && b.Points[0].X == 5480 && b.Points[2].Y == -300),
+                "opposite directions and different thicknesses");
+            Check(entries.Concat(exits).All(b => cross.All(z => Math.Abs(b.Points[0].Z - z) >= 8)),
+                "junctions clear of horizontal rows");
+            Check(paths.Count(b => b.Group == "Main" && b.Points[0].X < first.Width) == 4 &&
+                paths.Count(b => b.Group == "Main" && b.Points[0].X > shape.Length - mate.Width) == 4,
+                "four corner stations per end");
+            Reject(() => VerticalLayout.Build(plain, p));
+            Reject(() => VerticalLayout.Build(new VerticalSection(6000, 200, 3000, new RectMm[0],
+                new WallReturn(200, 1250, true, "wall", "conflict"), mate), p));
+            Reject(() => VerticalLayout.Build(new VerticalSection(6000, 200, 3000, new[] { new RectMm(450, 900, 1200, 2300) },
+                first, mate), p));
+            Reject(() => VerticalLayout.Build(new VerticalSection(800, 200, 3000, new RectMm[0], first, mate), p));
+            Reject(() => VerticalLayout.Build(new VerticalSection(6000, 120, 3000, new RectMm[0], first, mate), p));
+            p.JointInto = 1200;
+            Reject(() => VerticalLayout.Build(shape, p));
+            p.JointInto = 300;
+            p.CrossStep = 12;
+            Reject(() => VerticalLayout.Build(shape, p));
+            p.CrossStep = 200;
+            p.Zones = new[] { new WallZone(new RectMm(400, 1000, 1400, 2300), 120) };
+            Reject(() => VerticalLayout.Build(shape, p));
+            p.Zones = new[] { new WallZone(new RectMm(900, 1000, 1400, 2300), 120) };
+            Check(VerticalLayout.Build(shape, p).Any(b => b.Group == "Extra"), "remote zones with junctions");
+        }
+
         static void Register()
         {
             string path = Path.Combine(Path.GetTempPath(), "KRRegister-" + Guid.NewGuid().ToString("N"));
@@ -322,9 +445,11 @@ namespace KR.Rebar.Slabs.Tests
             Cage();
             PitchBoundaries();
             PinsAndReleases();
+            BentReleases();
+            WallReturns();
             Zones();
             Register();
-            Console.WriteLine("PASS  Vertical geometry, opening clearance, double mats, multi-zone layouts, ties, limits, register");
+            Console.WriteLine("PASS  Vertical geometry, opening clearance, double mats, multi-zone layouts, ties, bent releases, wall returns, limits, register");
         }
     }
 }

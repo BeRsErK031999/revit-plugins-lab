@@ -122,25 +122,27 @@ namespace KR.Rebar.Revit2024
             }
         }
 
-        static NativeBar MakeVertical(VerticalHost h, BarPath path, RebarBarType type, RebarShape tieShape)
+        static NativeBar MakeVertical(VerticalHost h, BarPath path, RebarBarType type, RebarShape prepared)
         {
             var host = h.Element;
             var doc = host.Document;
             XYZ[] points = path.Points.Select(h.World).ToArray();
             XYZ normal = points.Length > 2 ? XYZ.BasisZ :
                 (Math.Abs(points[0].Z - points[1].Z) > 1e-8 ? XYZ.BasisX : XYZ.BasisZ);
+            if (points.Length == 3) normal = JointNormal(points);
             var curves = new List<Curve>();
             try
             {
                 VerticalLines(doc, points, curves);
-                var bar = points.Length == 5
-                    ? NativeBar.CreateFromCurvesAndShape(doc, tieShape, type, null, null, host, normal, curves,
+                var bar = prepared != null
+                    ? NativeBar.CreateFromCurvesAndShape(doc, prepared, type, null, null, host, normal, curves,
                         RebarHookOrientation.Left, RebarHookOrientation.Right)
                     : NativeBar.CreateFromCurves(doc, RebarStyle.Standard, type, null, null, host, normal, curves,
                         RebarHookOrientation.Left, RebarHookOrientation.Right, true, false);
                 if (bar == null)
                     throw new InvalidOperationException("Загрузите в проект подходящую форму без крюков для " +
-                        (points.Length == 5 ? "прямоугольного хомута." : points.Length == 4 ? "П-скобы." : "прямого стержня."));
+                        (points.Length == 5 ? "прямоугольного хомута." : points.Length == 4 ? "П-скобы." :
+                        points.Length == 3 ? "Г-стержня с загибом 90°." : "прямого стержня."));
                 return bar;
             }
             finally { foreach (Curve c in curves) c.Dispose(); }
@@ -159,7 +161,9 @@ namespace KR.Rebar.Revit2024
                 var physical = Centreline(bar, false);
                 try
                 {
-                    if (points.Length == 4 && !MatchesBent(physical, (XYZ[])points.Clone(), path.Type)) return false;
+                    if ((points.Length == 3 || points.Length == 4) &&
+                        (!MatchesBent(physical, (XYZ[])points.Clone(), path.Type) ||
+                         Math.Abs(Mm(physical.Sum(c => c.Length)) - path.Length) > CheckMm)) return false;
                     if (points.Length == 5)
                     {
                         var type = (RebarBarType)bar.Document.GetElement(bar.GetTypeId());
@@ -204,6 +208,7 @@ namespace KR.Rebar.Revit2024
             foreach (var c in pending)
             {
                 var e = c.Host.Element;
+                c.Host.CheckReturns(c.Paths.Values);
                 var state = InspectVertical(e);
                 if (e.VersionGuid != c.Host.Version || state.BlockReason.Length > 0 ||
                     state.Fingerprint != c.Original.Fingerprint || state.HostKey != c.Original.HostKey)
@@ -212,13 +217,13 @@ namespace KR.Rebar.Revit2024
                 foreach (string id in c.Kept.Values)
                     preserved.Add(id, BarState((NativeBar)doc.GetElement(id), beforeTypes, beforeShapes));
             }
-            var tieShapes = PrepareTieShapes(doc, pending, types);
+            var prepared = PrepareVerticalShapes(doc, pending, types);
             new AtomicUpdate().Run(doc, delegate
             {
                 foreach (var c in pending)
                 {
                     var host = c.Host.Element;
-                    if (!host.IsModifiable) throw new InvalidOperationException("У элемента нет доступа к записи.");
+                    if (!CanModify(host)) throw new InvalidOperationException("У элемента нет доступа к записи.");
                     if (c.Remove.Count > 0)
                     {
                         var ids = c.Remove.Select(uid => doc.GetElement(uid).Id).ToList();
@@ -228,7 +233,7 @@ namespace KR.Rebar.Revit2024
                     foreach (var pair in c.Paths)
                         if (!c.Kept.ContainsKey(pair.Key))
                             final[c].Add(pair.Key, MakeVertical(c.Host, pair.Value, types[pair.Value.Type.Key],
-                                pair.Value.Points.Count == 5 ? tieShapes[c][pair.Key] : null).UniqueId);
+                                pair.Value.Points.Count == 5 || pair.Value.Points.Count == 3 ? prepared[c][pair.Key] : null).UniqueId);
                 }
             }, delegate
             {

@@ -24,7 +24,7 @@ namespace KR.Rebar.Revit2024
         {
             try
             {
-                if (host.ControlledApplication.VersionNumber!="2024") return Result.Failed;
+                if (host.ControlledApplication.VersionNumber!=HostIds.Year) return Result.Failed;
                 host.CreateRibbonTab(TabName);
                 var bars=host.CreateRibbonPanel(TabName,"Армирование");
                 Add<SlabCommand>(bars,"Плиты","Сетки, проёмы и торцы. План и два сечения.",null);
@@ -39,6 +39,8 @@ namespace KR.Rebar.Revit2024
                 Add<Vertical.RegistryCommand>(bars,"Реестр\nТЗА","Выбрать группу и открыть именованную схему армирования.",
                     "M4 5 H28 V27 H4 Z M4 11 H28 M4 17 H28 M4 22 H28 M11 11 V27 M20 11 V27");
                 var control=host.CreateRibbonPanel(TabName,"Проверка");
+                Add<IsoFields.AuditCommand>(control,"Проверка\nAs","Сопоставить прямые стержни плиты с изополями ЛИРА без изменения модели.",
+                    "M4 5 H27 V25 H4 Z M11 5 V25 M20 5 V25 M4 12 H27 M4 19 H27 M13 22 L19 28 30 14");
                 Add<ReferenceCommand>(control,"Справочник\nЖБ","Площадь по шагу и количеству, анкеровка и нахлёст.",
                     "M4 6 L16 9 28 6 V25 L16 28 4 25 Z M16 9 V28 M8 12 L12 13 M8 17 L12 18 M20 13 L25 12 M20 18 L25 17");
                 Add<Team.Rebar3DCommand>(control,"Арматура\n3D","Видимость арматуры в активном 3D-виде.",
@@ -194,7 +196,7 @@ namespace KR.Rebar.Revit2024
                 string blocked=ui.Document.IsReadOnly?"Проект открыт только для чтения.":state.BlockReason;
                 Action<string> trace=s=>Log.Write(operation,s);
                 trace("read_ms="+sw.ElapsedMilliseconds+" host="+app.Application.VersionBuild);
-                var window=new SlabWindow(snapshot,types,covers,blocked,state.OwnedCount,trace,floor.Id.Value);
+                var window=new SlabWindow(snapshot,types,covers,blocked,state.OwnedCount,trace,floor.Id.NumericValue());
                 new WindowInteropHelper(window).Owner=app.MainWindowHandle;
                 var session=new EditSession(ui.Document,snapshot,covers,state,window,operation);
                 App.Active=session;
@@ -227,7 +229,7 @@ namespace KR.Rebar.Revit2024
                 {
                     string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"KR.Rebar","Logs");
                     Directory.CreateDirectory(dir);
-                    string path=Path.Combine(dir,"Revit2024.log");
+                string path=Path.Combine(dir,HostIds.Product+".log");
                     if(File.Exists(path)&&new FileInfo(path).Length>2097152)
                     {
                         if(File.Exists(path+".1"))File.Replace(path,path+".1",null);

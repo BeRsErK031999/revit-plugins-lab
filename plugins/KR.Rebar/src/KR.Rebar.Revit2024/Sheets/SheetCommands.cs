@@ -51,7 +51,7 @@ namespace KR.Rebar.Revit2024.Sheets
         {
             ui = uiDoc;
             doc = ui.Document;
-            selected = new HashSet<long>(ui.Selection.GetElementIds().Select(x => x.Value));
+            selected = new HashSet<long>(ui.Selection.GetElementIds().Select(x => x.NumericValue()));
         }
 
         internal static Result Open(ExternalCommandData data, Job module)
@@ -162,7 +162,7 @@ namespace KR.Rebar.Revit2024.Sheets
         {
             sheets.Clear();
             var activeView = doc.ActiveView;
-            long? active = activeView == null ? (long?)null : activeView.Id.Value;
+            long? active = activeView == null ? (long?)null : activeView.Id.NumericValue();
             foreach (ViewSheet sheet in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>()
                 .Where(x => !x.IsTemplate).OrderBy(x => SheetRules.SortKey(x.SheetNumber), SheetRules.Names))
             {
@@ -177,8 +177,8 @@ namespace KR.Rebar.Revit2024.Sheets
                 }
                 volume = string.IsNullOrWhiteSpace(volume) ? "Без тома" : volume.Trim();
                 var row = new IssueRow {
-                    Id = sheet.Id.Value, Number = sheet.SheetNumber, Title = sheet.Name, Group = volume, Identity = sheet.UniqueId,
-                    Selected = selected.Contains(sheet.Id.Value), Hint = volume, Placeholder = sheet.IsPlaceholder,
+                    Id = sheet.Id.NumericValue(), Number = sheet.SheetNumber, Title = sheet.Name, Group = volume, Identity = sheet.UniqueId,
+                    Selected = selected.Contains(sheet.Id.NumericValue()), Hint = volume, Placeholder = sheet.IsPlaceholder,
                     Failure = publish && !sheet.CanBePrinted ? "Revit запрещает печать этого листа." : null
                 };
                 if (sheet.IsPlaceholder) row.Hint += "  ·  Лист-заполнитель";
@@ -203,9 +203,9 @@ namespace KR.Rebar.Revit2024.Sheets
                 var p = vp.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER);
                 XYZ center = vp.GetBoxCenter();
                 all.Add(new IssueRow {
-                    Id = vp.Id.Value, Sheet = vp.SheetId.Value, Number = p == null ? "" : p.AsString() ?? "",
+                    Id = vp.Id.NumericValue(), Sheet = vp.SheetId.NumericValue(), Number = p == null ? "" : p.AsString() ?? "",
                     Title = view.Name, X = center.X, Y = center.Y,
-                    Selected = selected.Contains(vp.Id.Value), Hint = view.ViewType.ToString()
+                    Selected = selected.Contains(vp.Id.NumericValue()), Hint = view.ViewType.ToString()
                 });
             }
             foreach (ScheduleSheetInstance instance in new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)))
@@ -214,9 +214,9 @@ namespace KR.Rebar.Revit2024.Sheets
                 var schedule = doc.GetElement(instance.ScheduleId) as ViewSchedule;
                 if (schedule == null) continue;
                 all.Add(new IssueRow {
-                    Id = instance.Id.Value, Sheet = instance.OwnerViewId.Value, Number = "Таблица",
+                    Id = instance.Id.NumericValue(), Sheet = instance.OwnerViewId.NumericValue(), Number = "Таблица",
                     Title = schedule.Name, IsTable = true, X = instance.Point.X, Y = instance.Point.Y,
-                    Selected = selected.Contains(instance.Id.Value), Hint = "Спецификация"
+                    Selected = selected.Contains(instance.Id.NumericValue()), Hint = "Спецификация"
                 });
             }
             foreach (var group in all.GroupBy(r => r.Sheet))
@@ -229,7 +229,7 @@ namespace KR.Rebar.Revit2024.Sheets
 
         private T Get<T>(long value) where T : Element
         {
-            var result = doc.GetElement(new ElementId(value)) as T;
+            var result = doc.GetElement(HostIds.From(value)) as T;
             if (result == null || !result.IsValidObject)
                 throw new InvalidOperationException("Элемент изменился. Откройте команду заново.");
             return result;
@@ -275,7 +275,7 @@ namespace KR.Rebar.Revit2024.Sheets
                          settings.CopyType == 1 ? ViewDuplicateOption.AsDependent : ViewDuplicateOption.Duplicate;
             foreach (IssueRow row in rows)
             {
-                if (row.Sheet == target.Id.Value) throw new InvalidOperationException("Нужен другой лист назначения.");
+                if (row.Sheet == target.Id.NumericValue()) throw new InvalidOperationException("Нужен другой лист назначения.");
                 if (row.IsTable)
                 {
                     var s = Get<ScheduleSheetInstance>(row.Id);

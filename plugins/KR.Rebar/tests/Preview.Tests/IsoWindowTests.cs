@@ -109,6 +109,80 @@ internal static class IsoWindowTests
             Part<Grid>(w,"Report").RowDefinitions.Count==5,"Missing grid paths or layer summary");
     }
 
+    public static void Upgrade(string folder,Action<Window,string> save)
+    {
+        var host=new SlabSnapshot("demo","Плита с зоной усиления",6000,4000,220,null,
+            new PointMm(0,0,3200),new PointMm(1,0,0),new PointMm(0,1,0));
+        var types=new List<BarTypeSpec>{new BarTypeSpec("d12","А500С  12 мм",12,48),new BarTypeSpec("d14","А500С  14 мм",14,56)};
+        var file=Path.Combine("examples","As-local-6000x4000.csv");
+        var w=new IsoWindow(host,types,new double?[]{30,30,30},null,0,50,null,false)
+            {ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,Top=-5000,Left=-5000};
+        IsoSurvey survey;
+        try
+        {
+            w.Show();
+            var load=w.LoadFile(file);
+            Until(w,()=>load.IsCompleted,"local fixture");load.GetAwaiter().GetResult();
+            var strategy=Part<ComboBox>(w,"Strategy");
+            strategy.SelectedIndex=1;
+            Part<TextBox>(w,"Extension").Text="500";
+            Part<CheckBox>(w,"Compare").IsChecked=true;
+            ((CheckBox)Part<StackPanel>(w,"TypeList").Children[1]).IsChecked=true;
+            var options=Part<ComboBox>(w,"Options");
+            Calculate(w,true);
+            Check(options.Items.Count==4 && w.Selected.Problem==null,"Missing comparison");
+            var local=options.Items.Cast<IsoOption>().Single(o=>o.Type==types[0] && o.Extension>0);
+            Check(local.Problem==null && local.ExtraCount>0,local.Problem??"No local bars");
+            var reviewed=Part<CheckBox>(w,"Reviewed");
+            reviewed.IsChecked=true;
+            options.SelectedIndex=options.SelectedIndex==0?1:0;
+            Check(reviewed.IsChecked==false && !Part<Button>(w,"Write").IsEnabled,"Switch bypassed confirmation");
+            options.SelectedItem=local;
+            w.Height=900;
+            Part<ScrollViewer>(w,"Parameters").ScrollToBottom();w.UpdateLayout();
+            HelpTests.Inspect(w,23);
+            Check(Part<System.Windows.Shapes.Path>(w,"Supplement").Data!=null,"Missing extra bars");
+            save(w,Path.Combine(folder,"local.png"));
+            foreach(var option in options.Items.Cast<IsoOption>())Console.WriteLine("WPF comparison {0}",option);
+            survey=new IsoSurvey(host,local.Steel.Plan.Bars.Where(b=>b.Group!="Extra.TopX").ToArray(),0,System.Threading.CancellationToken.None);
+            w.Width=w.MinWidth;w.Height=w.MinHeight;
+            HelpTests.Inspect(w,23);
+            Check(Part<ScrollViewer>(w,"Viewport").ActualHeight>85,"Insufficient preview height");
+            Part<CheckBox>(w,"AutoLength").IsChecked=true;
+            Check(w.Steel==null && options.Items.Count==0,"Stale alternatives");
+            Part<TextBox>(w,"Rs").Text="435";
+            Part<TextBox>(w,"Rbt").Text="1";
+            Calculate(w,true);
+            Check(options.Items.Cast<IsoOption>().Any(o=>o.Extension==522),"Missing computed extension");
+            HelpTests.Inspect(w,24);
+            Part<TextBox>(w,"Pitch").Text="190";
+            Part<Button>(w,"Calculate").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Part<TextBox>(w,"Pitch").Text="180";
+            Check(w.Steel==null && !Part<Button>(w,"Write").IsEnabled,"Stale result after edit");
+        }
+        finally{w.Close();}
+        var read=new IsoWindow(host,survey)
+            {ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,Top=-5000,Left=-5000};
+        try
+        {
+            read.Show();
+            var load=read.LoadFile(file);Until(read,()=>load.IsCompleted,"as-built audit");load.GetAwaiter().GetResult();
+            Check(read.Balance!=null && read.Balance.Deficit>0 && read.Balance.Reserve>0 &&
+                !Part<Button>(read,"Write").IsVisible && !Part<Button>(read,"Place").IsEnabled &&
+                !Part<Button>(read,"Calculate").IsEnabled,"Wrong read-only comparison");
+            Part<CheckBox>(read,"Bars").IsChecked=true;
+            HelpTests.Inspect(read,10);
+            save(read,Path.Combine(folder,"survey.png"));
+            Part<ComboBox>(read,"Layer").SelectedIndex=3;
+            Until(read,()=>read.Balance!=null && read.Balance.Layer==3,"switch audit layer");
+            Part<CheckBox>(read,"BalanceMode").IsChecked=false;
+            Until(read,()=>read.Balance==null && read.Raster!=null,"restore base field");
+            Check(read.Action==IsoAction.None,"Audit edited model");
+        }
+        finally{read.Close();}
+        Console.WriteLine("PASS WPF local, alternatives, edit cancellation and read-only As audit");
+    }
+
     public static void Run()
     {
         var slab=new SlabSnapshot("demo","Плита с проёмом",5400,3800,240,new RectMm(2400,1200,3200,1800),

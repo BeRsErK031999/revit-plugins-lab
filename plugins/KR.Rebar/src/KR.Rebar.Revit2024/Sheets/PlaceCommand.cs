@@ -62,7 +62,7 @@ namespace KR.Rebar.Revit2024.Sheets
                 var e = doc.GetElement(ids.First());
                 if (e is Floor || (e is Wall && (e.Location as LocationCurve) != null &&
                     ((LocationCurve)e.Location).Curve is Line) || (e is FamilyInstance && e.Category != null &&
-                    e.Category.Id.Value == (long)BuiltInCategory.OST_StructuralColumns)) host = e;
+                    e.Category.Id.NumericValue() == (long)BuiltInCategory.OST_StructuralColumns)) host = e;
             }
             sectionType = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>()
                 .FirstOrDefault(t => t.ViewFamily == ViewFamily.Section);
@@ -79,7 +79,7 @@ namespace KR.Rebar.Revit2024.Sheets
                 if (target != null)
                 {
                     if (!target.IsPlaceholder) sheets.Add(new IssueRow {
-                        Id = target.Id.Value, Number = target.SheetNumber, Title = target.Name,
+                        Id = target.Id.NumericValue(), Number = target.SheetNumber, Title = target.Name,
                         Selected = target.Id == doc.ActiveView.Id
                     });
                     continue;
@@ -94,21 +94,21 @@ namespace KR.Rebar.Revit2024.Sheets
                 else if (!legend && (!(v is ViewPlan || v is ViewSection || v.ViewType == ViewType.DraftingView ||
                     v is View3D) || !v.CanViewBeDuplicated(ViewDuplicateOption.WithDetailing))) continue;
                 sources.Add(new IssueRow {
-                    Id = v.Id.Value, Title = v.Name, IsTable = schedule != null,
+                    Id = v.Id.NumericValue(), Title = v.Name, IsTable = schedule != null,
                     Number = schedule != null ? "Таблица" : legend ? "Легенда" : "Копия вида"
                 });
             }
             if (sheets.Count == 0) throw new InvalidOperationException("Создайте лист с основной надписью в проекте.");
             var markParam = host == null ? null : host.get_Parameter(BuiltInParameter.ALL_MODEL_MARK);
             string mark = markParam == null ? "" : markParam.AsString();
-            var caption = host == null ? doc.Title : doc.Title + " · " + host.Name + " · ID " + host.Id.Value +
+            var caption = host == null ? doc.Title : doc.Title + " · " + host.Name + " · ID " + host.Id.NumericValue() +
                 (string.IsNullOrWhiteSpace(mark) ? " · нет марки" : " · марка " + mark);
             var form = new PlaceWindow(caption,sheets.OrderBy(x => SheetRules.SortKey(x.Number)).ToList(),
                 sources.OrderBy(x => x.IsTable).ThenBy(x => x.Title).ToList(),host != null && sectionType != null,mark);
             new WindowInteropHelper(form).Owner = owner;
             if (form.ShowDialog() != true) return Result.Cancelled;
             options = form.Request;
-            sheet = doc.GetElement(new ElementId(options.Destination)) as ViewSheet;
+            sheet = doc.GetElement(HostIds.From(options.Destination)) as ViewSheet;
             if (sheet == null || !sheet.IsValidObject) throw new InvalidOperationException("Не найден лист.");
             ReadPage();
 
@@ -163,7 +163,7 @@ namespace KR.Rebar.Revit2024.Sheets
             if (options.Across) AddView(Section(true),"across|" + host.UniqueId);
             foreach (var item in options.Sources)
             {
-                var source = doc.GetElement(new ElementId(item.Id)) as View;
+                var source = doc.GetElement(HostIds.From(item.Id)) as View;
                 if (source == null) throw new InvalidOperationException("Не найден образец " + item.Title);
                 if (item.IsTable)
                 {
@@ -220,7 +220,10 @@ namespace KR.Rebar.Revit2024.Sheets
                 var copy = doc.GetElement(check.Key) as ViewSchedule;
                 if (copy == null || !copy.IsValidObject) throw new InvalidOperationException("Не найдена копия спецификации.");
                 var definition = copy.Definition;
-                bool applied = options.Filter == 2 ? definition.IsFilteredBySheet :
+                bool applied =
+#if !REVIT2022
+                    options.Filter == 2 ? definition.IsFilteredBySheet :
+#endif
                     definition.GetFilters().Any(f => f.FieldId.IntegerValue == check.Value &&
                         f.FilterType == ScheduleFilterType.Equal && f.IsStringValue && f.GetStringValue() == options.Value);
                 if (!applied) throw new InvalidOperationException("В «" + copy.Name +
@@ -274,7 +277,7 @@ namespace KR.Rebar.Revit2024.Sheets
                 Transform = tr, Min = new XYZ(-width,-height,0), Max = new XYZ(width,height,depth)
             };
             var cut = ViewSection.CreateSection(doc,sectionType.Id,box);
-            cut.Name = (across ? "Поперечный разрез " : "Продольный разрез ") + host.Id.Value + " · " + cut.Name;
+            cut.Name = (across ? "Поперечный разрез " : "Продольный разрез ") + host.Id.NumericValue() + " · " + cut.Name;
             cut.Scale = options.Scale;
             if (cut.Scale != options.Scale)
                 throw new InvalidOperationException("Шаблон вида не разрешил выбранный масштаб разреза.");
@@ -287,11 +290,15 @@ namespace KR.Rebar.Revit2024.Sheets
             var def = schedule.Definition;
             if (options.Filter == 2)
             {
+#if REVIT2022
+                throw new InvalidOperationException("В Revit 2022 недоступен отбор по видам листа. Выберите отбор по марке или тексту.");
+#else
                 if (!def.IsValidCategoryForFilterBySheet())
                     throw new InvalidOperationException("Для «" + schedule.Name + "» недоступен отбор по листу.");
                 def.IsFilteredBySheet = true;
                 filterChecks.Add(schedule.Id,-1);
                 return;
+#endif
             }
             var fields = def.GetFieldOrder().Select(id => def.GetField(id)).ToList();
             ScheduleField match;

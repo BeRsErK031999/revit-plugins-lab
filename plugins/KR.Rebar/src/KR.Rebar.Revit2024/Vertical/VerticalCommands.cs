@@ -81,7 +81,7 @@ namespace KR.Rebar.Revit2024.Vertical
                         return Explain(cage ? "Оставьте выделенными только колонны или пилоны." : "Оставьте выделенными только стены.");
                     var h = new VerticalHost(e, cage);
                     if (group.Count > 0 && !group[0].Shape.SameAs(h.Shape))
-                        return Explain("Для группы должны совпадать габариты, высота и расположение проёмов. Проверьте элемент " + id.Value + ".");
+                        return Explain("Для группы должны совпадать габариты, высота и расположение проёмов. Проверьте элемент " + id.NumericValue() + ".");
                     group.Add(h);
                 }
                 var first = group[0];
@@ -96,8 +96,9 @@ namespace KR.Rebar.Revit2024.Vertical
                         bends.Add(type.Key, UnitUtils.ConvertFromInternalUnits(
                             ((RebarBarType)doc.GetElement(type.Key)).StirrupTieBendDiameter, UnitTypeId.Millimeters));
                 var covers = group.Select(h => Cover(h.Element)).Distinct().ToList();
-                var window = new VerticalWindow(first.Shape, cage, group.Count,
-                    (item == null ? first.Element.Name : item.Name) + " · ID " + first.Element.Id.Value,
+                var context = group.Count == 1 && !cage ? first.ReadReturns() : first.Shape;
+                var window = new VerticalWindow(context, cage, group.Count,
+                    (item == null ? first.Element.Name : item.Name) + " · ID " + first.Element.Id.NumericValue(),
                     types, bends, covers.Count == 1 ? covers[0] : null, states.Sum(s => s.OwnedCount), blocked,
                     item == null ? null : item.Name);
                 new WindowInteropHelper(window).Owner = app.MainWindowHandle;
@@ -127,8 +128,12 @@ namespace KR.Rebar.Revit2024.Vertical
                     ask.MainContent = string.Format("Элементов {0}. Создать {1}, удалить {2}, сохранить {3}.\n\n",
                         changes.Length, added, removed, kept) +
                         "Проверьте проектные параметры. Расчёт несущей способности не выполняется." +
+                        (window.Current.Any(b => b.Group == "Main" && b.Points.Count == 3)
+                            ? "\nСверьте Г-выпуски с фактической плитой, проёмами и арматурой перекрытия." : "") +
+                        (window.Current.Any(b => b.Group == "JointStart" || b.Group == "JointEnd")
+                            ? "\nПолки Г-узлов заходят в смежную стену. Владельцем остаётся выбранная стена." : "") +
                         (cage ? " Хомуты и скобы без крюков." : "") +
-                        "\n\nID элементов — " + string.Join(", ", ids.Select(id => id.Value.ToString()));
+                        "\n\nID элементов — " + string.Join(", ", ids.Select(id => id.NumericValue().ToString()));
                     ask.CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.Cancel;
                     ask.DefaultButton = TaskDialogResult.Cancel;
                     if (ask.Show() != TaskDialogResult.Yes) return Result.Cancelled;

@@ -27,8 +27,8 @@ namespace KR.Rebar.UI.IsoFields
         private static SolidColorBrush Rgb(int rgb)
         {return new SolidColorBrush(Color.FromRgb((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb));}
         public static IsoRender Create(IsoMap map,int layer,IsoScale scale,int opacity,bool labels,
-            double angle,int viewScale,CancellationToken cancel)
-        {return new IsoRender(map,layer,scale,opacity,labels,angle,viewScale,cancel);}
+            double angle,int viewScale,CancellationToken cancel,IsoBalance balance=null)
+        {return new IsoRender(map,layer,scale,opacity,labels,angle,viewScale,cancel,balance);}
         public Point Pixel(double x,double y)
         {
             x-=slab.Length/2;y-=slab.Width/2;
@@ -40,7 +40,7 @@ namespace KR.Rebar.UI.IsoFields
             return new Point(slab.Length/2+cos*x+sin*y,slab.Width/2-sin*x+cos*y);
         }
         private IsoRender(IsoMap map,int layer,IsoScale scale,int opacity,bool labels,double angle,int viewScale,
-            CancellationToken cancel)
+            CancellationToken cancel,IsoBalance balance)
         {
             slab=map.Slab;cos=Math.Cos(angle);sin=Math.Sin(angle);
             double w=Math.Abs(cos)*slab.Length+Math.Abs(sin)*slab.Width,
@@ -63,10 +63,11 @@ namespace KR.Rebar.UI.IsoFields
                     g.LineTo(Pixel(r.X0,r.Y1),true,false);
                 }
             outline.Freeze();
-            var brush=IsoScale.Colors.Select(Rgb).ToArray();
+            var brush=(balance==null?IsoScale.Colors:new[]{0x6CACE8,0x52BA98,0xEC6B62,0x949DAA}).Select(Rgb).ToArray();
             var bins=new List<IsoPatch>[brush.Length+1];
             for(int i=0;i<bins.Length;i++)bins[i]=new List<IsoPatch>();
-            foreach(var p in map.Patches)bins[p.AxisAligned?scale.Bin(p.Cell.Value(layer)):brush.Length].Add(p);
+            foreach(var p in map.Patches)
+                bins[balance!=null?balance.Bin(p):p.AxisAligned?scale.Bin(p.Cell.Value(layer)):brush.Length].Add(p);
             var field=new DrawingGroup();
             RenderOptions.SetEdgeMode(field,EdgeMode.Aliased);
             using(var d=field.Open())
@@ -103,7 +104,7 @@ namespace KR.Rebar.UI.IsoFields
                 if(slab.Key!="LIRA:All")dc.DrawGeometry(null,new Pen(ink,size*.061),outline);
                 var origin=Pixel(0,0);
                 dc.DrawEllipse(Brushes.White,new Pen(ink,size*.08),origin,size*.2,size*.2);
-                Legend(dc,map,layer,scale,brush,nx,ny);
+                Legend(dc,map,layer,scale,brush,nx,ny,balance);
             }
             cancel.ThrowIfCancellationRequested();
             var bitmap=new RenderTargetBitmap(nx,ny,96,96,PixelFormats.Pbgra32);
@@ -124,7 +125,7 @@ namespace KR.Rebar.UI.IsoFields
             if(t.Width>maxWidth)t=Text(label,height*maxWidth/t.Width,color);
             dc.DrawText(t,new Point(x-t.Width/2,y-t.Height/2));
         }
-        void Legend(DrawingContext dc,IsoMap map,int layer,IsoScale scale,Brush[] brush,int nx,int ny)
+        void Legend(DrawingContext dc,IsoMap map,int layer,IsoScale scale,Brush[] brush,int nx,int ny,IsoBalance balance)
         {
             double top=ny-4.9*size,step=(nx-2*size)/brush.Length;
             dc.DrawRoundedRectangle(Brushes.White,new Pen(Rgb(0xADBFD8),1),
@@ -133,13 +134,16 @@ namespace KR.Rebar.UI.IsoFields
             if(map.Rotated>0)warning+="   •   серый — иные оси";
             string title=string.Format("As  ·  {0}   /   см²/м     Z = {1:0.###} мм     Макс. {2:0.###}{3}",
                 IsoFace.Labels[layer],map.Registration.Z,map.Peaks[layer],warning);
-            Write(dc,title,nx/2.0,top+size,nx-2*size,size,map.Unverified==map.Rotated?ink:Rgb(0xA52638));
+            if(balance!=null)title=string.Format("{0} · Z {1:0.##} мм · исключено с концов {2:0.#} мм · As треб., см²/м{3}",
+                IsoFace.Labels[layer],map.Registration.Z,balance.Trim,balance.Partial?" · НЕПОЛНАЯ ПРОВЕРКА":"");
+            Write(dc,title,nx/2.0,top+size,nx-2*size,size,map.Unverified==map.Rotated && (balance==null || !balance.Partial)?ink:Rgb(0xA52638));
+            string[] captions={"Запас >10 %","Запас 0–10 %","Дефицит","Проверить"};
             for(int i=0;i<brush.Length;i++)
             {
                 double x=size+step*i;
                 dc.DrawRectangle(brush[i],null,new Rect(x,top+size*1.95,step-1,size*.8));
                 var number=scale.Limits[Math.Min(i,scale.Limits.Length-1)].ToString("G5");
-                Write(dc,(i==brush.Length-1?"> ":"≤ ")+number,x+step/2,top+size*3.58,step*.94,size*.89,ink);
+                Write(dc,balance==null?(i==brush.Length-1?"> ":"≤ ")+number:captions[i],x+step/2,top+size*3.58,step*.94,size*.89,ink);
             }
         }
         struct LabelPoint
@@ -236,10 +240,12 @@ namespace KR.Rebar.UI.IsoFields
             }
         }
         public Geometry Paths(LayoutPlan plan,string group)
+        { return Paths(plan.Bars,group); }
+        public Geometry Paths(IReadOnlyList<BarPath> paths,string group)
         {
             var geo=new StreamGeometry();
             using(var g=geo.Open())
-                foreach(var b in plan.Bars)
+                foreach(var b in paths)
                 {
                     if(b.Group!=group)continue;
                     var a=b.Points[0];var z=b.Points[b.Points.Count-1];

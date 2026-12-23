@@ -40,6 +40,11 @@ namespace KR.Rebar.Revit2024.Sheets
         internal PlaceWindow(string caption, List<IssueRow> pages, List<IssueRow> items, bool section, string mark)
         {
             InitializeComponent();
+#if REVIT2022
+            var bySheet = (ComboBoxItem)Filter.Items[2];
+            bySheet.IsEnabled = false;
+            bySheet.Content = "Элементы видов листа · недоступно в Revit 2022";
+#endif
             SizeWindow();
             Context.Text = caption;
             Sheet.ItemsSource = pages.Select(x => x.ToString()).ToList();

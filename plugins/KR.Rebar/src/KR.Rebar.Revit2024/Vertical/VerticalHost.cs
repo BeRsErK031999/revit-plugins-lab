@@ -8,7 +8,7 @@ using KR.Rebar.Slabs.Vertical;
 
 namespace KR.Rebar.Revit2024.Vertical
 {
-    internal sealed class VerticalHost
+    internal sealed partial class VerticalHost
     {
         internal readonly Element Element;
         internal readonly VerticalSection Shape;
@@ -27,7 +27,7 @@ namespace KR.Rebar.Revit2024.Vertical
         internal static bool Supports(Element e, bool cage)
         {
             return e is Wall || (cage && e is FamilyInstance && e.Category != null &&
-                e.Category.Id.Value == (long)BuiltInCategory.OST_StructuralColumns);
+                e.Category.Id.NumericValue() == (long)BuiltInCategory.OST_StructuralColumns);
         }
 
         internal VerticalHost(Element element, bool cage)

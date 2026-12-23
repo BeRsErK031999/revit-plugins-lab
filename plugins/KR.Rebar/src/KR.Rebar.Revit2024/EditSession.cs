@@ -93,6 +93,8 @@ namespace KR.Rebar.Revit2024
             if(now.Name!=slab.Name || !Same(now.Origin,slab.Origin) || !Same(now.AxisX,slab.AxisX) ||
                 !Same(now.AxisY,slab.AxisY) || !Near(now.Length,slab.Length) || !Near(now.Width,slab.Width) ||
                 !Near(now.Thickness,slab.Thickness) || now.Openings.Count!=slab.Openings.Count ||
+                now.IsRectangular!=slab.IsRectangular || now.Outline.Count!=slab.Outline.Count ||
+                now.Outline.Where((vertex,i)=>!Same(vertex,slab.Outline[i])).Any() ||
                 now.Openings.Where((hole,i)=>!Same(hole,slab.Openings[i])).Any() ||
                 !covers.SequenceEqual(SlabReader.Covers(floor)))
                 throw new InvalidOperationException("Геометрия, тип или защитный слой плиты изменились.");
@@ -120,7 +122,7 @@ namespace KR.Rebar.Revit2024
                 using(var dialog=new TaskDialog("KR.Rebar"))
                 {
                     dialog.MainInstruction="Подтвердите армирование выбранной плиты";
-                    dialog.MainContent=slab.Name+" (ID "+floor.Id.Value+")\n"+changes+
+                    dialog.MainContent=slab.Name+" (ID "+floor.Id.NumericValue()+")\n"+changes+
                         "\nВсе слои, включая скрытые в просмотре, входят в операцию.\n"+hint+
                         "\nПодтвердите, что параметры проверены конструктором.";
                     dialog.CommonButtons=TaskDialogCommonButtons.Ok|TaskDialogCommonButtons.Cancel;

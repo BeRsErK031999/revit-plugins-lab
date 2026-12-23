@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Xml;
 using System.Xml.Linq;
 using Microsoft.Win32;
+using KR.Rebar.Slabs.Vertical;
 
 namespace KR.Rebar.UI.Vertical
 {
@@ -69,10 +70,17 @@ namespace KR.Rebar.UI.Vertical
                 new XAttribute("pins", pins.IsChecked == true), new XAttribute("paired", cage && ties.SelectedIndex == 1),
                 Steel("Main", main.SelectedIndex), Steel("Cross", cross.SelectedIndex));
             foreach (var kv in inputs)
-                root.Add(new XElement("Field", new XAttribute("key", kv.Key), new XAttribute("text", kv.Value.Text)));
+                if (SaveField(kv.Key)) root.Add(new XElement("Field", new XAttribute("key", kv.Key), new XAttribute("text", kv.Value.Text)));
             foreach (var release in releases)
-                root.Add(new XElement("Release", new XAttribute("axis", release.Key), new XAttribute("value", release.Value)));
+            {
+                var element = new XElement("Release", new XAttribute("axis", release.Key), new XAttribute("value", release.Value));
+                ReleaseTurn individual;
+                if (bend.IsChecked == true && releaseTurns.TryGetValue(release.Key, out individual))
+                    element.SetAttributeValue("turn", individual);
+                root.Add(element);
+            }
             SaveZones(root);
+            SaveBends(root);
             return root;
         }
 
@@ -126,7 +134,7 @@ namespace KR.Rebar.UI.Vertical
                 MaxCharactersInDocument = 300000 };
             using (var reader = XmlReader.Create(input, options)) root = XElement.Load(reader);
             RequireProfile(root.Name == "Vertical" && ((string)root.Attribute("version") == "1" ||
-                (string)root.Attribute("version") == "2") &&
+                (string)root.Attribute("version") == "2" || (string)root.Attribute("version") == "3") &&
                 (string)root.Attribute("kind") == Kind);
             int i = SteelIndex(root.Element("Main")), j = SteelIndex(root.Element("Cross"));
             bool frame = (bool)root.Attribute("border"), zone = (bool)root.Attribute("extra"),
@@ -135,9 +143,20 @@ namespace KR.Rebar.UI.Vertical
             var custom = root.Elements("Release").ToDictionary(e => (string)e.Attribute("axis"), e => (double)e.Attribute("value"));
             RequireProfile(custom.Count <= 3000 && fields.All(p => p.Value != null && p.Value.Length <= 12) &&
                 fields.Keys.All(k => inputs.ContainsKey(k) || (k == "tail" && !frame)) &&
-                inputs.Keys.All(k => fields.ContainsKey(k) || (k == "tail" && !frame)) &&
+                inputs.Keys.All(k => fields.ContainsKey(k) || (k == "tail" && !frame) || BendKeys.Contains(k) || JointKeys.Contains(k)) &&
                 (!frame || inputs.ContainsKey("tail")) && (!cage || (!zone && !frame)) && (cage || !paired));
             var imported = ParseZones(root, fields);
+            ReleaseTurn turn;
+            bool atStart, atEnd;
+            CheckBends(root, fields, out turn, out atStart, out atEnd);
+            var overrides = new System.Collections.Generic.Dictionary<string, ReleaseTurn>();
+            foreach (var item in root.Elements("Release").Where(r => r.Attribute("turn") != null))
+            {
+                ReleaseTurn individual;
+                RequireProfile(Enum.TryParse((string)item.Attribute("turn"), out individual) &&
+                    Enum.IsDefined(typeof(ReleaseTurn), individual) && turn != ReleaseTurn.Straight);
+                overrides.Add((string)item.Attribute("axis"), individual);
+            }
             foreach (var kv in fields)
                 if (inputs.ContainsKey(kv.Key)) inputs[kv.Key].Text = kv.Value;
             main.SelectedIndex = i;
@@ -145,6 +164,10 @@ namespace KR.Rebar.UI.Vertical
             border.IsChecked = frame;
             extra.IsChecked = zone;
             pins.IsChecked = links;
+            bend.IsChecked = turn != ReleaseTurn.Straight;
+            turnInput.SelectedIndex = Math.Max(0, (int)turn - 1);
+            start.IsChecked = atStart;
+            end.IsChecked = atEnd;
             if (cage) ties.SelectedIndex = paired ? 1 : 0;
             else
             {
@@ -153,6 +176,8 @@ namespace KR.Rebar.UI.Vertical
                 DisplayZone(0);
             }
             releases.Clear();
+            releaseTurns.Clear();
+            foreach (var item in overrides) releaseTurns.Add(item.Key, item.Value);
             foreach (var item in custom) releases.Add(item.Key, item.Value);
             Queue();
         }

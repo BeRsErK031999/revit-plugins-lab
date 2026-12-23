@@ -22,7 +22,7 @@ namespace KR.Rebar.Revit2024.Sheets
         {
             if (rows.Length == 0 || rows.Select(r => r.Id).Distinct().Count() != rows.Length)
                 throw new InvalidOperationException("Выберите листы без повторов.");
-            var views = rows.Select(r => doc.GetElement(new ElementId(r.Id)) as ViewSheet).ToArray();
+            var views = rows.Select(r => doc.GetElement(HostIds.From(r.Id)) as ViewSheet).ToArray();
             if (views.Where((v,i) => v == null || !v.IsValidObject || !v.CanBePrinted ||
                 v.IsPlaceholder || v.UniqueId != rows[i].Identity || v.SheetNumber != rows[i].Number ||
                 v.Name != rows[i].Title).Any())

@@ -36,7 +36,7 @@ namespace KR.Rebar.Slabs.IsoFields
 
     // One type, four layers. The field is required total As in cm²/m in the
     // slab's own axes. No inference from colours, bending moments or bar counts.
-    public static class IsoSteel
+    public static partial class IsoSteel
     {
         private const double Eps = SlabValidator.Epsilon;
         private static readonly string[] Groups = { "TopX", "TopY", "BottomX", "BottomY" };
@@ -45,10 +45,36 @@ namespace KR.Rebar.Slabs.IsoFields
             double backgroundStep, double minimumStep, double topCover, double bottomCover,
             double sideCover, double layerGap, bool groupBars, CancellationToken token, long revision = 0)
         {
+            return Calculate(slab,cells,type,backgroundStep,minimumStep,topCover,bottomCover,
+                sideCover,layerGap,groupBars,token,revision,null);
+        }
+
+        public static IsoSteelResult BuildLocal(SlabSnapshot slab, IReadOnlyList<IsoCell> cells, BarTypeSpec type,
+            double backgroundStep, double minimumStep, double topCover, double bottomCover,
+            double sideCover, double layerGap, double extension, CancellationToken token)
+        {
+            return Calculate(slab,cells,type,backgroundStep,minimumStep,topCover,bottomCover,
+                sideCover,layerGap,true,token,0,extension);
+        }
+
+        internal static IsoSteelLine[] Project(SlabSnapshot slab,IReadOnlyList<IsoCell> cells,CancellationToken token)
+        {
+            var map=new IsoSteelMap(slab,cells,token);
+            var alongX=map.Project(true);var alongY=map.Project(false);
+            return new[]{alongX[0],alongY[0],alongX[1],alongY[1]};
+        }
+
+        internal static IsoSteelResult Calculate(SlabSnapshot slab, IReadOnlyList<IsoCell> cells, BarTypeSpec type,
+            double backgroundStep, double minimumStep, double topCover, double bottomCover,
+            double sideCover, double layerGap, bool groupBars, CancellationToken token, long revision, double? extension,
+            Lazy<IsoSteelLine[]> projection=null)
+        {
             token.ThrowIfCancellationRequested();
             try
             {
                 SlabValidator.CheckSlab(slab);
+                SlabValidator.Require(slab.IsRectangular,"Slab","Подбор по изополям требует прямоугольной плиты.");
+                if(extension.HasValue)SlabValidator.CheckDistance(extension.Value,"Extension","Длина запуска за зону",false);
                 SlabValidator.CheckType(type, "Type", "Сетка");
                 SlabValidator.Require(type.NominalDiameter > Eps && type.NominalDiameter <= 100,
                     "Type", "Проверьте номинальный диаметр стержня в диапазоне до 100 мм.");
@@ -63,16 +89,15 @@ namespace KR.Rebar.Slabs.IsoFields
                 SlabValidator.Require(topCover + bottomCover + 4 * type.Diameter + 2 * layerGap <= slab.Thickness + Eps,
                     "Thickness", "Четыре слоя с заданным диаметром, отступами и зазорами не помещаются по высоте плиты.");
 
-                var map = new IsoSteelMap(slab, cells, token);
-                var alongX = map.Project(true);
-                var alongY = map.Project(false);
-                var fields = new[] { alongX[0], alongY[0], alongX[1], alongY[1] };
+                var fields=projection==null ? Project(slab,cells,token) : projection.Value;
                 SlabValidator.Require(fields.Any(f => f.Peak > 0), "As",
                     "На бетоне все четыре поля As нулевые. Проверьте выгрузку и привязку.");
 
                 var warnings = new List<string> {
                     "Требуемая площадь проверена по поперечным полосам. Проверьте расчётные направления, анкеровку, стыки и проектные ограничения."
                 };
+                if(extension.HasValue)
+                    warnings.Add(string.Format("Дополнительные стержни с запуском за границу зоны по {0:0.##} мм с каждого конца.",extension));
                 if (fields.Any(f => f.Peak == 0))
                     warnings.Add("В направлениях с нулевой потребностью сохранена фоновая сетка.");
                 if (slab.Openings.Count != 0)
@@ -89,9 +114,10 @@ namespace KR.Rebar.Slabs.IsoFields
                     double depth = type.Diameter * 0.5 + (i % 2) * (type.Diameter + layerGap);
                     double z = i < 2 ? slab.Thickness - topCover - depth : bottomCover + depth;
                     var builder = new Layer(slab, fields[i], i, type, z, sideCover, backgroundStep, minimumStep, token);
-                    layers[i] = builder.Append(bars, elements);
+                    layers[i] = builder.Append(bars, elements, extension, cells, i);
                 }
                 token.ThrowIfCancellationRequested();
+                BarClearance.RequireClear(bars,token);
                 return new IsoSteelResult(new LayoutPlan(slab.Key, revision, bars, warnings, elements), layers);
             }
             catch (LayoutError e)
@@ -102,7 +128,7 @@ namespace KR.Rebar.Slabs.IsoFields
             }
         }
 
-        private sealed class Layer
+        private sealed partial class Layer
         {
             private readonly IsoSteelLine field;
             private readonly BarTypeSpec type;
@@ -137,7 +163,8 @@ namespace KR.Rebar.Slabs.IsoFields
                 section = SteelReference.Area(type.NominalDiameter) * 1000;
             }
 
-            internal IsoLayerStats Append(List<BarPath> bars, List<BarPath> elements)
+            internal IsoLayerStats Append(List<BarPath> bars, List<BarPath> elements, double? extension,
+                IReadOnlyList<IsoCell> cells, int index)
             {
                 if (field.Peak > section / minimum + 1e-10 * field.Peak)
                     Fail(string.Format("Для As = {0:0.###} см²/м нужен шаг не более {1:0.###} мм. " +
@@ -163,7 +190,9 @@ namespace KR.Rebar.Slabs.IsoFields
                 axes.Add(anchors[0]);
                 for (int i = 1; i < anchors.Count; i++)
                 {
-                    if (anchors[i] - axes[axes.Count - 1] > Eps) Fill(anchors[i]);
+                    if (anchors[i] - axes[axes.Count - 1] <= Eps)continue;
+                    if(extension.HasValue)FillBackground(anchors[i]);
+                    else Fill(anchors[i]);
                 }
 
                 int before = bars.Count;
@@ -176,7 +205,7 @@ namespace KR.Rebar.Slabs.IsoFields
                         Fail("Получился шаг за пределами выбранного диапазона.");
                     minPitch = Math.Min(minPitch, step);
                     maxPitch = Math.Max(maxPitch, step);
-                    CheckSupply(axes[i - 1], axes[i], step);
+                    if(!extension.HasValue)CheckSupply(axes[i - 1], axes[i], step);
                 }
 
                 // Preserve the physical positions in Bars. Group only adjacent
@@ -192,9 +221,10 @@ namespace KR.Rebar.Slabs.IsoFields
                 starts[axes.Count] = cuts.Count;
                 if (elements == null) bars.AddRange(cuts);
                 else Group(cuts, starts, bars, elements);
+                int extra=extension.HasValue ? Supplements(bars,elements,cells,index,extension.Value) : 0;
                 int count = bars.Count - before;
                 return new IsoLayerStats(group, label, field.Peak, atPeak, minPitch, maxPitch, total,
-                    axes.Count, count, elements == null ? count : elements.Count - beforeElements);
+                    axes.Count+extra, count, elements == null ? count : elements.Count - beforeElements);
             }
 
             private void Fail(string reason) { throw new LayoutError(group, label + ". " + reason); }

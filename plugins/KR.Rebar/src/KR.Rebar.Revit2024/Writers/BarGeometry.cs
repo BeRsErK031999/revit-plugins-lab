@@ -159,10 +159,10 @@ namespace KR.Rebar.Revit2024
                     path.Positions + ", в Revit " + bar.Quantity + ".");
             ElementId typeId = bar.GetTypeId();
             BarTypeSpec type;
-            if (!observed.TryGetValue(typeId.Value, out type))
+            if (!observed.TryGetValue(typeId.NumericValue(), out type))
             {
                 type = ReadType(host.Document.GetElement(typeId) as RebarBarType);
-                observed.Add(typeId.Value, type);
+                observed.Add(typeId.NumericValue(), type);
             }
             ValidateType(type, path.Type);
             var shape = host.Document.GetElement(bar.GetShapeId()) as RebarShape;
@@ -215,15 +215,16 @@ namespace KR.Rebar.Revit2024
 
         private static bool MatchesBent(IList<Curve> actual, XYZ[] target, BarTypeSpec type)
         {
-            if (actual.Count != 5 || !(actual[0] is Line) || !(actual[2] is Line) || !(actual[4] is Line))
-                return false;
-            // Revit may orient the whole chain in reverse. The two corners are right angles.
+            if ((target.Length != 3 && target.Length != 4) || actual.Count != 2 * target.Length - 3) return false;
+            for (int i = 0; i < actual.Count; i += 2)
+                if (!(actual[i] is Line)) return false;
+            // Revit may reverse the chain. Check every right-angle fillet.
             if (Mm(actual[0].GetEndPoint(0).DistanceTo(target[0])) > CheckMm) Array.Reverse(target);
             if (Mm(actual[0].GetEndPoint(0).DistanceTo(target[0])) > CheckMm ||
-                Mm(actual[4].GetEndPoint(1).DistanceTo(target[3])) > CheckMm) return false;
+                Mm(actual[actual.Count - 1].GetEndPoint(1).DistanceTo(target[target.Length - 1])) > CheckMm) return false;
             double radius = (type.BendDiameter + type.Diameter) / 2;
             double r = Internal(radius);
-            for (int i = 1; i <= 2; i++)
+            for (int i = 1; i < target.Length - 1; i++)
             {
                 int j = i * 2 - 1;
                 Arc bend = actual[j] as Arc;
@@ -256,7 +257,7 @@ namespace KR.Rebar.Revit2024
                 case StorageType.String: return "s:" + p.AsString();
                 case StorageType.Integer: return "i:" + p.AsInteger().ToString(Inv);
                 case StorageType.Double: return "d:" + p.AsDouble().ToString("G14", Inv);
-                case StorageType.ElementId: return "e:" + p.AsElementId().Value.ToString(Inv);
+                case StorageType.ElementId: return "e:" + p.AsElementId().NumericValue().ToString(Inv);
                 default: return "?";
             }
         }
@@ -269,18 +270,18 @@ namespace KR.Rebar.Revit2024
             var shapeId = bar.GetShapeId();
             BarTypeSpec type;
             string key;
-            if (!types.TryGetValue(typeId.Value, out type))
+            if (!types.TryGetValue(typeId.NumericValue(), out type))
             {
                 type = ReadType(doc.GetElement(typeId) as RebarBarType);
-                if (type == null) throw new InvalidOperationException("Не найден тип стержня " + bar.Id.Value);
-                types.Add(typeId.Value, type);
+                if (type == null) throw new InvalidOperationException("Не найден тип стержня " + bar.Id.NumericValue());
+                types.Add(typeId.NumericValue(), type);
             }
-            if (!shapes.TryGetValue(shapeId.Value, out key))
+            if (!shapes.TryGetValue(shapeId.NumericValue(), out key))
             {
                 var shape = doc.GetElement(shapeId) as RebarShape;
-                if (shape == null) throw new InvalidOperationException("Не найдена форма стержня " + bar.Id.Value);
+                if (shape == null) throw new InvalidOperationException("Не найдена форма стержня " + bar.Id.NumericValue());
                 key = shape.UniqueId;
-                shapes.Add(shapeId.Value, key);
+                shapes.Add(shapeId.NumericValue(), key);
             }
             IList<Curve> curves = Centreline(bar, false);
             try
@@ -316,7 +317,7 @@ namespace KR.Rebar.Revit2024
                 }
             }
             text.Append('|').Append(Rounded(diameter)).Append('|').Append(Rounded(bendDiameter));
-            if (curves.Count == 0) throw new InvalidOperationException("Не удалось прочитать ось стержня " + bar.Id.Value);
+            if (curves.Count == 0) throw new InvalidOperationException("Не удалось прочитать ось стержня " + bar.Id.NumericValue());
             foreach (Curve c in curves)
             {
                 text.Append('|').Append(c.GetType().Name).Append('|').Append(Rounded(Mm(c.Length)));
@@ -331,7 +332,7 @@ namespace KR.Rebar.Revit2024
             {
                 if (p.IsReadOnly || p.StorageType == StorageType.None) continue;
                 string value = ValueOf(p);
-                values.Add(p.Id.Value.ToString(Inv) + ":" + value.Length.ToString(Inv) + ":" + value);
+                values.Add(p.Id.NumericValue().ToString(Inv) + ":" + value.Length.ToString(Inv) + ":" + value);
             }
             text.Append('|').Append(Digest(values));
             text.Append('|').Append(Digest(bar.GetEntitySchemaGuids()
