@@ -14,6 +14,8 @@ namespace TrueBIM.App;
 public sealed class App : IExternalApplication
 {
     private const string TabName = "TrueBIM";
+    private Action? syncSection;
+    private void OnSectionIdle(object? sender, IdlingEventArgs args) => syncSection?.Invoke();
     private static readonly RibbonTabLogo TabLogo = new(TabName);
 
     public Result OnStartup(UIControlledApplication application)
@@ -30,7 +32,13 @@ public sealed class App : IExternalApplication
             // Revit throws if the tab already exists.
         }
 
-        foreach (TrueBimRibbonPanelDefinition definition in RibbonGroups.VisiblePanels())
+        var selector = (ComboBox)application.CreateRibbonPanel(TabName, "Раздел")
+            .AddItem(new ComboBoxData("TrueBIM_ActiveSection"));
+        var panels = RibbonGroups.VisiblePanels().ToArray();
+        var shortcuts = RibbonSections.Shortcuts(panels).ToArray();
+        var sections = new Dictionary<string, RibbonPanel>();
+        RibbonItem? menu = null;
+        foreach (TrueBimRibbonPanelDefinition definition in panels.Concat(shortcuts))
         {
 #if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
             // Preserve the published mixed layout only for the complete, enabled panel.
@@ -38,10 +46,14 @@ public sealed class App : IExternalApplication
             if (definition.Name == TrueBimRibbon.LagarmaPanelName && definition.Buttons.Count == 6)
             {
                 Modules.Lagarma.LagarmaRibbon.Register(application, TabName);
+                var lagarma = application.GetRibbonPanels(TabName).FirstOrDefault(p => p.Name == definition.Name);
+                if (lagarma != null) sections.Add(TrueBimRibbon.TgvPanelName, lagarma);
                 continue;
             }
 #endif
             RibbonPanel panel = application.CreateRibbonPanel(TabName, definition.Name);
+            if (definition.Name == TrueBimRibbon.IszhPanelName || shortcuts.Contains(definition))
+                sections.Add(definition.Name, panel);
             if (definition.IsStacked && definition.Buttons.Count > 1)
             {
                 AddStackedButtons(panel, definition.Buttons);
@@ -50,11 +62,15 @@ public sealed class App : IExternalApplication
             {
                 foreach (TrueBimRibbonButtonDefinition button in definition.Buttons)
                 {
-                    InitializeButton(panel.AddItem(CreateButtonData(button)), button);
+                    var item = panel.AddItem(CreateButtonData(button));
+                    InitializeButton(item, button);
+                    if (button.Name == "TrueBIM_DisciplinesMenu") menu = item;
                 }
             }
         }
 
+        syncSection = RibbonSections.Bind(selector, sections, menu);
+        application.Idling += OnSectionIdle;
         RegisterFamilyManagerPane(application);
         // Revit can still replace the tab headers during startup, including on the home screen.
         application.Idling += OnFirstIdle;
@@ -69,6 +85,8 @@ public sealed class App : IExternalApplication
 
     public Result OnShutdown(UIControlledApplication application)
     {
+        application.Idling -= OnSectionIdle;
+        syncSection = null;
         SelectionBoxRequest.CancelPending();
         application.ViewActivated -= OnViewActivated;
         TabLogo.Detach();
@@ -99,6 +117,12 @@ public sealed class App : IExternalApplication
         RibbonPanel panel,
         IReadOnlyList<TrueBimRibbonButtonDefinition> buttons)
     {
+        if (buttons.Count >= 6)
+        {
+            AddStackedButtons(panel, buttons.Take(3).ToArray());
+            AddStackedButtons(panel, buttons.Skip(3).ToArray());
+            return;
+        }
         // Keep the existing first stack; the Views panel now has a third item in its second stack.
         if (buttons.Count is 4 or 5)
         {

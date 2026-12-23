@@ -55,6 +55,7 @@ public static class TrueBimRibbon
 #if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
     public const string LagarmaPanelName = "ТГВ · ЛАГАРМА";
 #endif
+    public const string IszhPanelName = "ИСЖ";
     public const string EomPanelName = "ЭОМ";
     public const string SsPanelName = "СС";
 
@@ -325,6 +326,27 @@ public static class TrueBimRibbon
     // Command metadata stays in one catalog; the compact layout below reuses it.
     public static IReadOnlyList<TrueBimRibbonButtonDefinition> CommandCatalog { get; } =
     [
+        new(IszhPanelName, "TrueBIM_IszhBatchSheets", "Дубликатор листов",
+            $"{CommandNamespace}.{nameof(IszhBatchSheetsCommand)}", TrueBimIcon.TitleBlock,
+            "Создаёт серию пустых листов с выбранной основной надписью и проверкой номеров."),
+        new(IszhPanelName, "TrueBIM_IszhCropView", "Обрезка вида",
+            $"{CommandNamespace}.{nameof(IszhCropViewCommand)}", TrueBimIcon.Cut,
+            "Обрезает план, разрез или фасад по прямоугольнику, указанному на экране."),
+        new(IszhPanelName, "TrueBIM_IszhGridDimensions", "Наружные размеры на плане",
+            $"{CommandNamespace}.{nameof(IszhGridDimensionsCommand)}", TrueBimIcon.DatumExtents,
+            "Ставит шаги осей и общий габарит на плане этажа с просмотром результата."),
+        new(IszhPanelName, "TrueBIM_IszhPipeDimensions", "Размеры на плане",
+            $"{CommandNamespace}.{nameof(IszhPipeDimensionsCommand)}", TrueBimIcon.AutoDimensions,
+            "Привязывает выбранные параллельные трубы к оси на плане. Укажите место размерной линии."),
+        new(IszhPanelName, "TrueBIM_IszhScheduleExcel", "Экспорт в Excel",
+            $"{CommandNamespace}.{nameof(IszhScheduleExcelCommand)}", TrueBimIcon.Export,
+            "Сохраняет отображаемые строки спецификации Revit в книге XLSX."),
+        new(IszhPanelName, "TrueBIM_IszhPipeClashes", "Просмотр коллизий",
+            $"{CommandNamespace}.{nameof(IszhPipeClashesCommand)}", TrueBimIcon.ClashReport,
+            "Проверяет пересечения выделенных труб в текущей модели или открывает отчёт XML."),
+        new(IszhPanelName, "TrueBIM_IszhSheetExport", "Экспорт листов",
+            $"{CommandNamespace}.{nameof(IszhSheetExportCommand)}", TrueBimIcon.Print,
+            "Открывает печать и экспорт листов или разделяет PDF активного листа по рамкам."),
         new(
             BimDocumentationPanelName,
             "TrueBIM_SheetNumbering",
@@ -768,6 +790,19 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_ElectricalSchematic", prefix: "ЭОМ")
             ])
         ]),
+        new(IszhPanelName,
+        [
+            InPanel("TrueBIM_IszhBatchSheets", IszhPanelName),
+            InPanel("TrueBIM_SheetNumbering", IszhPanelName) with { Name = "TrueBIM_IszhSheetNumbering" },
+            InPanel("TrueBIM_IszhSheetExport", IszhPanelName),
+            InPanel("TrueBIM_IszhGridDimensions", IszhPanelName),
+            InPanel("TrueBIM_IszhPipeDimensions", IszhPanelName),
+            InPanel("TrueBIM_IszhCropView", IszhPanelName),
+            InPanel("TrueBIM_IszhPipeClashes", IszhPanelName),
+            InPanel("TrueBIM_ColorByParameter", IszhPanelName) with
+                { Name = "TrueBIM_IszhColor", Text = "Раскраска элементов" },
+            InPanel("TrueBIM_IszhScheduleExcel", IszhPanelName)
+        ], IsStacked: true),
         new(HelpPanelName, [InPanel("TrueBIM_CheckForUpdates", HelpPanelName), InPanel("TrueBIM_OpenLogs", HelpPanelName)], IsStacked: true),
 #if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
         new(LagarmaPanelName,
