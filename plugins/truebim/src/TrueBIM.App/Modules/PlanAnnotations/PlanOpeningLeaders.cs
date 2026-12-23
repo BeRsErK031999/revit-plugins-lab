@@ -340,7 +340,8 @@ public sealed partial class PlanLayout
                     var old = current[i];
                     var route = old.Route;
                     var mark = marks[i] with { Original = route };
-                    if (AtCut(old))
+                    var atEdge = AtCut(old);
+                    if (atEdge)
                     {
                         bool Shift(double offset)
                         {
@@ -353,7 +354,18 @@ public sealed partial class PlanLayout
                         }
                         if (Shift(-0.4) || Shift(0.4) || Shift(-0.8) || Shift(0.8)) continue;
                     }
-                    if (!Meets(i, old)) continue;
+                    if (!Meets(i, old))
+                    {
+                        // A tread parallel to the shelf cannot be cleared
+                        // by sliding along it. Look in the gaps above and
+                        // below, keeping the other tags where they are.
+                        if (atEdge && edges.Any(e => Crosses(e.From, e.To, old.Label)))
+                        {
+                            var option = Options(mark).FirstOrDefault(c => !AtCut(c) && Clear(c) && !Meets(i, c));
+                            if (option != default) current[i] = option;
+                        }
+                        continue;
+                    }
                     // Two leaders may touch near a corner of one opening.
                     // Keep both numbers in place if another attachment fits.
                     var centre = new PlanPoint((mark.Hole.Left + mark.Hole.Right) / 2,

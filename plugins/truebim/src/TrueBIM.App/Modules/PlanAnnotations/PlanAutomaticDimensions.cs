@@ -241,6 +241,8 @@ internal sealed partial class PlanDimensions
                             (neighbour.Axis - start.Value) * s.Normal > 0)
                         .OrderBy(s => Math.Max(0, Math.Max(s.Low - run.Axis, run.Axis - s.High)))
                         .Select(s => s.Station).FirstOrDefault() ?? start;
+                    datum = RecessDatum(run, neighbour, opening, start, datum,
+                        left ? pair.Left.Station : pair.Right.Station, run.Axis + side * near);
                     if (Create([datum, pair.Left.Station, pair.Right.Station], run.Horizontal, run.Axis + side * near,
                         $"Отверстие и примыкание · стены {id}, {neighbour.Wall.Id}", run.Axis, keepSide: true))
                         measuredWalls.Add(neighbour.Wall.Id);

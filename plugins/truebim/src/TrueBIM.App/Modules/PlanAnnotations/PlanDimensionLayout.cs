@@ -98,7 +98,7 @@ internal static class PlanDimensionLayout
             if (shortTie && !plan.Layout.FitsBesideMarkedOpening(lane.Point(stations[0], position),
                 lane.Point(stations[widths.Count], position), size + 1.65 * paper)) continue;
             if (!lane.Fit(plan.Layout, stations, origin, widths, size + 1.65 * paper, wallAxis.HasValue,
-                through: wallAxis == axis || fixedSection, corridor: corridor)) continue;
+                through: wallAxis == axis || fixedSection, corridor: corridor, fixedSection: fixedSection)) continue;
             if (shortTie && lane.Labels.Any(label => !plan.Layout.FitsBesideMarkedOpening(
                 new(label.Bounds.Left, label.Bounds.Bottom), new(label.Bounds.Right, label.Bounds.Top),
                 label.Height + 0.35 * paper))) continue;

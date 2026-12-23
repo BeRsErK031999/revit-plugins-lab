@@ -5,6 +5,36 @@ namespace TrueBIM.App.Tests;
 
 public sealed class PlanOpeningLeaderTests
 {
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(0.25, true)]
+    [InlineData(1, false)]
+    [InlineData(0.25, false)]
+    public void TreadStrokesAllowANumberInTheGapAndDisplaceOneOnTheEdge(double paper, bool withGrid)
+    {
+        var layout = new PlanLayout(paper);
+        PlanPoint Point(double x, double y) => new(x * paper, y * paper);
+        layout.Boundary(Point(-20, 0), Point(20, 0));
+        layout.Boundary(Point(-20, 4), Point(20, 4));
+        var map = layout.OpeningObstacles([], []);
+        var end = Point(0, -5);
+        var gap = new OpeningNote(PlanBox.Around(end, paper, paper),
+            new(end, Point(3, 0), Point(6.5, 0)), "167", 2.5 * paper);
+        Assert.Equal(gap.Original, Assert.Single(map.Solve([gap])).Route);
+
+        var onEdge = gap with { Original = new(end, Point(3, 2), Point(6.5, 2)) };
+        if (withGrid) map.Grid(PlanBox.Span(Point(1, 1.8), Point(10, 2.2)));
+        Assert.Equal(!withGrid, map.Clear(map.Original(onEdge)));
+        var moved = Assert.Single(map.Solve([onEdge]));
+        Assert.True(map.Clear(moved));
+
+        AssertInside(gap.Hole, moved.Route.End);
+        Assert.NotEqual(onEdge.Original.Head, moved.Route.Head);
+        foreach (var y in new[] { 0, 4 * paper })
+            Assert.True(moved.Label.Top < y || moved.Label.Bottom > y);
+        Assert.Equal(moved.Route, Assert.Single(map.Solve([gap with { Original = moved.Route }])).Route);
+    }
+
     [Fact]
     public void AdjacentCutAllowsTheNumberToSlideWithoutMovingTheElbowOrHost()
     {

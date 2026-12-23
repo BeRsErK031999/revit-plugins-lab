@@ -202,6 +202,38 @@ internal sealed partial class PlanDimensions
             if (clear > 1500 / 304.8 || clear < Tolerance) continue;
             var inset = run.Wall.Width / 2 + 5 * plan.Paper;
             bool sheet = PlanLayout.IsSheetFacing(run.Wall.Name, run.Wall.Width * 304.8);
+            // A penetration in the facing needs a way out for its leader.
+            // Put the tie to the return on the other side of the host.
+            if (!sheet && sides.ContainsKey(id) && datum.Reference.ElementId != id &&
+                !existing.Contains(Key([datum.Reference, jamb.Reference])) &&
+                Doc.GetElement(datum.Reference.ElementId) is Wall partition &&
+                runs.FirstOrDefault(r => r.Wall.Id == partition.Id && r.Horizontal != run.Horizontal) is { } turnWall)
+            {
+                var side = Math.Sign(turnWall.Min + turnWall.Max - 2 * run.Axis);
+                var otherOpening = penetrations.Any(p => p.Run.Horizontal == run.Horizontal &&
+                    (run.Axis - p.Run.Axis) * side > 0 && Math.Abs(p.Run.Axis - run.Axis) < FacadeDepth &&
+                    PlanLayout.IsSheetFacing(p.Run.Wall.Name, p.Run.Wall.Width * 304.8) &&
+                    p.Max > Math.Min(jamb.Value, datum.Value) + Tolerance &&
+                    p.Min < Math.Max(jamb.Value, datum.Value) - Tolerance);
+                if (otherOpening)
+                {
+                    var matching = wallOpenings[id].Where(o => !o.InLining &&
+                        Coincident(o.Min, min) && Coincident(o.Max, max)).ToList();
+                    var face = OuterFace(run, side).Station.Value;
+                    var axis = face + side * 2 * plan.Paper;
+                    if (matching.Count == 1 && OpeningPlane(matching[0].Instance, jamb.Value,
+                        datum, run.Horizontal, axis) is { } plane)
+                    {
+                        var label = $"Отверстие у зашивки · стена {id}";
+                        var row = new[] { datum, new Station(jamb.Value, plane) };
+                        int before = plan.Issues.Count;
+                        if (Create(row, run.Horizontal, axis, label, face, fixedSection: true)) continue;
+                        plan.Issues.RemoveRange(before, plan.Issues.Count - before);
+                        localTies.Add(() => Create(row, run.Horizontal, axis, label, run.Axis));
+                        continue;
+                    }
+                }
+            }
             // A short return at the end of a screen is measured from the
             // opening itself. Keep the host face only as a checked fallback.
             if (sheet && clear <= 2 * plan.Paper && wallOpenings.TryGetValue(id, out var holes) &&
@@ -228,6 +260,23 @@ internal sealed partial class PlanDimensions
                     Math.Abs(o.Min - min) <= Tolerance && Math.Abs(o.Max - max) <= Tolerance).ToList();
                 // A narrow duct screen can end without a perpendicular wall.
                 // Its terminal face still gives an unambiguous local datum.
+                if (matching.Count == 1 && support == null && !sheet && run.Wall.Width < 100 / 304.8 &&
+                    matching[0].Bottom > cutHeight && supports.Any(s => s.Horizontal == run.Horizontal &&
+                        Math.Abs(s.Station.Value - datum.Value) <= Tolerance &&
+                        (jamb.Value - datum.Value) * s.Normal > 0 && s.Low <= run.Axis && s.High >= run.Axis))
+                {
+                    if (OpeningPlane(matching[0].Instance, jamb.Value, datum, run.Horizontal, run.Axis) is { } plane)
+                    {
+                        var axis = run.Axis - inset;
+                        var options = Enumerable.Range(0, 20).SelectMany(i => new[]
+                            { axis - i * 0.5 * plan.Paper, run.Axis + inset + i * 0.5 * plan.Paper }).ToList();
+                        int before = plan.Issues.Count;
+                        if (Create([datum, new(jamb.Value, plane)], run.Horizontal, axis,
+                            $"Верхнее отверстие от торца · стена {id}", run.Axis, sections: options, fixedSection: true))
+                            continue;
+                        plan.Issues.RemoveRange(before, plan.Issues.Count - before);
+                    }
+                }
                 if (matching.Count == 1 && (support != null || run.Wall.Width < 100 / 304.8 &&
                     !sheet && run.Max - run.Min <= 2 * FacadeDepth))
                 {

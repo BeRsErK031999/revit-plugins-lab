@@ -11,9 +11,27 @@ internal sealed partial class PlanDimensions
         if (supports.Count == 0) return;
         var core = runs.Where(r => sides.ContainsKey(r.Wall.Id) && mainWalls.Contains(r.Wall.Id)).ToList();
         if (core.Count == 0) return;
-        foreach (var run in runs.Where(r => Included(r.Wall) && sides.ContainsKey(r.Wall.Id) &&
-            r.Max - r.Min > FacadeDepth && PlanLayout.IsFinishLayer(r.Wall.Name) &&
-            PlanLayout.MatchesFilter(r.Wall.Name, "утеплитель|thermal insulation")))
+        var insulation = runs.Where(r => Included(r.Wall) && sides.ContainsKey(r.Wall.Id) &&
+            PlanLayout.IsFinishLayer(r.Wall.Name) &&
+            PlanLayout.MatchesFilter(r.Wall.Name, "утеплитель|thermal insulation")).ToList();
+        // A thin insulated sill between two deeper insulated reveals
+        // can be outside the core and have no concrete face behind it.
+        foreach (var sill in insulation.Where(r => r.Max - r.Min > FacadeDepth))
+        {
+            var sidesHere = sides[sill.Wall.Id];
+            var turns = insulation.Where(r => r.Horizontal != sill.Horizontal &&
+                r.Wall.Width > sill.Wall.Width && r.Max - r.Min < FacadeDepth).ToList();
+            if (!new[] { -1, 1 }.Any(sign => new[] { -1, 1 }.All(end => turns.Any(r =>
+                Coincident(RunEnd(r, -sign), OuterFace(sill, sign).Station.Value) &&
+                Coincident(OuterFace(r, end).Station.Value, RunEnd(sill, end)))))) continue;
+            var middle = (sill.Min + sill.Max) / 2;
+            var options = Enumerable.Range(1, 39).Select(i => sill.Min + (sill.Max - sill.Min) * i / 40)
+                .Where(x => OnFace(sidesHere.Left, x) && OnFace(sidesHere.Right, x)).ToList();
+            if (options.Count > 0)
+                Create([sidesHere.Left.Station, sidesHere.Right.Station], !sill.Horizontal, middle,
+                    $"Утепление между откосами · стена {sill.Wall.Id}", middle, sections: options, fixedSection: true);
+        }
+        foreach (var run in insulation.Where(r => r.Max - r.Min > FacadeDepth))
         {
             var pair = sides[run.Wall.Id];
             var parallel = core.Where(r => r.Horizontal == run.Horizontal).ToList();
@@ -47,8 +65,21 @@ internal sealed partial class PlanDimensions
             var positions = Enumerable.Range(1, 19).Select(t => run.Min + (run.Max - run.Min) * t / 20)
                 .Where(x => OnFace(pair.Left, x) && OnFace(pair.Right, x)).ToList();
             int before = plan.Issues.Count;
-            if (Create([pair.Left.Station, pair.Right.Station, opposite], !run.Horizontal, mid,
-                $"Глубина у проёма · стена {run.Wall.Id}", mid, sections: positions))
+            var row = new[] { pair.Left.Station, pair.Right.Station, opposite };
+            var label = $"Глубина у проёма · стена {run.Wall.Id}";
+            // Inside an L-shaped bay the second row has to cross the
+            // first clear of the tick at the column. Leave that clearance
+            // before falling back to the full range of solid sections.
+            var inset = supports.Where(s => s.Horizontal == run.Horizontal && run.Max - run.Min <= 2 * FacadeDepth &&
+                    s.Low < run.Axis && s.High > run.Axis &&
+                    runs.Any(r => r.Horizontal != run.Horizontal && r.Wall.GetTypeId() == run.Wall.GetTypeId() &&
+                        withOpenings.Contains(r.Wall.Id) && Coincident(s.Normal > 0 ? run.Max : run.Min, r.Axis) &&
+                        (Coincident(r.Min, run.Axis) || Coincident(r.Max, run.Axis))) &&
+                    Coincident(s.Station.Value, s.Normal > 0 ? run.Min : run.Max))
+                .Select(s => s.Station.Value + Math.Sign(s.Normal) * 1.3 * plan.Paper)
+                .Where(x => OnFace(pair.Left, x) && OnFace(pair.Right, x)).ToList();
+            if (inset.Count > 0 && TrySection(row, !run.Horizontal, inset[0], label, inset) ||
+                Create(row, !run.Horizontal, mid, label, mid, sections: positions))
                 measuredWalls.Add(run.Wall.Id);
             else plan.Issues.RemoveRange(before, plan.Issues.Count - before);
         }

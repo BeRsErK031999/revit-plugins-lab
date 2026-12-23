@@ -468,6 +468,30 @@ internal sealed class PlanMarks(PlanContext plan)
                 : plan.Layout.Find(centre, relative, Vertical(item.Host), room != null || item.Host is Floor,
                     p => Inside(p) && (!NeedsLeader(p) || plan.Layout.LeaderFits(start, p)),
                     preferred, extended: item.Role == PlanRole.Sill);
+            PlanPoint? elbowOverride = null;
+#if REVIT2022_OR_GREATER
+            // A conservative dimension box may cover the whole opening.
+            // Keep a candidate on a free part of the plan so that the
+            // final pass can test it against Revit's actual printed lines.
+            if (point == null && standard && item.Tag is IndependentTag provisional &&
+                plan.Bounds(item.Host) is { } area &&
+                provisional.TagText.TrimEnd('-') is { Length: >= 1 and <= 3 } digits)
+            {
+                var options = plan.Layout.OpeningObstacles([], []);
+                var note = new OpeningNote(area, new(start, start, start), digits,
+                    Math.Max(-relative.Left, relative.Right));
+                var candidates = options.Options(note);
+                if (candidates.Count == 0) candidates = options.Options(note, true);
+                if (candidates.Count > 0)
+                {
+                    var route = candidates[0].Route;
+                    point = route.Head;
+                    start = route.End;
+                    elbowOverride = route.Bend;
+                    freeEnd = true;
+                }
+            }
+#endif
             bool outside = point == null;
             if (outside && room != null)
             {
@@ -518,7 +542,7 @@ internal sealed class PlanMarks(PlanContext plan)
                 continue;
             }
             var leader = outside || NeedsLeader(point.Value);
-            var bend = routed ? plan.Layout.ShelfBend(start, point.Value, relative.Shift(point.Value.X, point.Value.Y))
+            var bend = routed ? elbowOverride ?? plan.Layout.ShelfBend(start, point.Value, relative.Shift(point.Value.X, point.Value.Y))
                 ?? throw new InvalidOperationException("Не найдено положение полки.") : point.Value;
             if (!plan.TryCreate(item.Label, () =>
             {

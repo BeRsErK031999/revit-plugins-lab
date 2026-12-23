@@ -11,6 +11,9 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
 {
     private readonly Dictionary<ElementId, double> widths = [];
     private readonly HashSet<ElementId> measured = [];
+    private readonly Dictionary<ElementId, bool> linkedSteps = [];
+    private Document[]? links;
+    private bool linkedFloor;
     private Element? current;
     private double Paper => plan.Paper;
 
@@ -132,7 +135,23 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     public RenderNodeAction OnElementBegin(ElementId id)
     {
         current = plan.Document.GetElement(id);
-        return current is Dimension || tags.Contains(id) ? RenderNodeAction.Proceed : RenderNodeAction.Skip;
+        // Revit's 2D pass can emit a linked stair flight as an independent
+        // element, with the id in the linked document. Use the actual 2D
+        // strokes so the number can still fit between adjacent treads.
+        linkedFloor = false;
+        if (current == null && id != ElementId.InvalidElementId)
+        {
+            if (!linkedSteps.TryGetValue(id, out linkedFloor))
+            {
+                links ??= new FilteredElementCollector(plan.Document, plan.View.Id)
+                    .OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>()
+                    .Select(x => x.GetLinkDocument()).OfType<Document>().Distinct().ToArray();
+                linkedFloor = links.Any(d => d.GetElement(id) is FamilyInstance item &&
+                    PlanContext.CategoryOf(item) == BuiltInCategory.OST_Floors);
+                linkedSteps.Add(id, linkedFloor);
+            }
+        }
+        return current is Dimension || tags.Contains(id) || linkedFloor ? RenderNodeAction.Proceed : RenderNodeAction.Skip;
     }
 
     public void OnLineSegment(LineSegment line) => Read(line.StartPoint, line.EndPoint);
@@ -146,7 +165,11 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     {
         var a = plan.Project(from);
         var b = plan.Project(to);
-        if (current is Dimension dimension)
+        if (linkedFloor)
+        {
+            map.Edge(a, b);
+        }
+        else if (current is Dimension dimension)
         {
             measured.Add(dimension.Id);
             map.Stroke(a, b);
@@ -173,8 +196,8 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     public RenderNodeAction OnViewBegin(ViewNode node) => RenderNodeAction.Proceed;
     public void OnViewEnd(ElementId id) { }
     public RenderNodeAction OnElementBegin2D(ElementNode node) => OnElementBegin(node.ElementId);
-    public void OnElementEnd2D(ElementNode node) => current = null;
-    public void OnElementEnd(ElementId id) => current = null;
+    public void OnElementEnd2D(ElementNode node) => OnElementEnd(node.ElementId);
+    public void OnElementEnd(ElementId id) { current = null; linkedFloor = false; }
     public RenderNodeAction OnInstanceBegin(InstanceNode node) => RenderNodeAction.Proceed;
     public void OnInstanceEnd(InstanceNode node) { }
     public RenderNodeAction OnLinkBegin(LinkNode node) => RenderNodeAction.Skip;

@@ -87,7 +87,11 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             PairedPartitions();
             foreach (var approach in corridorApproaches) approach();
             ReturnDepths(atCorridorEnd: false);
+            ReturnPanels();
+            StructuralShaftTies();
+            InteriorSections(shafts: true);
             TiePenetrations(shaftRows: false);
+            InteriorSections(shafts: false);
             ShaftReturns(shortFolds: true);
             if (corridorEnds.Count > 0)
             {
@@ -96,12 +100,14 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             }
             foreach (var draw in corridorPiers) draw();
             if (corridorPiers.Count > 0) CrossWalls(firstPass: false, early: true);
+            SheetDepths();
             beforeSections?.Invoke();
             foreach (var draw in localTies) draw();
             InteriorInsulation();
             CrossWalls(firstPass: true);
             CrossWalls(firstPass: false);
             ShaftReturns(shortFolds: false);
+            foreach (var draw in shaftCaps) draw();
         }
     }
 

@@ -347,7 +347,7 @@ internal sealed partial class PlanDimensions
                 var line = Line.CreateBound(At(anchor.Value, axis, horizontal), At(value, axis, horizontal));
                 var measure = Doc.Create.NewDimension(View, line, refs);
                 Doc.Regenerate();
-                if (measure != null && PlanLayout.Matches(measure.Value, value - anchor.Value) &&
+                if (measure != null && PlanLayout.Matches(measure.Value, Math.Abs(value - anchor.Value)) &&
                     Math.Abs(Along(plan.Project(measure.Origin), horizontal) - (value + anchor.Value) / 2) <= Tolerance)
                     return candidate;
             }

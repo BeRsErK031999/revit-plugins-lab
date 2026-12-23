@@ -1036,7 +1036,8 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
     }
 
     public bool Fit(PlanLayout layout, IReadOnlyList<double> stations, double wallAxis,
-        IReadOnlyList<double> widths, double height, bool witnesses, bool through = false, bool corridor = false)
+        IReadOnlyList<double> widths, double height, bool witnesses, bool through = false, bool corridor = false,
+        bool fixedSection = false)
     {
         AddLine(Point(stations[0], axis), Point(stations[stations.Count - 1], axis));
         if (witnesses && Math.Abs(axis - wallAxis) > 1e-8)
@@ -1047,7 +1048,10 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
             foreach (var s in stations) AddLine(Point(s, start), Point(s, axis));
         }
         witnessCount = Lines.Count - 1;
-        if (witnessCount == 2 && stations[1] - stations[0] <= 3 * paper)
+        // A fixed tie from an opening to a jamb may end on an existing
+        // extension of that face. Keep the two witnesses for CanTie to
+        // distinguish a shared extension from a crossing or another tick.
+        if (witnessCount == 2 && (stations[1] - stations[0] <= 3 * paper || fixedSection && through))
         {
             if (Lines.Any(l => !layout.CanTie(l, Lines[1], Lines[2]))) return false;
         }
@@ -1145,6 +1149,13 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
             }
             // In long rows a wide span leaves room to move its text off a grid.
             if ((to - from - width) / 2 > 0.2 * paper && Place(centre, 0, witnessCount >= 8)) continue;
+            // At a solid jamb the adjacent number is already reserved
+            // with a margin. Keep the extra clearance of a dimension
+            // stroke when the standard spacing would push the longer
+            // label into the path of the perpendicular section.
+            if (fixedSection && through && witnessCount == 0 && widths.Count == 2 &&
+                to - from > width + 2 * paper && stations[2 - i] - stations[1 - i] <= paper &&
+                Place(centre, 0, false, 0.18)) continue;
             // A grid parallel to a wall section can run through every
             // inline position for the thickness. Try a clear leader first
             // and keep the old inline slot if both sides are blocked.
@@ -1198,6 +1209,11 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
             if (pair && (RefitPair(row) || RefitPair(-row))) continue;
             if (shortTie && Inline(false)) continue;
             if (SecondRow(row, false) || SecondRow(-row, false)) continue;
+            // A slab opening can occupy the full bay. Only for a section
+            // fixed to the faces, try a clear label beyond the opening.
+            if (fixedSection && through && witnessCount == 0 && widths.Count >= 3 &&
+                (SecondRow(row + side * 6.5 * paper, true) ||
+                 SecondRow(-row - side * 6.5 * paper, true))) continue;
             // A short return can share a witness with the next dimension.
             // Centre its leader between the ticks, keeping the whole text
             // clear of the grid and both neighbouring labels.
