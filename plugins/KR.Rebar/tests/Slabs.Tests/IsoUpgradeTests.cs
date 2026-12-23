@@ -91,6 +91,7 @@ namespace KR.Rebar.Slabs.Tests
         }
         internal static void Audit()
         {
+            AuditCellEdges();
             var host=Samples.Slab();
             var all=Face(1,0,0,6000,4000,4);
             var map=Map(host,all,Face(2,1000,110,2000,290,8),Face(3,4000,120,5000,270,4));
@@ -114,6 +115,44 @@ namespace KR.Rebar.Slabs.Tests
             var split=actual.Compare(patches,0,0,None);
             Check(split.Partial && actual.Skipped==3 && split.Deficit==1,"partial holes and outside steel");
             Eq(split.Provided(patches.Patches[1]),Math.PI*36/40);
+        }
+
+        static void AuditCellEdges()
+        {
+            var host=Samples.Slab();
+            var map=Map(host,Face(1,0,0,6000,4000,4),Face(2,1000,200,2000,300,9.5));
+            foreach(double drift in new[]{-0.0001,-1e-10,0,1e-10,0.0001})
+            {
+                var bars=new[]{Line("left",drift+100,170,30,5970,Samples.D10),
+                    Line("a",200+drift),Line("b",300+drift),Line("right",500+drift)};
+                var check=new IsoSurvey(host,bars,0,None).Compare(map,0,0,None);
+                double expected=drift>1e-7?Math.PI*25/10:drift < -1e-7?Math.PI*36/20:Math.PI*36/10;
+                Eq(check.Provided(map.Patches[1]),expected);
+                var vertical=bars.Select(p=>new BarPath(p.Key,"BottomY",p.Type,
+                    p.Points.Select(q=>new PointMm(q.Y,q.X,30)).ToArray(),p.Length)).ToArray();
+                var rotated=Samples.Slab(null,4000,6000);
+                var opposite=Map(rotated,Face(1,0,0,4000,6000,4),Face(2,200,1000,300,2000,9.5));
+                var alongY=new IsoSurvey(rotated,vertical,0,None).Compare(opposite,3,0,None);
+                Eq(alongY.Provided(opposite.Patches[1]),expected);
+            }
+            var thin=Map(host,Face(1,0,0,6000,4000,4),Face(2,1000,300-1e-5,2000,300+1e-6,9.5));
+            var across=new IsoSurvey(host,new[]{Line("a",200),Line("b",300),Line("c",500)},0,None);
+            Eq(across.Compare(thin,0,0,None).Provided(thin.Patches[1]),Math.PI*36/20);
+            var invalid=Map(host,Face(1,0,0,6000,4000,4),Face(2,1000,300-1e-7,2000,300+1e-8,9.5));
+            Reject(()=>across.Compare(invalid,0,0,None));
+            // Real opening geometry and the 2800 mm boundary from the Revit 2024 test.
+            var slab=Samples.Slab(new RectMm(2400,1200,3200,1800),5400,3800);
+            var fields=Map(slab,Face(1,0,0,5400,3800,4),Face(2,1600,2200,3700,2800,9.5));
+            var trial=IsoSteel.BuildLocal(slab,fields.Cells,D,200,70,30,30,30,2,500,None);
+            Check(trial.Plan.IsValid && trial.Plan.Bars.Count==118,"opening background and local bars");
+            var physical=trial.Plan.Bars.Select(p=>new BarPath(p.Key,p.Group,p.Type,
+                p.Points.Select(q=>new PointMm(q.X,q.Y-1e-10,q.Z)).ToArray(),p.Length)).ToArray();
+            var audit=new IsoSurvey(slab,physical,0,None).Compare(fields,0,0,None);
+            Eq(audit.Provided(fields.Patches[1]),Math.PI*360/96.4);
+            var missing=physical.Where(p=>!p.Group.StartsWith(IsoSteel.ExtraPrefix)).ToArray();
+            var incomplete=new IsoSurvey(slab,missing,0,None).Compare(fields,0,0,None);
+            Check(incomplete.Deficit==1,"missing additions must still be detected");
+            Eq(incomplete.Provided(fields.Patches[1]),Math.PI*360/192.8);
         }
     }
 }

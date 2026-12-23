@@ -153,6 +153,11 @@ namespace KR.Rebar.Slabs.IsoFields
                 Guard(ref work,token);
                 if(rods[i].Start+trim<=start+E && rods[i].End-trim>=end-E){previous=rods[i];break;}
             }
+            // A Revit feet-to-mm round trip can move an axis lying on a cell
+            // edge by a few ulps. Only suppress that sliver, never a real bay.
+            // Keep the original axis coordinates for the steel calculation.
+            const double edgeTolerance=1e-7; // smaller than the minimum cell size
+            double near=a+edgeTolerance, far=b-edgeTolerance;
             double min=double.PositiveInfinity;
             for(int i=lo;i<rods.Length && rods[i].P<=right;i++)
             {
@@ -164,17 +169,17 @@ namespace KR.Rebar.Slabs.IsoFields
                     if(next.Section<previous.Section)previous=next;
                     continue;
                 }
-                if(next.P>a)
+                if(next.P>near)
                 {
                     double bay=previous==null ? next.Section/(2*(next.P-left)):
                         Math.Min(previous.Section,next.Section)/(next.P-previous.P);
                     min=Math.Min(min,bay);
                 }
                 previous=next;
-                if(next.P>=b)break;
+                if(next.P>=far)break;
             }
             if(previous==null)return rods.Length==0?0:double.NaN;
-            if(previous.P<b)min=Math.Min(min,previous.Section/(2*(right-previous.P)));
+            if(previous.P<far)min=Math.Min(min,previous.Section/(2*(right-previous.P)));
             return double.IsInfinity(min)?double.NaN:min;
         }
 
