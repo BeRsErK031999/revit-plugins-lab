@@ -58,18 +58,7 @@ internal static class TrueBimCommandActions
                 return;
             }
 
-            PrintSettingsService settingsService = new(
-                PrintSettingsService.CreateSettingsPath(commandData.Application.Application.VersionNumber),
-                logger);
-            PrintSettings initialSettings = settingsService.Load();
-            PrintPresetStorage presetStorage = new(
-                PrintPresetStorage.CreateStoragePath(commandData.Application.Application.VersionNumber),
-                logger);
-            PrintPresetStoreState presetState = presetStorage.Load();
-            PrintPreset? selectedPreset = presetState.FindPreset(presetState.LastSelectedPresetName);
-            PrintSettings collectionSettings = selectedPreset is null
-                ? PrintSettingsService.Normalize(initialSettings)
-                : PrintPresetStorage.NormalizePreset(selectedPreset).Settings!;
+            PrintSettings collectionSettings = PrintSession.Current.Settings;
             PrintFileNameTemplateService fileNameTemplateService = new();
             IReadOnlyCollection<string> sheetParameterNames = fileNameTemplateService.GetSheetParameterNames(
                 collectionSettings.FileNameMask,
@@ -87,13 +76,7 @@ internal static class TrueBimCommandActions
             int sheetCount = sheetSources.Sum(source => source.Sheets.Count);
             logger.Info($"{windowTitle} collected {sheetCount} sheets from {sheetSources.Count} open documents in {collectionTimer.ElapsedMilliseconds} ms. Loaded custom sheet parameters: {sheetParameterNames.Count}; title block parameters: {titleBlockParameterNames.Count}.");
             Stopwatch windowTimer = Stopwatch.StartNew();
-            PrintWindow printWindow = new(
-                activeDocument,
-                sheetSources,
-                settingsService,
-                logger,
-                collectionSettings.FileNameMask,
-                collectionSettings.CombinedPdfFileName)
+            PrintWindow printWindow = new(activeDocument, sheetSources, logger)
             {
                 ShowInTaskbar = true
             };
