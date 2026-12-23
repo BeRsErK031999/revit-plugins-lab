@@ -87,6 +87,9 @@ public sealed class App : IExternalApplication
 
     public Result OnShutdown(UIControlledApplication application)
     {
+#if REVIT2024_OR_GREATER && NET48
+        Commands.SumParametersCommand.Shutdown();
+#endif
         application.Idling -= OnSectionIdle;
         syncSection = null;
         SelectionBoxRequest.CancelPending();
