@@ -257,6 +257,9 @@ internal static class IsoWindowTests
                 Check(all.Map!=null && all.Map.Patches.Count==2 && all.Raster!=null &&
                     !Part<Button>(all,"Calculate").IsEnabled && !Part<Button>(all,"Place").IsVisible &&
                     Part<Button>(all,"Export").IsEnabled,"Whole file mode");
+                var compression = typeof(IsoBundle).Assembly.GetReferencedAssemblies()
+                    .Single(a => a.Name == "System.IO.Compression");
+                Check(compression.Version == new Version(4, 0, 0, 0), "Unexpected Revit ZIP binding");
                 using(var stream=new MemoryStream())
                 {
                     IsoBundle.Write(stream,all.DataFile.Faces,IsoScale.Parse("",11),65,true,null,System.Threading.CancellationToken.None);

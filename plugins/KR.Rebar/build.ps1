@@ -48,6 +48,7 @@ try {
     & '.\tests\Integration\Test-Changes.ps1'
     & '.\tests\Integration\SheetsRegression.ps1'
     & '.\tests\Integration\TeamChecks.ps1'
+    & '.\tests\Integration\JournalChecks.ps1'
     if ($TestUI) {
         & '.\tests\Preview.Tests\bin\Release\net48\Preview.Tests.exe' 'artifacts'
         if ($LASTEXITCODE -ne 0) { throw 'WPF checks failed.' }
@@ -86,6 +87,7 @@ try {
         'docs/third-party.md' = 'docs\third-party.md'
         'payload/KR.Rebar.Pdf.exe' = $pdf
         'tests/Integration/README.md' = 'tests\Integration\README.md'
+        'tests/Integration/Test-ActiveJournal.ps1' = 'tests\Integration\Test-ActiveJournal.ps1'
     }
     $guide = @(Get-ChildItem -LiteralPath '.\deploy' -File -Filter '*.md')
     if ($guide.Count -ne 1) { throw 'Expected one installation guide.' }
