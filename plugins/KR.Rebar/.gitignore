@@ -1,0 +1,13 @@
+**/bin/
+**/obj/
+**/.local/
+.vs/
+artifacts/
+*.user
+*.rvt
+*.rte
+*.dll
+*.pdb
+*.log
+*.exe
+*.zip
