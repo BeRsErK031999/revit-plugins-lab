@@ -1,0 +1,193 @@
+#if REVIT2022_OR_GREATER
+using Autodesk.Revit.DB;
+
+namespace TrueBIM.App.Modules.PlanAnnotations;
+
+// Dimension.get_Geometry can be empty in plan views. The 2D export
+// callback supplies the actual witness ends, ticks and label positions
+// for the active style. It writes no files and needs no reference plan.
+internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMap map,
+    HashSet<ElementId> tags) : IExportContext2D
+{
+    private readonly Dictionary<ElementId, double> widths = [];
+    private readonly HashSet<ElementId> measured = [];
+    private Element? current;
+    private double Paper => plan.Paper;
+
+    internal static void Arrange(PlanContext plan,
+        List<(IndependentTag Tag, PlanBox Hole, OpeningLeader Route)> items,
+        HashSet<PlanBox> slots, HashSet<(PlanPoint, PlanPoint)> replaced)
+    {
+        var ids = new HashSet<ElementId>(items.Select(t => t.Tag.Id));
+        var doc = plan.Document;
+        var paper = plan.Paper;
+        PlanLayout.OpeningMap.Choice[]? result = null;
+        PlanLayout.OpeningMap? field = null;
+
+        PlanLayout.OpeningMap.Choice[] Measure(out PlanLayout.OpeningMap obstacles)
+        {
+            doc.Regenerate();
+            obstacles = plan.Layout.OpeningObstacles(slots, replaced);
+            var context = new PlanOpeningGraphics(plan, obstacles, ids);
+            using var exporter = new CustomExporter(doc, context)
+            {
+                IncludeGeometricObjects = true,
+                Export2DIncludingAnnotationObjects = true,
+                ShouldStopOnError = true
+            };
+            exporter.Export(plan.View);
+            var notes = items.Select(t =>
+            {
+                if (!context.widths.TryGetValue(t.Tag.Id, out var half))
+                    throw new InvalidOperationException($"Не определена ширина полки · ID {t.Tag.Id}.");
+                return new OpeningNote(t.Hole, t.Route, t.Tag.TagText.TrimEnd('-'), half);
+            }).ToArray();
+            if (context.measured.Count == 0 && plan.Chains > 0)
+                throw new InvalidOperationException("Revit не передал линии размеров для проверки полок.");
+            return obstacles.Solve(notes);
+        }
+
+        if (!plan.TryCreate("Выноски и полки марок отверстий", () =>
+        {
+            result = Measure(out field);
+            var blocked = result.Where(r => !field.Clear(r)).Select(r => r.Route.End).ToArray();
+            if (blocked.Length > 0)
+            {
+                using var retry = new SubTransaction(doc);
+                retry.Start();
+                if (InsetNumber(plan, blocked))
+                {
+                    var second = Measure(out var other);
+                    if (second.Count(r => !other.Clear(r)) < blocked.Length &&
+                        retry.Commit() == TransactionStatus.Committed)
+                    {
+                        field = other;
+                        result = second;
+                    }
+                }
+                if (retry.GetStatus() == TransactionStatus.Started) retry.RollBack();
+            }
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                var (tag, _, prior) = items[i];
+                var route = result[i].Route;
+                if (route == prior) continue;
+                var reference = tag.GetTaggedReferences().Single();
+                var z = tag.TagHeadPosition.Z;
+                var endZ = tag.GetLeaderEnd(reference).Z;
+                tag.TagHeadPosition = plan.Point(route.Head, z);
+                tag.SetLeaderEnd(reference, plan.Point(route.End, endZ));
+                tag.SetLeaderElbow(reference, plan.Point(route.Bend, z));
+            }
+            doc.Regenerate();
+            for (int i = 0; i < items.Count; i++)
+            {
+                var tag = items[i].Tag;
+                var route = result[i].Route;
+                if (route == items[i].Route) continue;
+                var reference = tag.GetTaggedReferences().Single();
+                bool Same(XYZ value, PlanPoint target) =>
+                    value.DistanceTo(plan.Point(target, value.Z)) < 0.001 * paper;
+                if (!Same(tag.TagHeadPosition, route.Head) || !Same(tag.GetLeaderEnd(reference), route.End) ||
+                    !tag.HasLeaderElbow(reference) || !Same(tag.GetLeaderElbow(reference), route.Bend))
+                    throw new InvalidOperationException($"Revit изменил положение полки · ID {tag.Id}.");
+            }
+        })) return;
+
+        for (int i = 0; i < items.Count; i++)
+        {
+            var choice = result![i];
+            if (!field!.Clear(choice))
+                plan.Issues.Add($"Проверьте пересечение выноски или полки марки отверстия · ID {items[i].Tag.Id}.");
+            if (choice.Route == items[i].Route) continue;
+            plan.Layout.Reserve(choice.Label);
+            plan.Layout.Reserve(choice.Shelf);
+            plan.Layout.Leader(choice.Route.End, choice.Route.Bend);
+        }
+    }
+
+    private static bool InsetNumber(PlanContext plan, PlanPoint[] blocked)
+    {
+        var original = new HashSet<ElementId>(plan.Dimensions.Select(d => d.Id));
+        foreach (var dim in new FilteredElementCollector(plan.Document, plan.View.Id)
+                     .OfClass(typeof(Dimension)).Cast<Dimension>().ToList())
+        {
+            if (dim is SpotDimension || original.Contains(dim.Id) || dim.NumberOfSegments < 2 ||
+                dim.Curve is not Line line) continue;
+            var horizontal = Math.Abs(line.Direction.DotProduct(plan.View.RightDirection)) > 0.999999;
+            foreach (DimensionSegment s in dim.Segments)
+            {
+                if (s.Value == null || s.Value > plan.Paper || !s.IsTextPositionAdjustable()) continue;
+                var text = plan.Project(s.TextPosition);
+                if (!blocked.Any(p => Math.Abs(p.X - text.X) + Math.Abs(p.Y - text.Y) < 12 * plan.Paper) ||
+                    plan.Layout.InsetNumber(text, plan.Project(s.Origin), horizontal) is not { } target) continue;
+                s.TextPosition = plan.Point(target, s.TextPosition.Z);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public RenderNodeAction OnElementBegin(ElementId id)
+    {
+        current = plan.Document.GetElement(id);
+        return current is Dimension || tags.Contains(id) ? RenderNodeAction.Proceed : RenderNodeAction.Skip;
+    }
+
+    public void OnLineSegment(LineSegment line) => Read(line.StartPoint, line.EndPoint);
+    public void OnPolylineSegments(PolylineSegments polyline)
+    {
+        var points = polyline.GetVertices();
+        for (int i = 1; i < points.Count; i++) Read(points[i - 1], points[i]);
+    }
+
+    private void Read(XYZ from, XYZ to)
+    {
+        var a = plan.Project(from);
+        var b = plan.Project(to);
+        if (current is Dimension dimension)
+        {
+            measured.Add(dimension.Id);
+            map.Stroke(a, b);
+        }
+        else if (current is IndependentTag tag)
+        {
+            var head = plan.Project(tag.TagHeadPosition);
+            if (Math.Abs(a.Y - head.Y) > 0.01 * Paper || Math.Abs(b.Y - head.Y) > 0.01 * Paper ||
+                Math.Abs(a.X + b.X - 2 * head.X) > 0.01 * Paper) return;
+            widths[tag.Id] = Math.Abs(b.X - a.X) / 2;
+        }
+    }
+
+    public void OnText(TextNode node)
+    {
+        if (current is not Dimension || current is SpotDimension) return;
+        map.Text(plan.Project(node.Position), node.Width, node.FontHeight,
+            Math.Abs(node.BaseDirection.DotProduct(plan.View.RightDirection)) > 0.999999);
+    }
+
+    public bool Start() => true;
+    public void Finish() { }
+    public bool IsCanceled() => false;
+    public RenderNodeAction OnViewBegin(ViewNode node) => RenderNodeAction.Proceed;
+    public void OnViewEnd(ElementId id) { }
+    public RenderNodeAction OnElementBegin2D(ElementNode node) => OnElementBegin(node.ElementId);
+    public void OnElementEnd2D(ElementNode node) => current = null;
+    public void OnElementEnd(ElementId id) => current = null;
+    public RenderNodeAction OnInstanceBegin(InstanceNode node) => RenderNodeAction.Proceed;
+    public void OnInstanceEnd(InstanceNode node) { }
+    public RenderNodeAction OnLinkBegin(LinkNode node) => RenderNodeAction.Skip;
+    public void OnLinkEnd(LinkNode node) { }
+    public RenderNodeAction OnFaceBegin(FaceNode node) => RenderNodeAction.Skip;
+    public void OnFaceEnd(FaceNode node) { }
+    public void OnLight(LightNode node) { }
+    public void OnMaterial(MaterialNode node) { }
+    public void OnPolymesh(PolymeshTopology node) { }
+    public void OnRPC(RPCNode node) { }
+    public RenderNodeAction OnFaceEdge2D(FaceEdgeNode node) => RenderNodeAction.Proceed;
+    public RenderNodeAction OnFaceSilhouette2D(FaceSilhouetteNode node) => RenderNodeAction.Proceed;
+    public RenderNodeAction OnCurve(CurveNode node) => RenderNodeAction.Proceed;
+    public RenderNodeAction OnPolyline(PolylineNode node) => RenderNodeAction.Proceed;
+}
+#endif

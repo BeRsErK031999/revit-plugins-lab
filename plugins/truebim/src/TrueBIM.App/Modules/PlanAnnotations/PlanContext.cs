@@ -30,6 +30,7 @@ internal sealed class PlanContext
     public int Created => Tags + Spots + Chains + Details;
     public Action<string>? Progress { get; set; }
     private readonly HashSet<ElementId> original;
+    private readonly HashSet<ElementId> markedOpenings = [];
     private readonly Dictionary<ElementId, PlanBox> footprints = [];
 
     public PlanContext(ViewPlan view, ICollection<ElementId> selection)
@@ -161,7 +162,12 @@ internal sealed class PlanContext
             if (host.get_Geometry(options) is not { } geometry) return false;
             Read(geometry);
             if (points.Count == 0) return false;
-            if (CategoryOf(host) == BuiltInCategory.OST_GenericModel) footprints[host.Id] = Envelope(points);
+            if (CategoryOf(host) == BuiltInCategory.OST_GenericModel)
+            {
+                var bounds = Envelope(points);
+                footprints[host.Id] = bounds;
+                if (markedOpenings.Contains(host.Id)) Layout.MarkedOpening(bounds);
+            }
             return true;
         }
         catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
@@ -244,6 +250,22 @@ internal sealed class PlanContext
             // On a repeat run Revit's bounds may exclude the attached part
             // of the leader or the projecting end of the horizontal shelf.
             var half = Math.Max(2.5, tag.TagText.TrimEnd('-').Length * 0.85) * Paper;
+#if REVIT2022_OR_GREATER
+            if (tag.LeaderEndCondition == LeaderEndCondition.Free &&
+                Document.GetElement(tag.GetTypeId()) is FamilySymbol { Name: "(С полкой) Марка" } type &&
+                type.FamilyName is "(Марка) Отверстие" or "(Марка) Обобщенная модель")
+            {
+                var number = tag.TagText.TrimEnd('-');
+                half = PlanLayout.ExistingShelfHalfWidth(number, Paper);
+                if (number.Length is >= 1 and <= 3 && number.All(char.IsDigit) &&
+                    Dimensions.Any(d => d is not SpotDimension))
+                {
+                    markedOpenings.Add(host);
+                    Layout.MarkedOpening(new(head.X - half, head.Y - 1.2 * Paper,
+                        head.X + half, head.Y + 4.2 * Paper));
+                }
+            }
+#endif
             Layout.Reserve(new(head.X - half, head.Y - 1.2 * Paper, head.X + half, head.Y + 4.2 * Paper));
 #if REVIT2022_OR_GREATER
             var reference = tag.GetTaggedReferences().FirstOrDefault(r => r.ElementId == host);

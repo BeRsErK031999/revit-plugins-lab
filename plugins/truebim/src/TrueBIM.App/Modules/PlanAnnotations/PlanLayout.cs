@@ -25,7 +25,7 @@ public readonly record struct PlanBox(double Left, double Bottom, double Right, 
         new(center.X - width / 2, center.Y - height / 2, center.X + width / 2, center.Y + height / 2);
 }
 
-public sealed class PlanLayout(double paper)
+public sealed partial class PlanLayout(double paper)
 {
     private readonly List<PlanBox> occupied = [];
 
@@ -39,6 +39,11 @@ public sealed class PlanLayout(double paper)
     private readonly List<(PlanPoint From, PlanPoint To)> leaders = [];
 
     public void Reserve(PlanBox box) => occupied.Add(box);
+    internal void ReserveNumber(PlanBox box)
+    {
+        dimensionLabels.Add(box);
+        Reserve(box);
+    }
     public static PlanBox ElevationFrame(double paper) => new(-6 * paper, 0, 6 * paper, 5 * paper);
     public void Obstacle(PlanBox box) => model.Add(box);
 
@@ -988,7 +993,7 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
     public void Reserve(PlanLayout layout, bool corridor = false)
     {
         for (int i = 0; i < Lines.Count; i++) layout.Dimension(Lines[i], i == 0, i > 0 && i <= witnessCount, corridor);
-        foreach (var label in Labels) layout.Reserve(label.Bounds.Expand(0.35 * paper));
+        foreach (var label in Labels) layout.ReserveNumber(label.Bounds.Expand(0.35 * paper));
     }
 
     // Keep an inline number between its ticks. Moving the chain at this
