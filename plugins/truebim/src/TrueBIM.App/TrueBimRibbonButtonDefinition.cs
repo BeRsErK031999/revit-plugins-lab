@@ -160,6 +160,16 @@ public static class TrueBimRibbon
             TrueBimIcon.AutoTags,
             "Ставит марки и размерные цепочки на маркировочном или кладочном плане.",
             "Выберите типы марок, состав цепочек и область работы. Перед сохранением проверьте результат на активном плане."),
+#if REVIT2022_OR_GREATER
+        new(
+            ArPanelName,
+            "TrueBIM_LinkedOpenings",
+            "Отверстия по связи ИОС",
+            $"{CommandNamespace}.{nameof(LinkedOpeningsCommand)}",
+            TrueBimIcon.Cut,
+            "Вырезает отверстия в стенах и перекрытиях по выбранным категориям связанной модели.",
+            "Выберите связь, вид или этаж, семейства и зазор. Поддерживаются Revit 2022 и новее."),
+#endif
         new(
             ArPanelName,
             "TrueBIM_SketchSplit",
@@ -542,6 +552,9 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_SketchSplit", prefix: "АР"),
                 MenuItem("TrueBIM_PlanAnnotations", prefix: "АР"),
                 MenuItem("TrueBIM_Tep", prefix: "АР"),
+#if REVIT2022_OR_GREATER
+                MenuItem("TrueBIM_LinkedOpenings", prefix: "АР/КР"),
+#endif
                 MenuItem("TrueBIM_IsoFieldRebar", beginsGroup: true, prefix: "КР"),
                 MenuItem("TrueBIM_Lintels", prefix: "КР"),
                 MenuItem("TrueBIM_RebarSplit", prefix: "КР"),
