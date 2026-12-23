@@ -1,0 +1,8 @@
+{
+  "id": "SheetNumbering",
+  "icon": "SheetNumbering",
+  "text": "Нумератор листов",
+  "module": "SheetNumbering",
+  "command": "OpenSheetNumberingCommand",
+  "guid": "5BEFC454-EE49-44B5-A205-2B715E9F281C"
+}

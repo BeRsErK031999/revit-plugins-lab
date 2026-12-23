@@ -1,0 +1,10 @@
+{
+  "id": "ScheduleImport",
+  "text": "Импорт таблиц",
+  "icon": "ScheduleImport",
+  "module": "BimTools/ScheduleImport",
+  "command": "ScheduleImportCommand",
+  "guid": "349135D5-6EE1-4EB6-8AF9-6DB9DD445BE3",
+  "application": "TrueBIM.Catalog.ScheduleImportApplication",
+  "applicationGuid": "0266DE17-8CF7-420D-9ACF-9A757C7B93EC"
+}

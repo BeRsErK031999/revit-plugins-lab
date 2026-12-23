@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);TRUEBIM_STANDALONE_FAMILY_MANAGER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(AppSource)/Modules/BimTools/FamilyReplacement/**/*.cs" />
+    <Compile Include="$(AppSource)/Modules/BimTools/Common/Services/Storage/JsonSettingsStorage.cs" />
+    <Reference Include="System.Drawing" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup>
+    <Compile Include="$(AppSource)/Commands/RebarSplitCommandAvailability.cs" />
+  </ItemGroup>
+</Project>

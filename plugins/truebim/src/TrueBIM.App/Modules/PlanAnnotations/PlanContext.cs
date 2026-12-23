@@ -94,7 +94,11 @@ internal sealed class PlanContext
         {
             if (host is FamilyInstance && CategoryOf(host) is BuiltInCategory.OST_Doors or BuiltInCategory.OST_GenericModel or BuiltInCategory.OST_Windows
                 && ReserveSymbol(host)) continue;
-            if (Bounds(host) is { } box) Layout.Obstacle(box);
+            if (Bounds(host) is not { } box) continue;
+            Layout.Obstacle(box);
+            // Use the same projected wall ends for obstacles and witnesses.
+            // Do not request view geometry again while creating dimensions.
+            if (host is Wall) footprints[host.Id] = box;
         }
         foreach (var floor in Visible.OfType<Floor>()) ReserveFloorEdges(floor);
         foreach (var line in new FilteredElementCollector(Document, view.Id)
@@ -109,6 +113,20 @@ internal sealed class PlanContext
             var ends = PlanBox.Span(Project(line.GetEndPoint(0)), Project(line.GetEndPoint(1)));
             if (ends.Right - ends.Left < 1e-6 || ends.Top - ends.Bottom < 1e-6)
                 Layout.Grid(ends.Expand(0.08 * Paper));
+        }
+        // A coincident datum in a visible link may continue past the end
+        // of the host grid. It is not a new witness for dimensions.
+        foreach (var link in Links)
+        {
+            var transform = link.GetTotalTransform();
+            foreach (Grid grid in new FilteredElementCollector(link.GetLinkDocument()).OfClass(typeof(Grid)))
+            {
+                if (grid.Curve is not Line line) continue;
+                var a = Project(transform.OfPoint(line.GetEndPoint(0)));
+                var b = Project(transform.OfPoint(line.GetEndPoint(1)));
+                if (Math.Abs(a.X - b.X) < 1e-6 || Math.Abs(a.Y - b.Y) < 1e-6)
+                    Layout.GridContinuation(PlanBox.Span(a, b).Expand(0.08 * Paper));
+            }
         }
         foreach (var dimension in Dimensions.Where(d => d is not SpotDimension))
             PlanDimensionLayout.ReserveExisting(this, dimension);

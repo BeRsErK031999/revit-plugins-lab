@@ -50,6 +50,10 @@
     <DefineConstants>$(DefineConstants);REVIT2026_OR_GREATER</DefineConstants>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net48' and ('$(RevitVersion)' == '2021' or '$(RevitVersion)' == '2024')">
+    <DefineConstants>$(DefineConstants);TRUEBIM_SLAB_OPENINGS</DefineConstants>
+  </PropertyGroup>
+
   <Target Name="ValidateRevitApiTarget" BeforeTargets="ResolveReferences">
     <Error
       Condition="'$(TargetFramework)' == 'net48' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(RevitVersion)', '^(2019|2020|2021|2022|2023|2024)$'))"
@@ -67,6 +71,13 @@
       Condition="!Exists('$(RevitApiRoot)\RevitAPIUI.dll')"
       Text="RevitAPIUI.dll was not found for Revit $(RevitVersion) at '$(RevitApiRoot)\RevitAPIUI.dll'." />
   </Target>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48' and '$(RevitVersion)' == '2021'">
+    <Reference Include="AdWindows">
+      <HintPath>$(RevitApiRoot)\AdWindows.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
     <Reference Include="RevitAPI">
@@ -111,5 +122,9 @@
     <None Include="$(PkgEasyHook)/content/net40/EasyHook64.dll" Link="TrueBIM.PrintOutput.x64.dll" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="PdfPig" Version="0.1.15" />
     <PackageReference Include="System.Text.Encoding.CodePages" Version="8.0.0" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(RevitVersion)' == '2021'">
+    <EmbeddedResource Include="Modules/Lagarma/LG_P11.csv" LogicalName="Lagarma.LG_P11.csv" />
+    <EmbeddedResource Include="Modules/Lagarma/Shared.txt" LogicalName="Lagarma.Shared.txt" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,8 @@
+{
+  "id": "Lintels",
+  "text": "Перемычки",
+  "icon": "Lintels",
+  "module": "Lintels",
+  "command": "LintelsCommand",
+  "guid": "04DCA3E8-4CED-45FC-8367-E72D61E2D7A8"
+}

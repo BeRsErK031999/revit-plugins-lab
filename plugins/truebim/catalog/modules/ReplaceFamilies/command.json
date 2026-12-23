@@ -1,0 +1,8 @@
+{
+  "id": "ReplaceFamilies",
+  "text": "Замена семейств",
+  "icon": "FamilyManager",
+  "module": "BimTools/FamilyReplacement",
+  "command": "ReplaceFamiliesCommand",
+  "guid": "6355F31F-DDD8-4187-908B-724DA4EB1255"
+}

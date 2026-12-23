@@ -8,6 +8,7 @@ internal sealed class PlanMarks(PlanContext plan)
 {
     private readonly AutoTagPlacementService placement = new();
     private readonly List<(IndependentTag Tag, ElementId Host)> placed = [];
+    private readonly List<(IndependentTag Tag, PlanPoint Start, PlanPoint Bend, PlanPoint Head, PlanBox Slot)> shelvesToCheck = [];
     private Document Doc => plan.Document;
     private ViewPlan View => plan.View;
 
@@ -111,41 +112,63 @@ internal sealed class PlanMarks(PlanContext plan)
             if (plan.TryCreate(label, () => PlaceSpot(floor, type, null, cover, settings.WallChains))) plan.Spots++;
         if (landingType != null) LandingSpots(settings, landingType);
         Arrange(pending);
-        if (settings.EntryNumbers)
+        if (settings.EntryNumbers && settings.Choices.FirstOrDefault(c => c.Rule.Role == PlanRole.Door) is { } doorChoice)
             EntryNumbers(doors.Where(i => i.Role == PlanRole.Door && i.Tag.IsValidObject)
-                .Select(i => i.Host).OfType<FamilyInstance>(), settings.ApartmentParameter);
+                .Select(i => i.Host.Id).ToList(), doorChoice, settings);
     }
 
-    private void EntryNumbers(IEnumerable<FamilyInstance> doors, string parameter)
+    private void EntryNumbers(List<ElementId> created, TagChoice choice, PlanSettings settings)
     {
+        var parameter = settings.ApartmentParameter;
         if (string.IsNullOrWhiteSpace(parameter) ||
             Doc.GetElement(View.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId() ?? ElementId.InvalidElementId)
                 is not Phase phase) return;
         var type = new FilteredElementCollector(Doc).OfClass(typeof(TextNoteType)).Cast<TextNoteType>()
             .Where(t => Math.Abs((t.get_Parameter(BuiltInParameter.TEXT_SIZE)?.AsDouble() ?? 0) * 304.8 - 2.5) < 0.01)
             .OrderBy(t => t.Name.Length).FirstOrDefault();
-        if (type == null) return;
         var notes = new FilteredElementCollector(Doc, View.Id).OfClass(typeof(TextNote)).Cast<TextNote>().ToList();
-        foreach (var door in doors)
+        var entrances = new List<(FamilyInstance Door, XYZ Point, Room Hall, string Label)>();
+        foreach (var door in plan.Visible.OfType<FamilyInstance>().Where(d => choice.Rule.Matches(d, choice.Filter)))
         {
             if (door.Location is not LocationPoint location) continue;
+            var room = door.get_FromRoom(phase);
+            var hall = door.get_ToRoom(phase);
+            if (room == null || hall == null) continue;
+            if (PlanRoomFloors.Common(room, parameter)) (room, hall) = (hall, room);
+            if (!PlanRoomFloors.Common(hall, parameter) || PlanRoomFloors.Common(room, parameter)) continue;
+            var number = PlanRules.ParameterText(room, parameter);
+            if (number is "" or "0" or "-" or "—" || number.Any(char.IsControl)) continue;
+            var label = number.StartsWith("Кв.", StringComparison.OrdinalIgnoreCase) ? number : "Кв." + number;
+            entrances.Add((door, location.Point, hall, label));
+        }
+
+        // Text notes are not associated with a door. Compare only near an
+        // unambiguous entrance and leave the author's text in place.
+        var positions = entrances.Select(x => plan.Project(x.Point)).ToList();
+        var occupied = new HashSet<ElementId>();
+        foreach (var existing in notes.Where(n => n.Text.Trim().StartsWith("Кв.", StringComparison.OrdinalIgnoreCase)))
+        {
+            var index = plan.Layout.NearestEntrance(plan.Project(existing.Coord), positions);
+            if (index < 0) continue;
+            var (entry, _, _, expected) = entrances[index];
+            if (settings.SelectionOnly && !plan.Selection.Contains(entry.Id)) continue;
+            occupied.Add(entry.Id);
+            if (!existing.Text.Trim().Equals(expected, StringComparison.OrdinalIgnoreCase))
+                plan.Issues.Add($"Проверьте текст {existing.Id} у двери {entry.Id} · на плане «{existing.Text.Trim()}», по помещению «{expected}».");
+        }
+        if (type == null) return;
+        foreach (var (door, location, hall, label) in entrances)
+        {
+            if (!created.Contains(door.Id) || occupied.Contains(door.Id)) continue;
             TextNote? note = null;
             PlanBox bounds = default;
             if (!plan.TryCreate($"Номер квартиры · дверь {door.Id}", () =>
             {
-                var room = door.get_FromRoom(phase);
-                var hall = door.get_ToRoom(phase);
-                if (room == null || hall == null) return;
-                if (PlanRoomFloors.Common(room, parameter)) (room, hall) = (hall, room);
-                if (!PlanRoomFloors.Common(hall, parameter) || PlanRoomFloors.Common(room, parameter)) return;
-                var number = PlanRules.ParameterText(room, parameter);
-                if (number is "" or "0" or "-" or "—" || number.Any(char.IsControl)) return;
-                var label = number.StartsWith("Кв.", StringComparison.OrdinalIgnoreCase) ? number : "Кв." + number;
-                var point = plan.Project(location.Point);
+                var point = plan.Project(location);
                 if (notes.Any(n => n.Text.Trim().Equals(label, StringComparison.OrdinalIgnoreCase) &&
-                    n.Coord.DistanceTo(location.Point) < 30 * plan.Paper)) return;
+                    n.Coord.DistanceTo(location) < 30 * plan.Paper)) return;
                 var options = new TextNoteOptions(type.Id) { HorizontalAlignment = HorizontalTextAlignment.Center };
-                note = TextNote.Create(Doc, View.Id, location.Point, label, options);
+                note = TextNote.Create(Doc, View.Id, location, label, options);
                 Doc.Regenerate();
                 var box = plan.Bounds(note) ?? throw new InvalidOperationException("Не определена ширина текста.");
                 var middle = new PlanPoint((box.Left + box.Right) / 2, (box.Bottom + box.Top) / 2);
@@ -163,6 +186,28 @@ internal sealed class PlanMarks(PlanContext plan)
             plan.Layout.Reserve(bounds);
             plan.Details++;
         }
+    }
+
+    public void ClearOpeningLines()
+    {
+#if REVIT2022_OR_GREATER
+        foreach (var (tag, start, bend, head, slot) in shelvesToCheck)
+        {
+            if (!tag.IsValidObject) continue;
+            var (point, elbow) = plan.Layout.ClearOpeningLines(start, bend, head, slot, tag.TagText.TrimEnd('-'));
+            if (point == head) continue;
+            if (!plan.TryCreate("Полка марки отверстия", () =>
+            {
+                var z = tag.TagHeadPosition.Z;
+                tag.TagHeadPosition = plan.Point(point, z);
+                tag.SetLeaderElbow(tag.GetTaggedReferences().Single(), plan.Point(elbow, z));
+            })) continue;
+            if (point.Y - 0.25 * plan.Paper < slot.Bottom)
+                plan.Layout.Reserve(slot with { Bottom = point.Y - 0.25 * plan.Paper, Top = slot.Bottom });
+            plan.Layout.Leader(start, elbow);
+            plan.Layout.Leader(elbow, point);
+        }
+#endif
     }
 
     private PlanBox OpeningBox(IndependentTag independent, PlanBox relative, bool compact = false)
@@ -213,7 +258,13 @@ internal sealed class PlanMarks(PlanContext plan)
                 var label = OpeningBox(tag, x.Bounds!.Value.Shift(-head.X, -head.Y));
                 return (plan.Bounds(x.Item.Host)!.Value, label);
             }).ToArray();
-            ordered = plan.Layout.OpeningOrder(shelves).Select(i => ordered[i]).ToList();
+            var compact = ordered.Select(x =>
+            {
+                var tag = (IndependentTag)x.Item.Tag;
+                var head = plan.Project(tag.TagHeadPosition);
+                return OpeningBox(tag, x.Bounds!.Value.Shift(-head.X, -head.Y), compact: true);
+            }).ToArray();
+            ordered = plan.Layout.OpeningOrder(shelves, compact).Select(i => ordered[i]).ToList();
         }
 #endif
         foreach (var (item, bounds) in ordered)
@@ -373,23 +424,19 @@ internal sealed class PlanMarks(PlanContext plan)
             // Try endpoints inside the opening before extending the shelf.
 #if REVIT2022_OR_GREATER
             bool freeEnd = false;
+            bool standard = false;
             if (routed && plan.Bounds(item.Host) is { } hole)
             {
-                var shelf = plan.Layout.OpeningShelf(hole, relative, fine: true);
-                if (shelf == null)
-                {
-                    // One line of digits above a standard shelf can sit
-                    // between a shaft and a dimension line. Retain the full
-                    // width and the leader clearance on both sides.
-                    var compact = OpeningBox((IndependentTag)item.Tag, bounds.Value.Shift(-head.X, -head.Y), compact: true);
-                    if (compact != relative && plan.Layout.OpeningShelf(hole, compact, fine: true) is { } tight)
-                    {
-                        relative = compact;
-                        shelf = tight;
-                    }
-                }
+                var number = (IndependentTag)item.Tag;
+                var compact = OpeningBox(number, bounds.Value.Shift(-head.X, -head.Y), compact: true);
+                // Only a recognised single-line shelf has a compact box.
+                standard = compact != relative;
+                var shelf = plan.Layout.OpeningRoute(hole, ref relative, compact);
                 if (shelf is { } route)
                 {
+                    if (standard)
+                        route = plan.Layout.ClearOpeningGrid(hole, route.Head, route.End,
+                            number.TagText.TrimEnd('-'), ref relative);
                     point = route.Head;
                     start = route.End;
                     freeEnd = true;
@@ -502,6 +549,11 @@ internal sealed class PlanMarks(PlanContext plan)
             {
                 plan.Layout.Leader(start, bend);
                 plan.Layout.Leader(bend, point.Value);
+#if REVIT2022_OR_GREATER
+                if (freeEnd && standard)
+                    shelvesToCheck.Add(((IndependentTag)item.Tag, start, bend, point.Value,
+                        relative.Shift(point.Value.X, point.Value.Y)));
+#endif
             }
         }
         // Flush the new leader geometry before another dimension attempt can

@@ -1,0 +1,11 @@
+{
+  "id": "ViewVisibility",
+  "text": "Видимость",
+  "icon": "Visibility",
+  "module": "ViewVisibility",
+  "command": "OpenViewVisibilityCommand",
+  "guid": "2D3F9ED6-5723-40A9-963E-AE3E200FEB73",
+  "application": "TrueBIM.Catalog.VisibilityRibbonApplication",
+  "applicationGuid": "6F7B75DA-671A-4D75-BB08-F0B62220308B",
+  "applicationOnly": true
+}

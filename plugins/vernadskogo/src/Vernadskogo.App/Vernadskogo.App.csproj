@@ -8,7 +8,9 @@
     <AssemblyName>Vernadskogo.App</AssemblyName>
     <RootNamespace>Vernadskogo.App</RootNamespace>
     <Version>1.0.2</Version>
-    <RevitApiRoot Condition="'$(RevitApiRoot)' == ''">C:\Program Files\Autodesk\Revit 2024</RevitApiRoot>
+    <RevitYear Condition="'$(RevitYear)' == ''">2024</RevitYear>
+    <DefineConstants Condition="'$(RevitYear)' == '2021'">$(DefineConstants);REVIT2021</DefineConstants>
+    <RevitApiRoot Condition="'$(RevitApiRoot)' == ''">C:\Program Files\Autodesk\Revit $(RevitYear)</RevitApiRoot>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="RevitAPI">
@@ -21,6 +23,7 @@
     </Reference>
   </ItemGroup>
   <Target Name="ValidateRevitApi" BeforeTargets="ResolveReferences">
-    <Error Condition="!Exists('$(RevitApiRoot)\RevitAPI.dll')" Text="Revit 2024 API was not found at $(RevitApiRoot)." />
+    <Error Condition="'$(RevitYear)' != '2021' and '$(RevitYear)' != '2024'" Text="Supported targets are Revit 2021 and 2024." />
+    <Error Condition="!Exists('$(RevitApiRoot)\RevitAPI.dll')" Text="Revit $(RevitYear) API was not found at $(RevitApiRoot)." />
   </Target>
 </Project>

@@ -1,4 +1,4 @@
-#if REVIT2024_OR_GREATER && NET48
+#if TRUEBIM_SLAB_OPENINGS
 using Autodesk.Revit.DB;
 
 namespace TrueBIM.App.Modules.SlabReinforcement;
@@ -9,6 +9,7 @@ internal static class SlabOpeningContours
 {
     internal static List<SlabOpeningContour> Read(Floor floor, SlabGeometry g)
     {
+        var sketchOwner = SlabApi.OpeningSketchOwner(floor.Document);
         var result = new List<SlabOpeningContour>();
         var bottomSides = new HashSet<int>(InnerLoops(g.Bottom)
             .SelectMany(loop => loop.Edges.Select(e => Side(e, g.Bottom).Id)));
@@ -19,8 +20,8 @@ internal static class SlabOpeningContours
             foreach (var edge in loop.Edges)
             {
                 var side = Side(edge, g.Top);
-                var cutters = Sources(floor, side);
-                if (cutters.Count == 0 || !ReachesBottom(floor, side, cutters, bottomSides, g))
+                var cutters = Sources(floor, side, sketchOwner);
+                if (cutters.Count == 0 || !ReachesBottom(floor, side, cutters, bottomSides, g, sketchOwner))
                 {
                     through = false;
                     break;
@@ -70,21 +71,21 @@ internal static class SlabOpeningContours
     private static Face Side(Edge edge, Face face) =>
         edge.GetFace(0).Id == face.Id ? edge.GetFace(1) : edge.GetFace(0);
 
-    private static HashSet<ElementId> Sources(Floor floor, Face face)
+    private static HashSet<ElementId> Sources(Floor floor, Face face, Func<Sketch, Element?> sketchOwner)
     {
         var ids = new HashSet<ElementId>();
         foreach (var id in floor.GetGeneratingElementIds(face))
         {
             var element = floor.Document.GetElement(id);
-            if (element is Sketch sketch) element = floor.Document.GetElement(sketch.OwnerId);
+            if (element is Sketch sketch) element = sketchOwner(sketch);
             if (element is Opening || element is FamilyInstance family &&
-                family.Category?.Id.Value == (long)BuiltInCategory.OST_GenericModel)
+                family.Category?.Id == new ElementId(BuiltInCategory.OST_GenericModel))
                 ids.Add(element.Id);
         }
         return ids;
     }
 
-    private static bool ReachesBottom(Floor floor, Face side, HashSet<ElementId> sources, HashSet<int> bottomSides, SlabGeometry g)
+    private static bool ReachesBottom(Floor floor, Face side, HashSet<ElementId> sources, HashSet<int> bottomSides, SlabGeometry g, Func<Sketch, Element?> sketchOwner)
     {
         if (bottomSides.Contains(side.Id)) return true;
         // A stepped cut or a layered slab can split the reveal into several faces.
@@ -98,7 +99,7 @@ internal static class SlabOpeningContours
             foreach (Edge edge in loop)
             {
                 var other = Side(edge, face);
-                if (!seen.Add(other.Id) || !Sources(floor, other).Overlaps(sources)) continue;
+                if (!seen.Add(other.Id) || !Sources(floor, other, sketchOwner).Overlaps(sources)) continue;
                 if (bottomSides.Contains(other.Id)) return true;
                 pending.Enqueue(other);
             }
