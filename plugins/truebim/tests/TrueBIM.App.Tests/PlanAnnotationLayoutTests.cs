@@ -6,6 +6,86 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LongTieSlidesWithinItsTicksWhenAGridCutsTheNumber(bool horizontal)
+    {
+        var layout = new PlanLayout(1);
+        var lane = new DimensionLane(horizontal, 0, 1);
+        var grid = horizontal ? new PlanBox(5.4, -10, 5.6, 10) : new PlanBox(-10, 5.4, 10, 5.6);
+        layout.Grid(grid);
+        double[] ticks = [0, 0.75, 13.25];
+        Assert.True(lane.Fit(layout, ticks, 0, [4, 7], 4.15, true, true));
+        var first = lane.Labels[0];
+        Assert.True(grid.Intersects(lane.Labels[1].Bounds));
+        lane.ClearTieGrid(layout, ticks);
+        var box = lane.Labels[1].Bounds;
+        Assert.False(grid.Intersects(box));
+        Assert.True((horizontal ? box.Left : box.Bottom) > ticks[1]);
+        Assert.True((horizontal ? box.Right : box.Top) < ticks[2]);
+        Assert.Equal(first, lane.Labels[0]);
+        Assert.Single(lane.Lines);
+    }
+
+    [Fact]
+    public void LongTieKeepsItsAnchorIfOnlyClearPositionCoversAnOpening()
+    {
+        var layout = new PlanLayout(1);
+        var lane = new DimensionLane(true, 0, 1);
+        double[] ticks = [0, 0.75, 13.25];
+        layout.Grid(new(5.4, -10, 5.6, 10));
+        layout.Opening(new(12, 1, 13, 2));
+        Assert.True(lane.Fit(layout, ticks, 0, [4, 7], 4.15, true, true));
+        var before = lane.Labels[1];
+        lane.ClearTieGrid(layout, ticks);
+        Assert.Equal(before, lane.Labels[1]);
+    }
+
+    [Theory]
+    [InlineData(true, 1, -1)]
+    [InlineData(false, -1, 1)]
+    public void ShortPierUsesTheSideAwayFromOpenings(bool horizontal, int side, int expected)
+    {
+        var layout = new PlanLayout(1);
+        layout.Opening(PlanBox.Around(new(8 * side, 6 * side), 1, 1));
+        layout.Opening(PlanBox.Around(new(-28 * side, -28 * side), 1, 1));
+        Assert.Equal(expected, layout.OpenSide(new(0, 0), horizontal));
+        layout.Opening(PlanBox.Around(new(-8 * side, -6 * side), 1, 1));
+        Assert.Equal(0, layout.OpenSide(new(0, 0), horizontal));
+    }
+
+    [Fact]
+    public void PierWithoutNearbyOpeningsKeepsTheNormalPlacementOrder()
+    {
+        var layout = new PlanLayout(1);
+        Assert.Equal(0, layout.OpenSide(new(0, 0), true));
+    }
+
+    [Theory]
+    [InlineData(0, 0, 3, 3, 4, 4, 8, true)]
+    [InlineData(8, 4, 8, 3, 4, 0, 3, true)]
+    [InlineData(0, 0, 3, 3, 4, 5, 8, false)]
+    [InlineData(0, 4, 8, 3, 4, 0, 3, false)]
+    [InlineData(0, 0, 3, 3, 3, 3, 8, false)]
+    public void FloorAtJunctionMustTouchTheRoomSideAndMatchBothFaces(double outer, double low,
+        double high, double left, double right, double otherLow, double otherHigh, bool expected)
+    {
+        Assert.Equal(expected, PlanLayout.RoomAtJunction(outer, low, high, left, right, [(otherLow, otherHigh)]));
+    }
+
+    [Theory]
+    [InlineData(0, 6, 1, 4, 2, 4, 4, true)]
+    [InlineData(0, 6, 1, 4, 1, 3, 1, true)]
+    [InlineData(0, 4, 1, 4, 2, 4, 4, false)]
+    [InlineData(0, 6, 1, 4, 2, 5, 4, false)]
+    [InlineData(0, 6, 1, 4, 2, 3, 3, false)]
+    public void BackingOpeningWinsOnlyAtTheSharedJambInsideAContinuousSheet(double start, double end,
+        double a, double b, double c, double d, double edge, bool expected)
+    {
+        Assert.Equal(expected, PlanLayout.ContinuousFacing(start, end, a, b, c, d, edge));
+    }
+
+    [Theory]
     [InlineData(0, 0, 1)]
     [InlineData(0.5, 11, 1)]
     [InlineData(-0.5, -11, 1)]

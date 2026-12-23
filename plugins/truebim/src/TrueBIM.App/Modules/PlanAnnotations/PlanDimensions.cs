@@ -93,6 +93,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                 ReturnDepths(atCorridorEnd: true);
             }
             foreach (var draw in corridorPiers) draw();
+            if (corridorPiers.Count > 0) CrossWalls(firstPass: false, early: true);
             beforeSections?.Invoke();
             foreach (var draw in localTies) draw();
             InteriorInsulation();

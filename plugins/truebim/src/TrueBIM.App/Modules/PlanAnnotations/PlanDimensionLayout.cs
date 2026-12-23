@@ -95,7 +95,7 @@ internal static class PlanDimensionLayout
             var lane = new DimensionLane(horizontal, position, paper);
             var origin = sections?.Contains(position) == true ? position : wallAxis ?? axis;
             if (!lane.Fit(plan.Layout, stations, origin, widths, size + 1.65 * paper, wallAxis.HasValue,
-                through: wallAxis == axis, corridor: corridor)) continue;
+                through: wallAxis == axis || fixedSection, corridor: corridor)) continue;
             // The longitudinal section is shared with the doorway rows.
             // Keep their clearance when the proposed position already fits.
             if (corridor && position == axis)
@@ -108,9 +108,10 @@ internal static class PlanDimensionLayout
             {
                 var bounds = lane.Labels[i].Bounds;
                 if (plan.Layout.OverGrid(bounds))
-                    score += (crowded || widths.Count == 1 && wallAxis.HasValue && axis != wallAxis &&
+                    score += (crowded || widths.Count == 1 && wallAxis.HasValue &&
+                        (axis != wallAxis || !fixedSection && sections is { Count: > 2 }) &&
                         stations[1] - stations[0] <= widths[0] + 0.4 * paper) &&
-                        plan.Layout.OverGrid(bounds.Expand(-0.8 * paper)) ? 3 : 0.5;
+                        plan.Layout.OverGrid(bounds.Expand((!crowded && wallAxis == axis ? -0.4 : -0.8) * paper)) ? 3 : 0.5;
                 // A short dimension over a hole can block every route for
                 // its shelf. Prefer a nearby clear section when available.
                 if (wallAxis == axis && plan.Layout.BlocksOpening(lane.Labels[i].Bounds)) score += 8;
@@ -124,6 +125,9 @@ internal static class PlanDimensionLayout
             if (cost < 1) break;
         }
         if (best == null) throw new InvalidOperationException("Нет свободного ряда для всех чисел размера.");
+        if (wallAxis == axis && !corridor && widths.Count == 2 && sections != null &&
+            Math.Min(stations[1] - stations[0], stations[2] - stations[1]) <= paper)
+            best.ClearTieGrid(plan.Layout, stations);
         var normal = horizontal ? plan.View.UpDirection : plan.View.RightDirection;
         var shift = normal * (best.Axis - axis);
         if (shift.GetLength() > 1e-7)

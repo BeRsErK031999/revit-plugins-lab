@@ -386,7 +386,7 @@ internal sealed partial class PlanDimensions
 
     private readonly HashSet<ElementId> measuredWalls = [];
 
-    private void CrossWalls(bool firstPass)
+    private void CrossWalls(bool firstPass, bool early = false)
     {
         foreach (bool horizontal in new[] { true, false })
         {
@@ -403,6 +403,11 @@ internal sealed partial class PlanDimensions
                 bool atOpening = withOpenings.Contains(run.Wall.Id) ||
                     OppositeReturn(run, (run.Min + run.Max) / 2) != null;
                 if (firstPass != atOpening) continue;
+                // Reserve the two ends of a crowded recess before the
+                // opening shelves. Other walls keep the usual drawing order.
+                bool shortPier = run.Max - run.Min <= 3 * plan.Paper;
+                if (early && (run.Wall.Width > plan.Paper || !shortPier && !wallOpenings.ContainsKey(run.Wall.Id) ||
+                    !plan.Layout.NearCorridor(plan.Project(At(run.Axis, (run.Min + run.Max) / 2, horizontal))))) continue;
                 bool SolidAt(Run r, double position)
                 {
                     if (position <= r.Min + Tolerance || position >= r.Max - Tolerance) return false;
@@ -453,6 +458,19 @@ internal sealed partial class PlanDimensions
                     tied = anchor != null;
                     cross = position;
                 }
+                if (early && (best.Count != 3 || !best.Any(s => Doc.GetElement(s.Reference.ElementId) is RevitLinkInstance) ||
+                    best.Max(s => s.Value) - best.Min(s => s.Value) < 4 * plan.Paper)) continue;
+                if (early && shortPier)
+                {
+                    var target = plan.Layout.OpenSide(plan.Project(At(run.Axis, cross, horizontal)), horizontal);
+                    if (target == 0) continue;
+                    int before = plan.Issues.Count;
+                    if (Create(best, horizontal, cross + target * 5 * plan.Paper,
+                        $"Привязка простенка к КР · стена {run.Wall.Id}", cross, fixedSection: true))
+                        done.Add(run.Wall.Id);
+                    else plan.Issues.RemoveRange(before, plan.Issues.Count - before);
+                    continue;
+                }
                 if (best.Count < 2)
                 {
                     missing.Add(run.Wall.Id);
@@ -481,6 +499,7 @@ internal sealed partial class PlanDimensions
                 if (!tied) untied.Add(run.Wall.Id);
                 // The dimension is drawn in the section through the chosen walls.
                 // Keep its text clear of the wall hatching and the other direction.
+                int issueStart = plan.Issues.Count;
                 if (Create(best, horizontal, cross, $"Толщина и привязка · стена {run.Wall.Id}", cross,
                     sections: sections.Where(SectionFits).ToList()))
                 {
@@ -488,6 +507,11 @@ internal sealed partial class PlanDimensions
                     // thickness of that wall. Only retire complete pairs.
                     foreach (var pair in best.GroupBy(s => s.Reference.ElementId).Where(g => g.Count() >= 2))
                         done.Add(pair.Key);
+                    continue;
+                }
+                if (early)
+                {
+                    plan.Issues.RemoveRange(issueStart, plan.Issues.Count - issueStart);
                     continue;
                 }
                 bool SectionFits(double x) => walls.Where(w => best.Any(s => s.Reference.ElementId == w.Wall.Id))
@@ -515,6 +539,10 @@ internal sealed partial class PlanDimensions
                     // half steps, but never move into the opening.
                     var near = new[] { pier - 0.5 * plan.Paper, pier + 0.5 * plan.Paper }
                         .Where(x => SolidAt(run, x)).ToList();
+                    // A shelf can block the entire near pier. Include
+                    // solid sections on the other side of a narrow door.
+                    if (run.Wall.Width <= plan.Paper && plan.Layout.NearCorridor(plan.Project(At(run.Axis, pier, horizontal))))
+                        near.AddRange(sections);
                     if (Create([pair.Left.Station, pair.Right.Station], horizontal, pier,
                         $"Толщина у проёма · стена {run.Wall.Id}", pier, sections: near)) done.Add(run.Wall.Id);
                 }

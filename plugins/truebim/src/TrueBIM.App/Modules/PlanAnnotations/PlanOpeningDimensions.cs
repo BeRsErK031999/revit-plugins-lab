@@ -202,6 +202,22 @@ internal sealed partial class PlanDimensions
             if (clear > 1500 / 304.8 || clear < Tolerance) continue;
             var inset = run.Wall.Width / 2 + 5 * plan.Paper;
             bool sheet = PlanLayout.IsSheetFacing(run.Wall.Name, run.Wall.Width * 304.8);
+            // A short return at the end of a screen is measured from the
+            // opening itself. Keep the host face only as a checked fallback.
+            if (sheet && clear <= 2 * plan.Paper && wallOpenings.TryGetValue(id, out var holes) &&
+                datum.Reference.ElementId != id &&
+                Doc.GetElement(datum.Reference.ElementId) is Wall turn &&
+                PlanLayout.IsSheetFacing(turn.Name, turn.Width * 304.8))
+            {
+                var matching = holes.Where(o => !o.InLining &&
+                    Math.Abs((low ? o.Min : o.Max) - jamb.Value) <= Tolerance).ToList();
+                if (matching.Count == 1)
+                {
+                    OpeningRow(run, matching[0], jamb.Value, [datum], run.Axis + inset,
+                        $"Отверстие у поворота · стена {id}", jamb, keepSide: false);
+                    continue;
+                }
+            }
             if (datum.Reference.ElementId == id && clear <= 3 * plan.Paper &&
                 (!sheet || clear < max - min - Tolerance && run.Max - run.Min <= 2 * FacadeDepth))
             {

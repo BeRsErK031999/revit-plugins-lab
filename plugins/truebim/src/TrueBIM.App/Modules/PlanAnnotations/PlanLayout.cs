@@ -98,6 +98,14 @@ public sealed class PlanLayout(double paper)
     public void DoorPier(PlanPoint point, bool horizontal) => doorPiers.Add((point, horizontal));
     public void Opening(PlanBox bounds) => openings.Add(bounds);
     public bool BlocksOpening(PlanBox text) => openings.Any(text.Expand(1.5 * paper).Intersects);
+    public int OpenSide(PlanPoint point, bool horizontal)
+    {
+        var area = PlanBox.Around(point, 36 * paper, 36 * paper);
+        var sides = openings.Where(area.Intersects).Select(o => horizontal
+            ? Math.Sign((o.Bottom + o.Top) / 2 - point.Y)
+            : Math.Sign((o.Left + o.Right) / 2 - point.X)).Distinct().ToList();
+        return sides.Count == 1 ? -sides[0] : 0;
+    }
     public void Grid(PlanBox line) => grids.Add(line);
     public bool OverGrid(PlanBox box) => grids.Any(box.Intersects);
     public bool NearCorridor(PlanPoint point) =>
@@ -740,6 +748,25 @@ public sealed class PlanLayout(double paper)
         }
     }
 
+    public static bool RoomAtJunction(double outer, double low, double high, double left, double right,
+        IEnumerable<(double Low, double High)> neighbours)
+    {
+        const double tolerance = 0.5 / 304.8;
+        if (outer < low - tolerance || outer > high + tolerance || left >= right - tolerance) return false;
+        return Math.Abs(high - left) <= tolerance && neighbours.Any(o => Math.Abs(o.Low - right) <= tolerance) ||
+            Math.Abs(low - right) <= tolerance && neighbours.Any(o => Math.Abs(o.High - left) <= tolerance);
+    }
+
+    public static bool ContinuousFacing(double start, double end, double openingStart, double openingEnd,
+        double coreStart, double coreEnd, double edge)
+    {
+        const double tolerance = 0.5 / 304.8;
+        return start < edge - tolerance && end > edge + tolerance &&
+            openingStart <= coreStart + tolerance && openingEnd >= coreEnd - tolerance &&
+            (Math.Abs(openingStart - edge) <= tolerance && Math.Abs(coreStart - edge) <= tolerance ||
+             Math.Abs(openingEnd - edge) <= tolerance && Math.Abs(coreEnd - edge) <= tolerance);
+    }
+
     // A reference row can be split at a wall. Accept a complete, contiguous
     // sequence of at least three spans, never an isolated equal length.
     public static int CorridorMatch(IReadOnlyList<double> stations, IReadOnlyList<double> source,
@@ -797,6 +824,35 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
     {
         for (int i = 0; i < Lines.Count; i++) layout.Dimension(Lines[i], i == 0, i > 0 && i <= witnessCount, corridor);
         foreach (var label in Labels) layout.Reserve(label.Bounds.Expand(0.35 * paper));
+    }
+
+    // Keep an inline number between its ticks. Moving the chain at this
+    // point would take away the neighbouring shelf's only route.
+    public void ClearTieGrid(PlanLayout layout, IReadOnlyList<double> stations)
+    {
+        if (Labels.Count != 2 || stations.Count != 3 || Lines.Count != 1) return;
+        for (int i = 0; i < Labels.Count; i++)
+        {
+            var label = Labels[i];
+            if (!layout.OverGrid(label.Bounds)) continue;
+            double middle = (stations[i] + stations[i + 1]) / 2;
+            double room = (stations[i + 1] - stations[i] - label.Width) / 2 - 0.15 * paper;
+            for (double delta = 0.5 * paper; delta < room; delta += 0.5 * paper)
+            {
+                if (!TryMove(middle - delta) && !TryMove(middle + delta)) continue;
+                break;
+            }
+
+            bool TryMove(double position)
+            {
+                var moved = label with { Anchor = Point(position, axis) };
+                var box = moved.Bounds.Expand(0.2 * paper);
+                if (layout.OverGrid(moved.Bounds) || !layout.Free(box) ||
+                    layout.BlocksOpening(moved.Bounds) || box.Intersects(Labels[1 - i].Bounds)) return false;
+                Labels[i] = moved;
+                return true;
+            }
+        }
     }
 
     // Outer labels can sit beyond the last tick. Only group interior ones.

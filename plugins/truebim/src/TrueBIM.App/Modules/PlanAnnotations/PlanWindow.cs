@@ -26,7 +26,8 @@ internal sealed class PlanWindow : Window
     private readonly ComboBox corridorSource = new()
     {
         MinWidth = 210, MaxWidth = 420, IsTextSearchEnabled = true,
-        ToolTip = "На совпадающих участках брать только привязки размеров. Положение чисел и марок рассчитывается по правилам."
+        ToolTip = "При автоматическом поиске учитываются совпадающие цепочки на листах этого уровня. " +
+            "Если планы расходятся, опору определяет геометрия. Числа и марки размещаются заново."
     };
     private readonly ComboBox apartment = new() { Width = 290 };
     private readonly CheckBox entries = new()
@@ -91,6 +92,7 @@ internal sealed class PlanWindow : Window
         foreach (var p in samples) sample.Items.Add(p.Name);
         sample.SelectedIndex = 0;
         corridorSource.Items.Add("По геометрии модели");
+        corridorSource.Items.Add("Автоматически по листам уровня");
         foreach (var p in samples.Where(p => p.GenLevel?.Id == view.GenLevel.Id)) corridorSource.Items.Add(p.Name);
         corridorSource.SelectedIndex = 0;
         var clean = PlanDetails.CanTransfer(view);
@@ -175,7 +177,7 @@ internal sealed class PlanWindow : Window
         var corridorRow = TrueBimUi.CreateCommandBar(Label("Привязки в коридорах"), corridorSource);
         void UpdateCorridorRow() => corridorRow.Visibility =
             walls.IsChecked == true && selected.IsChecked != true && sample.SelectedIndex == 0 &&
-            corridorSource.Items.Count > 1 ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+            corridorSource.Items.Count > 2 ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
         sample.SelectionChanged += (_, _) => UpdateCorridorRow();
         walls.Checked += (_, _) => UpdateCorridorRow();
         walls.Unchecked += (_, _) => UpdateCorridorRow();
@@ -355,6 +357,7 @@ internal sealed class PlanWindow : Window
             return;
         }
         var transfer = copy && details.Visibility == System.Windows.Visibility.Visible && details.IsChecked == true;
+        bool corridor = !copy && source == null && selected.IsChecked != true && walls.IsChecked == true;
         Settings = new(choices, apartment.Text, selected.IsChecked == true, !copy && grids.IsChecked == true,
             !copy && walls.IsChecked == true, !copy && pick.IsChecked == true, (dimensionType.SelectedItem as Option)?.Type as DimensionType,
             first, step, source, copy, everyFloor.IsChecked == true, facade.Text.Trim(),
@@ -363,10 +366,10 @@ internal sealed class PlanWindow : Window
             choices.Any(c => c.Rule.Role == PlanRole.Door),
             mode.SelectedIndex == 1 && belowCut.IsChecked == true,
             mode.SelectedIndex == 1 && pairedSlabs.IsChecked == true,
-            !copy && source == null && selected.IsChecked != true && walls.IsChecked == true &&
-            corridorSource.SelectedIndex > 0
+            corridor && corridorSource.SelectedIndex > 1
                 ? samples.FirstOrDefault(p => p.GenLevel?.Id == plan.View.GenLevel.Id &&
-                    p.Name == (corridorSource.SelectedItem as string)) : null);
+                    p.Name == (corridorSource.SelectedItem as string)) : null,
+            corridor && corridorSource.SelectedIndex == 1);
         DialogResult = true;
     }
 }
