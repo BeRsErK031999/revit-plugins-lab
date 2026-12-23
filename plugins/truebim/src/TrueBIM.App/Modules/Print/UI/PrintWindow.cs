@@ -56,13 +56,9 @@ public sealed class PrintWindow : TrueBimWindow
     private readonly ObservableCollection<PrintCadExportSetupOption> cadExportSetupOptions = new();
     private readonly ObservableCollection<PrintPrinterOption> printerOptions = new();
     private readonly ObservableCollection<PrintSetupOption> printSetupOptions = new();
-    private readonly PrintSettingsService? printSettingsService;
     private readonly DwgExportProfileStorage dwgProfileStorage;
     private readonly PrintPresetStorage printPresetStorage;
-    private readonly PrintSettings initialSettings;
-    private readonly string collectedFileNameMask;
-    private readonly string collectedCombinedPdfFileNameMask;
-    private readonly bool hasSavedPrintSettings;
+    private readonly PrintSettings initialSettings = PrintSession.Current.Settings;
     private readonly PrintFileNameContext fileNameContext;
     private readonly DataGrid sheetGrid = new();
     private readonly TextBlock statusText = new();
@@ -213,7 +209,6 @@ public sealed class PrintWindow : TrueBimWindow
     private bool isApplyingPreset;
     private bool isBatchUpdatingSelection;
     private bool isSheetNumberSortDescending;
-    private bool reloadInitialSourcesForPreset;
     private bool isOperationRunning;
     private UIElement? operationSettingsPanel;
     private PrintOperationProgressTracker? operationProgressTracker;
@@ -224,22 +219,11 @@ public sealed class PrintWindow : TrueBimWindow
     private const string WindowTitle = "Печать и экспорт";
 
     public PrintWindow(RevitDocument document, IReadOnlyList<PrintSheetInfo> sheets, ITrueBimLogger logger)
-        : this(document, CreateSingleSource(document, sheets), printSettingsService: null, logger)
+        : this(document, CreateSingleSource(document, sheets), logger)
     {
     }
 
     public PrintWindow(RevitDocument document, IReadOnlyList<PrintSheetSource> sheetSources, ITrueBimLogger logger)
-        : this(document, sheetSources, printSettingsService: null, logger)
-    {
-    }
-
-    public PrintWindow(
-        RevitDocument document,
-        IReadOnlyList<PrintSheetSource> sheetSources,
-        PrintSettingsService? printSettingsService,
-        ITrueBimLogger logger,
-        string? collectedFileNameMask = null,
-        string? collectedCombinedPdfFileNameMask = null)
     {
         this.document = document ?? throw new ArgumentNullException(nameof(document));
         this.sheetSources = sheetSources ?? throw new ArgumentNullException(nameof(sheetSources));
@@ -267,24 +251,15 @@ public sealed class PrintWindow : TrueBimWindow
         sheetSourcesById = this.sheetSources.ToDictionary(source => source.SourceId, StringComparer.Ordinal);
         this.logger = logger ?? throw new ArgumentNullException(nameof(logger));
         revitActions = new RevitActionDispatcher("печать и экспорт", this.logger);
-        this.printSettingsService = printSettingsService;
-        hasSavedPrintSettings = printSettingsService?.SettingsFileExists == true;
-        initialSettings = printSettingsService?.Load() ?? PrintSettingsService.DefaultSettings;
-        this.collectedFileNameMask = string.IsNullOrWhiteSpace(collectedFileNameMask)
-            ? initialSettings.FileNameMask
-            : collectedFileNameMask!;
-        this.collectedCombinedPdfFileNameMask = string.IsNullOrWhiteSpace(collectedCombinedPdfFileNameMask)
-            ? initialSettings.CombinedPdfFileName
-            : collectedCombinedPdfFileNameMask!;
         IReadOnlyCollection<string> collectedSheetParameterNames = fileNameTemplateService.GetSheetParameterNames(
-            this.collectedFileNameMask,
-            this.collectedCombinedPdfFileNameMask);
+            initialSettings.FileNameMask,
+            initialSettings.CombinedPdfFileName);
         IReadOnlyCollection<string> collectedTitleBlockParameterNames = fileNameTemplateService.GetTitleBlockParameterNames(
-            this.collectedFileNameMask,
-            this.collectedCombinedPdfFileNameMask);
+            initialSettings.FileNameMask,
+            initialSettings.CombinedPdfFileName);
         IReadOnlyCollection<string> collectedProjectParameterNames = fileNameTemplateService.GetProjectParameterNames(
-            this.collectedFileNameMask,
-            this.collectedCombinedPdfFileNameMask);
+            initialSettings.FileNameMask,
+            initialSettings.CombinedPdfFileName);
         foreach (string sourceId in loadedSourceIds)
         {
             loadedSheetParameterNamesBySourceId[sourceId] = collectedSheetParameterNames.ToHashSet(StringComparer.CurrentCultureIgnoreCase);
@@ -316,7 +291,7 @@ public sealed class PrintWindow : TrueBimWindow
         LoadPrintOptions();
 
         LoadInitialDwgProfile();
-        ApplyInitialSettings();
+        ApplySettingsToInputs(initialSettings);
 
         Title = WindowTitle;
         Icon = IconFactory.CreateImage(TrueBimIcon.Print, 32);
@@ -333,15 +308,8 @@ public sealed class PrintWindow : TrueBimWindow
         ApplySharedControlStyles();
         Content = CreateContent();
 
-        InitializePrintPresets();
-        LoadSheets(reloadSources: reloadInitialSourcesForPreset);
+        LoadSheets();
         logger.Info($"{WindowTitle} window opened for '{document.Title}' with {GetAllLoadedSheets().Count} loaded sheets from {this.sheetSources.Count} sources.");
-    }
-
-    protected override void OnClosed(EventArgs e)
-    {
-        SavePrintSettings();
-        base.OnClosed(e);
     }
 
     private UIElement CreateContent()
@@ -679,7 +647,6 @@ public sealed class PrintWindow : TrueBimWindow
             Margin = new Thickness(0, 0, 8, 0)
         });
 
-        exportFolderInput.Text = GetInitialExportFolder();
         exportFolderInput.Height = 32;
         exportFolderInput.ToolTip = "Папка назначения для будущего экспорта.";
         exportFolderInput.TextChanged += (_, _) =>
@@ -1037,7 +1004,7 @@ public sealed class PrintWindow : TrueBimWindow
         }
         panel.Children.Add(new TextBlock
         {
-            Text = "Цвета, обработка и качество применяются к выбранным листам из этого окна. " +
+            Text = "После нажатия «Применить» настройки запоминаются до закрытия Revit. " +
                 "В режиме «Авто по листу» плагин выбирает формат и ориентацию. Если точного формата нет, " +
                 "лист печатается по центру ближайшей большей бумаги при 100%.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 16, 0, 16)
@@ -1056,12 +1023,15 @@ public sealed class PrintWindow : TrueBimWindow
         pdfColorModeInput.SelectedValue = color.SelectedValue;
         pdfRasterQualityInput.SelectedValue = quality.SelectedValue;
         forceRasterPdfInput.IsChecked = processing.SelectedIndex == 1;
-        SavePrintSettings();
+        RememberPrintSettings();
         UpdateExportState();
     }
 
     private void OpenExportSettings()
     {
+        // The dialog temporarily borrows the main window's controls.
+        PrintSettings previousSettings = ReadCurrentPrintSettings();
+        DwgExportProfile previousProfile = selectedDwgProfile.Clone();
         Window dialog = new()
         {
             Title = "Настройки экспорта и имён файлов", Owner = this,
@@ -1084,14 +1054,24 @@ public sealed class PrintWindow : TrueBimWindow
                 panel.Children.Add(item.Row);
             }
             DockPanel layout = new();
-            Button done = new() { Content = "Готово", IsCancel = true,
-                HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(16), Padding = new Thickness(20, 6, 20, 6) };
-            DockPanel.SetDock(done, Dock.Bottom);
-            layout.Children.Add(done);
+            StackPanel buttons = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(16) };
+            Button done = new() { Content = "Готово", IsDefault = true, Padding = new Thickness(20, 6, 20, 6) };
+            done.Click += (_, _) => dialog.DialogResult = true;
+            buttons.Children.Add(done);
+            buttons.Children.Add(new Button { Content = "Отмена", IsCancel = true, Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(16, 6, 16, 6) });
+            DockPanel.SetDock(buttons, Dock.Bottom);
+            layout.Children.Add(buttons);
             layout.Children.Add(new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 MaxHeight = SystemParameters.WorkArea.Height - 140 });
             dialog.Content = layout;
-            dialog.ShowDialog();
+            if (dialog.ShowDialog() == true)
+            {
+                RememberPrintSettings();
+            }
+            else
+            {
+                ApplyExportSettings(previousSettings, previousProfile);
+            }
         }
         finally
         {
@@ -1101,7 +1081,6 @@ public sealed class PrintWindow : TrueBimWindow
                 item.Parent.Children.Insert(item.Index, item.Row);
                 item.Row.Visibility = Visibility.Collapsed;
             }
-            SavePrintSettings();
         }
     }
 
@@ -1274,10 +1253,10 @@ public sealed class PrintWindow : TrueBimWindow
 
     private void LoadInitialDwgProfile()
     {
-        DwgExportProfile? savedProfile = dwgProfileState.FindProfile(dwgProfileState.LastSelectedProfileName);
+        DwgExportProfile? savedProfile = PrintSession.Current.DwgProfile;
         if (savedProfile is not null)
         {
-            selectedDwgProfile = savedProfile.Clone();
+            selectedDwgProfile = savedProfile;
             return;
         }
 
@@ -1428,7 +1407,8 @@ public sealed class PrintWindow : TrueBimWindow
             new PrintOperationModeOption(PrintOperationMode.Printer, "Печать на принтер"),
             new PrintOperationModeOption(PrintOperationMode.Export, "Экспорт в файлы")
         };
-        operationModeInput.SelectedValue = PrintOperationMode.Printer;
+        operationModeInput.SelectedValue = PrintSession.Current.Mode;
+        driverPdfInput.IsChecked = PrintSession.Current.DriverPdf;
 
         printerOptions.Clear();
         try
@@ -1454,11 +1434,7 @@ public sealed class PrintWindow : TrueBimWindow
             logger.Warning($"Could not read the current Revit printer: {exception.Message}");
         }
 
-        printerInput.SelectedItem = printerOptions.FirstOrDefault(option => string.Equals(
-                option.Name,
-                currentPrinterName,
-                StringComparison.CurrentCultureIgnoreCase))
-            ?? printerOptions.FirstOrDefault();
+        printerInput.SelectedItem = PrintSession.Current.ResolvePrinter(printerOptions, currentPrinterName);
 
         printSetupOptions.Clear();
         printSetupOptions.Add(PrintSetupOption.Automatic);
@@ -1476,7 +1452,7 @@ public sealed class PrintWindow : TrueBimWindow
         }
 
         printSetupInput.ItemsSource = printSetupOptions;
-        printSetupInput.SelectedItem = printSetupOptions.FirstOrDefault();
+        printSetupInput.SelectedItem = PrintSession.Current.ResolveSetup(printSetupOptions);
     }
 
     private void LoadSourceFilterOptions()
@@ -2190,6 +2166,11 @@ public sealed class PrintWindow : TrueBimWindow
                 $"{source.SourceName}, лист {failure.Item.SheetNumber}: {failure.Message}"));
         }
 
+        if (printedSheetCount > 0)
+        {
+            RememberPrintSettings();
+        }
+
         string paperMessage = substitutions.Count > 0
             ? $"\n\nНа большей бумаге при 100%: {substitutions.Count}\n" + string.Join("\n", substitutions.Take(5))
             : string.Empty;
@@ -2219,7 +2200,6 @@ public sealed class PrintWindow : TrueBimWindow
 
     private void StartExportInRevitContext()
     {
-        SavePrintSettings();
         List<PrintSheetRow> selectedRows = sheetRows
             .Where(row => row.IsSelected && row.CanBePrinted)
             .ToList();
@@ -2429,6 +2409,11 @@ public sealed class PrintWindow : TrueBimWindow
             row.ExportStatus = rowStatuses.TryGetValue(row, out List<string>? statuses)
                 ? string.Join(", ", statuses)
                 : string.Empty;
+        }
+
+        if (exportedFiles.Count > 0)
+        {
+            RememberPrintSettings();
         }
 
         PrintExportSummary summary = PrintExportSummaryBuilder.Build(
@@ -2839,17 +2824,6 @@ public sealed class PrintWindow : TrueBimWindow
 
     private string GetInitialExportFolder()
     {
-        string? savedExportFolder = initialSettings.ExportFolder;
-        if (!string.IsNullOrWhiteSpace(savedExportFolder))
-        {
-            return savedExportFolder!;
-        }
-
-        if (!hasSavedPrintSettings && !string.IsNullOrWhiteSpace(dwgProfileState.LastFolder))
-        {
-            return dwgProfileState.LastFolder!;
-        }
-
         try
         {
             if (!string.IsNullOrWhiteSpace(document.PathName))
@@ -2868,28 +2842,15 @@ public sealed class PrintWindow : TrueBimWindow
         return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
     }
 
-    private void ApplyInitialSettings()
+    private void RememberPrintSettings()
     {
-        PrintSettings settings = PrintSettingsService.Normalize(initialSettings);
-        if (!hasSavedPrintSettings)
-        {
-            settings = settings with
-            {
-                FileNameMask = !string.IsNullOrWhiteSpace(dwgProfileState.LastNameMask)
-                    ? dwgProfileState.LastNameMask!
-                    : settings.FileNameMask,
-                CombinedPdfFileName = PrintFileNameTemplateService.DefaultCombinedTemplate
-            };
-        }
-
-        ApplySettingsToInputs(settings);
-    }
-
-    private void SavePrintSettings()
-    {
-        printSettingsService?.Save(ReadCurrentPrintSettings());
-        if (GetSelectedOperationMode() == PrintOperationMode.Export) SaveDwgProfileState();
-        SavePrintPresetSelection();
+        PrintSession.Current.Remember(
+            ReadCurrentPrintSettings(),
+            GetSelectedOperationMode(),
+            GetSelectedPrinter()?.Name,
+            printSetupInput.SelectedItem as PrintSetupOption ?? PrintSetupOption.Automatic,
+            driverPdfInput.IsChecked == true,
+            GetCurrentDwgProfileForExport());
     }
 
     private PrintSettings ReadCurrentPrintSettings()
@@ -2935,45 +2896,6 @@ public sealed class PrintWindow : TrueBimWindow
         dxfSetupInput.SelectedItem = FindCadSetupOption(settings.DxfSetupName) ?? cadExportSetupOptions.FirstOrDefault();
     }
 
-    private void SaveDwgProfileState()
-    {
-        DwgExportProfile currentProfile = GetCurrentDwgProfileForExport();
-        if (currentProfile.IsUserProfile)
-        {
-            dwgProfileState.UpsertProfile(currentProfile);
-        }
-
-        dwgProfileState.LastSelectedProfileName = currentProfile.ProfileName;
-        dwgProfileState.LastFolder = exportFolderInput.Text;
-        dwgProfileState.LastNameMask = fileNameMaskInput.Text;
-        dwgProfileState.LastFormatSelection = GetSelectedFormatsText();
-        dwgProfileStorage.Save(dwgProfileState);
-    }
-
-    private void InitializePrintPresets()
-    {
-        if (printPresetState.Presets.Count == 0)
-        {
-            printPresetState.UpsertPreset(CaptureCurrentPrintPreset(PrintPreset.DefaultPresetName));
-            printPresetStorage.Save(printPresetState);
-        }
-
-        PrintPreset selectedPreset = printPresetState.FindPreset(printPresetState.LastSelectedPresetName)
-            ?? printPresetState.Presets[0];
-        PrintSettings selectedSettings = PrintSettingsService.Normalize(
-            selectedPreset.Settings ?? PrintSettingsService.DefaultSettings);
-        reloadInitialSourcesForPreset = !string.Equals(
-                selectedSettings.FileNameMask,
-                collectedFileNameMask,
-                StringComparison.Ordinal)
-            || !string.Equals(
-                selectedSettings.CombinedPdfFileName,
-                collectedCombinedPdfFileNameMask,
-                StringComparison.Ordinal);
-        RefreshPresetInput(selectedPreset.Name);
-        ApplyPrintPreset(selectedPreset, requestSheetReload: false);
-    }
-
     private void ApplySelectedPrintPreset()
     {
         if (isApplyingPreset || presetInput.SelectedItem is not PrintPreset preset)
@@ -2981,19 +2903,21 @@ public sealed class PrintWindow : TrueBimWindow
             return;
         }
 
-        ApplyPrintPreset(preset, requestSheetReload: true);
+        PrintPreset normalizedPreset = PrintPresetStorage.NormalizePreset(preset);
+        ApplyExportSettings(normalizedPreset.Settings!, normalizedPreset.DwgProfile!);
+        statusText.Text = $"Пресет применен: {normalizedPreset.Name}.";
+        RememberPrintSettings();
+        RequestLoadSheets();
     }
 
-    private void ApplyPrintPreset(PrintPreset preset, bool requestSheetReload)
+    private void ApplyExportSettings(PrintSettings settings, DwgExportProfile profile)
     {
-        PrintPreset normalizedPreset = PrintPresetStorage.NormalizePreset(preset);
         isApplyingPreset = true;
         try
         {
-            selectedDwgProfile = normalizedPreset.DwgProfile!.Clone();
-            ApplySettingsToInputs(normalizedPreset.Settings!);
+            selectedDwgProfile = profile.Clone();
+            ApplySettingsToInputs(settings);
             ApplyDwgProfileToSetupInput();
-            printPresetState.LastSelectedPresetName = normalizedPreset.Name;
         }
         finally
         {
@@ -3004,15 +2928,17 @@ public sealed class PrintWindow : TrueBimWindow
         ApplyOperationModeVisibility();
         UpdatePdfOptionsState();
         UpdateFileNamePreviews();
-        statusText.Text = $"Пресет применен: {normalizedPreset.Name}.";
-        if (requestSheetReload)
-        {
-            RequestLoadSheets();
-        }
     }
 
     private void SaveCurrentPrintPreset()
     {
+        if (string.IsNullOrWhiteSpace(presetInput.Text))
+        {
+            statusText.Text = "Введите имя пресета для сохранения.";
+            presetInput.Focus();
+            return;
+        }
+
         string presetName = PrintPresetStorage.NormalizePresetName(presetInput.Text);
         PrintPreset preset = CaptureCurrentPrintPreset(presetName);
         printPresetState.UpsertPreset(preset);
@@ -3044,16 +2970,9 @@ public sealed class PrintWindow : TrueBimWindow
         }
 
         printPresetState.RemovePreset(preset.Name);
-        if (printPresetState.Presets.Count == 0)
-        {
-            printPresetState.UpsertPreset(CaptureCurrentPrintPreset(PrintPreset.DefaultPresetName));
-        }
-
-        PrintPreset nextPreset = printPresetState.Presets[0];
-        printPresetState.LastSelectedPresetName = nextPreset.Name;
         printPresetStorage.Save(printPresetState);
-        RefreshPresetInput(nextPreset.Name);
-        ApplyPrintPreset(nextPreset, requestSheetReload: true);
+        RefreshPresetInput(string.Empty);
+        statusText.Text = $"Пресет удалён: {preset.Name}.";
     }
 
     private PrintPreset CaptureCurrentPrintPreset(string presetName)
@@ -3080,18 +2999,6 @@ public sealed class PrintWindow : TrueBimWindow
         {
             isApplyingPreset = false;
         }
-    }
-
-    private void SavePrintPresetSelection()
-    {
-        PrintPreset? selectedPreset = printPresetState.FindPreset(presetInput.Text)
-            ?? presetInput.SelectedItem as PrintPreset;
-        if (selectedPreset is not null)
-        {
-            printPresetState.LastSelectedPresetName = selectedPreset.Name;
-        }
-
-        printPresetStorage.Save(printPresetState);
     }
 
     private static DataGridTextColumn CreateTextColumn(string header, string bindingPath, double width)
