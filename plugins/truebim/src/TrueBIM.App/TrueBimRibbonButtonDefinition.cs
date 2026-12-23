@@ -530,9 +530,6 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_CollapseScheduleColumns", prefix: "КР"),
                 MenuItem("TrueBIM_SystemDesignation", beginsGroup: true, prefix: IosPanelName),
                 MenuItem("TrueBIM_EngineeringParameters", prefix: IosPanelName),
-#if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
-                MenuItem("TrueBIM_LagarmaCut", beginsGroup: true, prefix: TgvPanelName),
-#endif
                 MenuItem("TrueBIM_VoltageDropCalculation", beginsGroup: true, prefix: "ЭОМ"),
                 MenuItem("TrueBIM_ElectricalSchematic", prefix: "ЭОМ")
             ])

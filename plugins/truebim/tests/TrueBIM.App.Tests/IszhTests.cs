@@ -30,8 +30,10 @@ public sealed class IszhTests
             Assert.NotEmpty(active.Buttons);
         }
         Assert.DoesNotContain(all, p => RibbonSections.Show(p.Name, RibbonSections.All));
-        Assert.True(RibbonSections.Show("ТГВ", RibbonSections.All));
-        Assert.False(RibbonSections.Show("ТГВ", "ИСЖ"));
+        foreach (var sectionName in new[] { RibbonSections.All, "АР", "КР", "ИОС", "ИСЖ", "ЭОМ", "ТГВ" })
+            Assert.Equal(sectionName == "ТГВ", RibbonSections.Show("ТГВ", sectionName));
+        Assert.DoesNotContain(panels.SelectMany(p => p.Buttons).SelectMany(b => b.Items),
+            item => item.Name.StartsWith("TrueBIM_Lagarma", StringComparison.Ordinal));
         var ids = panels.Concat(shortcuts).SelectMany(p => p.Buttons).SelectMany(b =>
             b.Items.Select(i => i.Name).Prepend(b.Name)).ToList();
         Assert.Equal(ids.Count, ids.Distinct().Count());

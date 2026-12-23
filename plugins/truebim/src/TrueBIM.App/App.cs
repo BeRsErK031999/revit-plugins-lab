@@ -40,18 +40,20 @@ public sealed class App : IExternalApplication
         RibbonItem? menu = null;
         foreach (TrueBimRibbonPanelDefinition definition in panels.Concat(shortcuts))
         {
+            RibbonPanel panel = application.CreateRibbonPanel(TabName, definition.Name);
 #if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
-            // Preserve the published mixed layout only for the complete, enabled panel.
-            // A filtered subset must never register hidden commands on the contextual tab.
-            if (definition.Name == TrueBimRibbon.LagarmaPanelName && definition.Buttons.Count == 6)
+            if (definition.Name == TrueBimRibbon.LagarmaPanelName)
             {
-                Modules.Lagarma.LagarmaRibbon.Register(application, TabName);
-                var lagarma = application.GetRibbonPanels(TabName).FirstOrDefault(p => p.Name == definition.Name);
-                if (lagarma != null) sections.Add(TrueBimRibbon.TgvPanelName, lagarma);
-                continue;
+                // In the shared add-in these buttons belong exclusively to ТГВ.
+                // Registering the standalone hook would also add them to Modify | Pipes.
+                sections.Add(TrueBimRibbon.TgvPanelName, panel);
+                if (definition.Buttons.Count == 6)
+                {
+                    Modules.Lagarma.LagarmaRibbon.AddButtons(panel);
+                    continue;
+                }
             }
 #endif
-            RibbonPanel panel = application.CreateRibbonPanel(TabName, definition.Name);
             if (definition.Name == TrueBimRibbon.IszhPanelName || shortcuts.Contains(definition))
                 sections.Add(definition.Name, panel);
             if (definition.IsStacked && definition.Buttons.Count > 1)
@@ -90,9 +92,6 @@ public sealed class App : IExternalApplication
         SelectionBoxRequest.CancelPending();
         application.ViewActivated -= OnViewActivated;
         TabLogo.Detach();
-#if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
-        Modules.Lagarma.LagarmaRibbon.Unregister(application);
-#endif
         ScheduleActiveViewTracker.Clear();
         NetFrameworkAssemblyResolver.Unregister();
 

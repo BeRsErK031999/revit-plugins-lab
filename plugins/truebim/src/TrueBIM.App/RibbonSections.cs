@@ -22,8 +22,7 @@ public static class RibbonSections
             }).ToArray(), IsStacked: true);
     }
 
-    public static bool Show(string panel, string section) =>
-        panel == section || (section == All && panel == TrueBimRibbon.TgvPanelName);
+    public static bool Show(string panel, string section) => panel == section;
 
     internal static Action Bind(ComboBox selector, Dictionary<string, RibbonPanel> panels, RibbonItem? menu)
     {
