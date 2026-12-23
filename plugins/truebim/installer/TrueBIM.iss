@@ -145,6 +145,7 @@ Name: "project"; Description: "Проектные — для отдельных 
 
 [Registry]
 Root: HKCU; Subkey: "Software\TrueBIM\Ribbon"; ValueType: string; ValueName: "CommandGroups"; ValueData: "{code:SelectedCommandGroups}"; Flags: uninsdeletevalue; Check: not WizardSilent
+Root: HKCU; Subkey: "Software\TrueBIM\Ribbon"; ValueType: string; ValueName: "ActiveSection"; ValueData: "{code:SelectedSection}"; Flags: uninsdeletevalue; Check: not WizardSilent
 
 [Files]
 #ifndef ExcludeRevit2019
@@ -299,6 +300,45 @@ Type: dirifempty; Name: "{app}"
 
 [Code]
 #include "InstallFileAccess.iss"
+
+var
+  SectionPage: TInputOptionWizardPage;
+
+procedure InitializeWizard;
+var
+  Saved: String;
+  I: Integer;
+begin
+  SectionPage := CreateInputOptionPage(wpSelectTasks, 'Раздел на вкладке TrueBIM',
+    'Выберите начальный набор команд Revit.',
+    'Раздел можно сменить в списке на вкладке TrueBIM без перезапуска. Общие инструменты остаются на месте.',
+    True, False);
+  SectionPage.Add('Все разделы');
+  SectionPage.Add('АР');
+  SectionPage.Add('КР');
+  SectionPage.Add('ИОС');
+  SectionPage.Add('ИСЖ');
+  SectionPage.Add('ЭОМ');
+  SectionPage.Add('ТГВ');
+  SectionPage.SelectedValueIndex := 0;
+  if RegQueryStringValue(HKCU, 'Software\TrueBIM\Ribbon', 'ActiveSection', Saved) then
+    for I := 0 to SectionPage.CheckListBox.Items.Count - 1 do
+      if SectionPage.CheckListBox.Items[I] = Saved then SectionPage.SelectedValueIndex := I;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID <> SectionPage.ID then exit;
+  SectionPage.CheckListBox.ItemEnabled[4] := WizardIsTaskSelected('common');
+  SectionPage.CheckListBox.ItemEnabled[6] := WizardIsTaskSelected('common') and WizardIsComponentSelected('revit2021');
+  if not SectionPage.CheckListBox.ItemEnabled[SectionPage.SelectedValueIndex] then SectionPage.SelectedValueIndex := 0;
+  SectionPage.SubCaptionLabel.Caption := 'ИСЖ — девять команд оформления и выпуска. Для ИСЖ и ТГВ включите «Общие» на предыдущем шаге. ТГВ доступен в Revit 2021.';
+end;
+
+function SelectedSection(Param: String): String;
+begin
+  Result := SectionPage.CheckListBox.Items[SectionPage.SelectedValueIndex];
+end;
 
 function SelectedCommandGroups(Param: String): String;
 begin
