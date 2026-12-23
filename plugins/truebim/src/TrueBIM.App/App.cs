@@ -32,6 +32,15 @@ public sealed class App : IExternalApplication
 
         foreach (TrueBimRibbonPanelDefinition definition in RibbonGroups.VisiblePanels())
         {
+#if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
+            // Preserve the published mixed layout only for the complete, enabled panel.
+            // A filtered subset must never register hidden commands on the contextual tab.
+            if (definition.Name == TrueBimRibbon.LagarmaPanelName && definition.Buttons.Count == 6)
+            {
+                Modules.Lagarma.LagarmaRibbon.Register(application, TabName);
+                continue;
+            }
+#endif
             RibbonPanel panel = application.CreateRibbonPanel(TabName, definition.Name);
             if (definition.IsStacked && definition.Buttons.Count > 1)
             {
@@ -63,6 +72,9 @@ public sealed class App : IExternalApplication
         SelectionBoxRequest.CancelPending();
         application.ViewActivated -= OnViewActivated;
         TabLogo.Detach();
+#if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
+        Modules.Lagarma.LagarmaRibbon.Unregister(application);
+#endif
         ScheduleActiveViewTracker.Clear();
         NetFrameworkAssemblyResolver.Unregister();
 
