@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <DefineConstants>REVIT2021_OR_GREATER</DefineConstants>
+    <DefineConstants Condition="'$(PluginOnly)' != 'true'">$(DefineConstants);LAGARMA_QA</DefineConstants>
+    <AssemblyName>Lagarma.Local2021</AssemblyName>
+    <Source>../../src/TrueBIM.App</Source>
+    <Revit>C:\Program Files\Autodesk\Revit 2021</Revit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="RevitAPI"><HintPath>$(Revit)/RevitAPI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="AdWindows"><HintPath>$(Revit)/AdWindows.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="RevitAPIUI"><HintPath>$(Revit)/RevitAPIUI.dll</HintPath><Private>false</Private></Reference>
+    <Compile Remove="CheckR11.cs" Condition="'$(PluginOnly)' == 'true'"/>
+    <Compile Include="$(Source)/Modules/Lagarma/*.cs"/>
+    <Compile Include="$(Source)/Commands/LagarmaCommand.cs"/>
+    <EmbeddedResource Include="$(Source)/Modules/Lagarma/LG_P11.csv" LogicalName="Lagarma.LG_P11.csv"/>
+    <EmbeddedResource Include="$(Source)/Modules/Lagarma/Shared.txt" LogicalName="Lagarma.Shared.txt"/>
+  </ItemGroup>
+</Project>
