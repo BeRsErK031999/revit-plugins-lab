@@ -20,6 +20,14 @@ public sealed class SlabOpeningsCommand : IExternalCommand
         {
             var floor = SlabSelection.PickFloor(ui);
             floorId = floor.Id;
+#if TRUEBIM_STRUCTURES
+            // Preserve the original editor for existing TrueBIM layouts. New floors
+            // and layouts from the interactive editor use the same ribbon command.
+            if (StructuresRuntime.Ready &&
+                SlabReinforcementService.Tagged(floor, SlabReinforcementService.OpeningSchemaId).Count == 0 &&
+                !OpeningPierFrames.HasFrames(floor))
+                return StructuresRuntime.Openings(floor, data, ref message, elements);
+#endif
             var edge = SlabSelection.PickEdge(ui, floor, "Выделите грань плиты вдоль буквенных осей для обрамления отверстий");
             var geometry = new SlabGeometry(floor, edge.Direction);
             var plan = new SlabOpeningPlan(floor, geometry);

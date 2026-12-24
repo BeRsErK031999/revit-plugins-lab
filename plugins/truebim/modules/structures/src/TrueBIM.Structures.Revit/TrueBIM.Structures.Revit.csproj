@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <LangVersion>12</LangVersion>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>TrueBIM.Structures.Revit</RootNamespace>
+    <AssemblyName>TrueBIM.Structures.Revit$(RevitYear)</AssemblyName>
+    <RevitApiPath Condition="'$(RevitApiPath)' == ''">$(RevitDir)\RevitAPI.dll</RevitApiPath>
+    <RevitApiUIPath Condition="'$(RevitApiUIPath)' == ''">$(RevitDir)\RevitAPIUI.dll</RevitApiUIPath>
+    <DefineConstants Condition="'$(TestRollback)' == 'true'">$(DefineConstants);KR_REBAR_TEST_FAULT</DefineConstants>
+    <DefineConstants Condition="'$(IntegrationProbe)' == 'true'">$(DefineConstants);KR_REBAR_INTEGRATION_PROBE</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RevitYear)' == '2022'">
+    <DefineConstants>$(DefineConstants);REVIT2022</DefineConstants>
+    <OutputPath>bin\$(Configuration)\Revit2022\</OutputPath>
+    <IntermediateOutputPath>obj\$(Configuration)\Revit2022\</IntermediateOutputPath>
+  </PropertyGroup>
+  <Target Name="ValidateRevitYear" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(RevitYear)' != '2024' And '$(RevitYear)' != '2022'" Text="Supported Revit years: 2022 and 2024." />
+    <GetAssemblyIdentity AssemblyFiles="$(RevitApiPath);$(RevitApiUIPath)">
+      <Output TaskParameter="Assemblies" ItemName="HostAssemblies" />
+    </GetAssemblyIdentity>
+    <Error Condition="$([System.Version]::Parse('%(HostAssemblies.Version)').Major) != $([MSBuild]::Subtract($(RevitYear), 2000))"
+           Text="Revit $(RevitYear) API required. Found %(HostAssemblies.Identity)." />
+  </Target>
+  <ItemGroup>
+    <Compile Remove="OpeningReview\**\*.cs" Condition="'$(RevitYear)' == '2022'" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Compile Condition="'$(IntegrationProbe)' == 'true'" Include="..\..\tests\Integration\SlabProbe.cs" Link="SlabProbe.cs" />
+    <ProjectReference Include="..\TrueBIM.Structures.Core\TrueBIM.Structures.Core.csproj" />
+    <ProjectReference Include="..\TrueBIM.Structures.Slabs\TrueBIM.Structures.Slabs.csproj" />
+    <ProjectReference Include="..\TrueBIM.Structures.UI\TrueBIM.Structures.UI.csproj" />
+    <Reference Include="RevitAPI">
+      <HintPath>$(RevitApiPath)</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="RevitAPIUI">
+      <HintPath>$(RevitApiUIPath)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

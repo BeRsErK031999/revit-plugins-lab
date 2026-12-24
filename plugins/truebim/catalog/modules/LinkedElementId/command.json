@@ -1,0 +1,11 @@
+{
+  "id": "LinkedElementId",
+  "text": "ID элемента из связи",
+  "icon": "SelectionBox",
+  "module": "BimTools/LinkedElementId",
+  "command": "LinkedElementIdCommand",
+  "guid": "5AEB14C7-4C71-40A1-9794-11F18A9C1022",
+  "revitYears": [
+    "2024"
+  ]
+}

@@ -114,33 +114,22 @@ function Resolve-InnoCompiler {
     throw "Inno Setup compiler was not found. Install Inno Setup 6 or pass -InnoCompilerPath."
 }
 
-function Build-KrRebar {
+function Build-Structures {
     param([string] $Year, [string] $ApiRoot, [string] $Destination)
-
-    # Use the same release build, tests and file selection as the standalone product.
-    $krRoot = Join-Path $repoRootPath 'plugins\KR.Rebar'
+    $source = Join-Path $trueBimRoot 'modules\structures'
+    Assert-ModuleSupportsYear -ModuleDirectory $source -Year $Year
     $oldPath = $env:PATH
     try {
         $env:PATH = (Split-Path -Parent $dotnetPath) + ';' + $oldPath
-        & (Join-Path $krRoot 'build.ps1') -RevitYear $Year -RevitDir $ApiRoot
+        & (Join-Path $source 'build.ps1') -RevitYear $Year -RevitDir $ApiRoot -Destination $Destination
     } finally { $env:PATH = $oldPath }
-    $archive = Join-Path $krRoot "artifacts\KR.Rebar-Revit$Year.zip"
-    [xml] $props = Get-Content -LiteralPath (Join-Path $krRoot 'Directory.Build.props') -Raw
-    $version = [version] "$($props.Project.PropertyGroup.Version).0"
-    $files = @('KR.Rebar.Core.dll', 'KR.Rebar.Slabs.dll', 'KR.Rebar.UI.dll', "KR.Rebar.Revit$Year.dll", 'KR.Rebar.Pdf.exe')
-    New-Item -ItemType Directory -Path $Destination -Force | Out-Null
-    $zip = [IO.Compression.ZipFile]::OpenRead($archive)
-    try {
-        foreach ($name in $files) {
-            $path = Join-Path $Destination $name
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry("payload/$name"), $path)
-            $identity = [Reflection.AssemblyName]::GetAssemblyName($path)
-            if ($identity.Version -ne $version -or $identity.Name -ne [IO.Path]::GetFileNameWithoutExtension($name)) {
-                throw "Unexpected KR.Rebar binary for Revit $Year at '$path'."
-            }
+    foreach ($part in 'Core.dll','Slabs.dll','UI.dll',"Revit$Year.dll",'Pdf.exe') {
+        $path = Join-Path $Destination "TrueBIM.Structures.$part"
+        $identity = [Reflection.AssemblyName]::GetAssemblyName($path)
+        if ($identity.Version -ne [version]"$releaseVersion.0" -or $identity.Name -cne [IO.Path]::GetFileNameWithoutExtension($path)) {
+            throw "Unexpected Structures assembly for Revit $Year at '$path'."
         }
-        [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry('docs/third-party.md'), (Join-Path $Destination 'third-party.md'))
-    } finally { $zip.Dispose() }
+    }
 }
 
 function New-AddinManifest {
@@ -149,26 +138,10 @@ function New-AddinManifest {
         [string] $Path,
 
         [Parameter(Mandatory = $true)]
-        [string] $AssemblyPath,
-
-        [string] $KrAssemblyPath
+        [string] $AssemblyPath
     )
 
     $AssemblyPath = [Security.SecurityElement]::Escape($AssemblyPath)
-    $krEntry = ''
-    if ($KrAssemblyPath) {
-        # Both Revit adapters use this namespace and the same application-owned storage.
-        $krEntry = @"
-  <AddIn Type="Application">
-    <Name>KR.Rebar</Name>
-    <Assembly>$([Security.SecurityElement]::Escape($KrAssemblyPath))</Assembly>
-    <AddInId>33A29403-6FBC-4A92-A616-BD7C48DB46AB</AddInId>
-    <FullClassName>KR.Rebar.Revit2024.App</FullClassName>
-    <VendorId>KRBR</VendorId>
-    <VendorDescription>KR.Rebar</VendorDescription>
-  </AddIn>
-"@
-    }
     $manifest = @"
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <RevitAddIns>
@@ -180,7 +153,6 @@ function New-AddinManifest {
     <VendorId>TRBM</VendorId>
     <VendorDescription>TrueBIM</VendorDescription>
   </AddIn>
-$krEntry
 </RevitAddIns>
 "@
 
@@ -219,10 +191,8 @@ function Assert-Manifest {
 
     [xml] $manifest = Get-Content -LiteralPath $Path
     $assemblyPath = [string] $manifest.SelectSingleNode('/RevitAddIns/AddIn[Name="TrueBIM"]/Assembly').InnerText
-    $kr = $manifest.SelectNodes('/RevitAddIns/AddIn[Name="KR.Rebar"]')
-    if ($kr.Count -ne [int]($Year -in '2022','2024') -or
-        ($kr.Count -and !$kr[0].Assembly.EndsWith("\$Year\Modules\KR.Rebar\KR.Rebar.Revit$Year.dll"))) {
-        throw "Unexpected KR.Rebar registration in '$Path'."
+    if ($manifest.SelectNodes('/RevitAddIns/AddIn').Count -ne 1) {
+        throw "Expected one TrueBIM registration in '$Path'."
     }
     if ([string]::IsNullOrWhiteSpace($assemblyPath)) {
         throw "Manifest '$Path' does not contain an Assembly path."
@@ -397,12 +367,10 @@ foreach ($year in $revitYears) {
 
     $manifestPath = Join-Path $distYearRoot "TrueBIM.addin"
     $defaultAssemblyPath = Join-Path (Join-Path $defaultInstallRoot $year) "TrueBIM.App.dll"
-    $krAssembly = ''
     if ($year -in '2022','2024') {
-        Build-KrRebar -Year $year -ApiRoot $revitApiRoot -Destination (Join-Path $distYearRoot 'Modules\KR.Rebar')
-        $krAssembly = Join-Path $defaultInstallRoot "$year\Modules\KR.Rebar\KR.Rebar.Revit$year.dll"
+        Build-Structures -Year $year -ApiRoot $revitApiRoot -Destination (Join-Path $distYearRoot 'Modules\Structures')
     }
-    New-AddinManifest -Path $manifestPath -AssemblyPath $defaultAssemblyPath -KrAssemblyPath $krAssembly
+    New-AddinManifest -Path $manifestPath -AssemblyPath $defaultAssemblyPath
 
     Assert-Manifest -Path $manifestPath -Year $year
     Assert-NoRevitApiPayload -Path $distYearRoot

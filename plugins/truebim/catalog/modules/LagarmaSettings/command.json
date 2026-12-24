@@ -1,0 +1,11 @@
+{
+  "id": "LagarmaSettings",
+  "text": "ЛАГАРМА · Настройки",
+  "icon": "CopyParameters",
+  "module": "Lagarma",
+  "command": "LagarmaSettingsCommand",
+  "guid": "84A30215-A955-45AD-BD11-84B20EFEBEBD",
+  "revitYears": [
+    "2021"
+  ]
+}
