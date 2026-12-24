@@ -19,7 +19,7 @@ public sealed class OpeningHistoryTests : IDisposable
     public void ReopensAll160IdsAndExportsTheFullReport()
     {
         long[] ids = Enumerable.Range(0, 160).Select(i => 10_000_000_000L + i).ToArray();
-        var original = Result(ids);
+        var original = Result(ids) with { Details = new[] { "Стык ID 40, 41. Раздел ОВ." } };
         new OpeningHistory(root).Add(original, Fail);
         var entry = Assert.Single(new OpeningHistory(root).List(Fail));
         var read = entry.Read();
@@ -32,6 +32,7 @@ public sealed class OpeningHistoryTests : IDisposable
         Assert.Equal(Encoding.UTF8.GetPreamble(), File.ReadAllBytes(path).Take(3).ToArray());
         var text = File.ReadAllText(path);
         Assert.Equal(original.Format(), text);
+        Assert.Contains("Стык ID 40, 41. Раздел ОВ.", text);
         foreach (string value in new[] { "АР", "ОВ (ID 456)", "Этаж: Первый", "Проверено 300.",
                      string.Join(", ", ids), "Трубы связи ID 123, 124", "Основа ID 789", "405" })
             Assert.Contains(value, text);

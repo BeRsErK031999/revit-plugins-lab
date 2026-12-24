@@ -161,14 +161,16 @@ public sealed class LinkedOpeningsCommand : IExternalCommand
                 !FilteredElementCollector.IsViewValidForElementIteration(Document, view.Id)))
                 throw new InvalidOperationException("Вид или этаж недоступен. Обновите списки.");
             var selected = settings.Links[settings.Link!];
-            var families = settings.Families.Where(p => p.Value.SymbolId != null || p.Value.File != null)
+            var families = settings.Families.Where(p => (p.Value.SymbolId != null || p.Value.File != null)
+                && settings.Hosts!.Contains(OpeningHosts.CategoryFor(p.Key)))
                 .ToDictionary(p => p.Key, p => p.Value);
             foreach (var choice in families.Values)
                 if (choice.File == null && Document.GetElement(choice.SymbolId!) is not FamilySymbol)
                     throw new InvalidOperationException("Тип семейства удалён. Обновите списки.");
 
             var options = new OpeningRequest(link, scope, selected.Categories.Select(RevitElementIds.Create).ToList(),
-                families, Window.Sizes!, selected.Section.Trim(), settings.Parameter.Trim());
+                families, Window.Sizes!, selected.Section.Trim(), settings.Parameter.Trim())
+            { Hosts = settings.Hosts!, Partial = settings.Partial };
             string project = Document.Title;
             string source = $"{link.GetLinkDocument().Title} (ID {link.Id})";
             string area = $"{(scope is Level ? "Этаж" : "Вид")}: {scope.Name} (ID {scope.Id})";
@@ -181,7 +183,8 @@ public sealed class LinkedOpeningsCommand : IExternalCommand
             }
             var result = new OpeningResult(DateTimeOffset.Now, project, source, area, report.Summary,
                 report.SearchTime.TotalSeconds, report.PlacementTime.TotalSeconds,
-                report.Created.Select(RevitElementIds.GetValue).ToArray(), report.Groups.ToArray(), report.Notes.ToArray());
+                report.Created.Select(RevitElementIds.GetValue).ToArray(), report.Groups.ToArray(), report.Notes.ToArray())
+                { Details = report.Details.ToArray() };
             var entry = history.Add(result, ex => logger.Error("Failed to save linked opening report.", ex));
             Window.UseLoadedFamilies(report);
             Window.Capture();
