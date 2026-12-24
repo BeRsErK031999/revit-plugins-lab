@@ -24,6 +24,9 @@ public sealed class App : IExternalApplication
     {
         NetFrameworkAssemblyResolver.Register();
         application.ViewActivated += OnViewActivated;
+#if TRUEBIM_STRUCTURES
+        StructuresRuntime.Start(application);
+#endif
 
         try
         {
@@ -40,6 +43,7 @@ public sealed class App : IExternalApplication
         var shortcuts = RibbonSections.Shortcuts(panels).ToArray();
         var sections = new Dictionary<string, RibbonPanel>();
         RibbonItem? menu = null;
+        RibbonItem? structures = null;
         foreach (TrueBimRibbonPanelDefinition definition in panels.Concat(shortcuts))
         {
             RibbonPanel panel = application.CreateRibbonPanel(TabName, definition.Name);
@@ -66,14 +70,18 @@ public sealed class App : IExternalApplication
             {
                 foreach (TrueBimRibbonButtonDefinition button in definition.Buttons)
                 {
+#if TRUEBIM_STRUCTURES
+                    if (button.Name == "TrueBIM_StructuresMenu" && !StructuresRuntime.Ready) continue;
+#endif
                     var item = panel.AddItem(CreateButtonData(button));
+                    if (button.Name == "TrueBIM_StructuresMenu") structures = item;
                     InitializeButton(item, button);
                     if (button.Name == "TrueBIM_DisciplinesMenu") menu = item;
                 }
             }
         }
 
-        syncSection = RibbonSections.Bind(selector, sections, menu);
+        syncSection = RibbonSections.Bind(selector, sections, menu, structures);
         application.Idling += OnSectionIdle;
         RegisterFamilyManagerPane(application);
         // Revit can still replace the tab headers during startup, including on the home screen.
@@ -90,6 +98,9 @@ public sealed class App : IExternalApplication
 
     public Result OnShutdown(UIControlledApplication application)
     {
+#if TRUEBIM_STRUCTURES
+        StructuresRuntime.Stop(application);
+#endif
         activity.Stop(application);
 #if REVIT2024_OR_GREATER && NET48
         Commands.SumParametersCommand.Shutdown();
@@ -212,7 +223,12 @@ public sealed class App : IExternalApplication
         PushButtonData buttonData = new(
             item.Name,
             item.Text,
+#if TRUEBIM_STRUCTURES
+            item.CommandClassName.StartsWith(StructuresRuntime.Namespace, StringComparison.Ordinal)
+                ? StructuresRuntime.Path : typeof(App).Assembly.Location,
+#else
             typeof(App).Assembly.Location,
+#endif
             item.CommandClassName);
         buttonData.Image = IconFactory.CreateImage(item.Icon, TrueBimTheme.IconSizeRibbonSmall);
         buttonData.LargeImage = IconFactory.CreateImage(item.Icon, TrueBimTheme.IconSizeRibbon);

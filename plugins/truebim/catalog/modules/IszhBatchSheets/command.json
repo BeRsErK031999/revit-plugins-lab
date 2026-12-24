@@ -1,0 +1,11 @@
+{
+  "id": "IszhBatchSheets",
+  "text": "Дубликатор листов",
+  "icon": "SheetNumbering",
+  "module": "Iszh",
+  "command": "IszhBatchSheetsCommand",
+  "guid": "0DF2DF7A-1AE5-4749-A3AE-48D68238B4CD",
+  "revitYears": [
+    "2024"
+  ]
+}

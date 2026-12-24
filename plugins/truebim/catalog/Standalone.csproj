@@ -40,6 +40,13 @@
     <PackageReference Include="System.Text.Json" Version="8.0.5" />
   </ItemGroup>
   <Import Project="modules/$(CatalogId)/Dependencies.targets" Condition="Exists('modules/$(CatalogId)/Dependencies.targets')" />
+  <Import Project="modules/Iszh.targets" Condition="'$(ModulePath)' == 'Iszh'" />
+  <ItemGroup Condition="'$(ModulePath)' == 'Lagarma'">
+    <Compile Remove="$(AppSource)/Modules/Lagarma/LagarmaRibbon.cs" />
+    <Compile Include="$(AppSource)/Commands/LagarmaCommand.cs" Condition="'$(CommandClass)' != 'LagarmaCommand'" />
+    <EmbeddedResource Include="$(AppSource)/Modules/Lagarma/LG_P11.csv" LogicalName="Lagarma.LG_P11.csv" />
+    <EmbeddedResource Include="$(AppSource)/Modules/Lagarma/Shared.txt" LogicalName="Lagarma.Shared.txt" />
+  </ItemGroup>
   <Target Name="ValidateCatalogHost" BeforeTargets="ResolveReferences">
     <Error Condition="'$(RevitYear)' != '2021' and '$(RevitYear)' != '2024'" Text="Supported catalog targets are Revit 2021 and 2024." />
   </Target>

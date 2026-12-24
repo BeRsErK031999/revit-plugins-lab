@@ -65,20 +65,20 @@ $report = foreach ($year in $Years) {
             )
             $xmlValid = $manifestPathEncodingValid
             $assemblyFound = $xmlValid -and (Test-Path -LiteralPath $assemblyPath)
-            $kr = $manifest.SelectNodes('/RevitAddIns/AddIn[Name="KR.Rebar"]')
-            $krRegistered = $kr.Count -gt 0
-            if ($krRegistered) {
-                $krDir = Join-Path $versionInstallRoot 'Modules\KR.Rebar'
-                $krValid = $year -in '2022','2024' -and $kr.Count -eq 1 -and
-                    $kr[0].Assembly -eq "$krDir\KR.Rebar.Revit$year.dll" -and
-                    $kr[0].AddInId -eq '33A29403-6FBC-4A92-A616-BD7C48DB46AB' -and
-                    $kr[0].FullClassName -ceq 'KR.Rebar.Revit2024.App'
+            $krDir = Join-Path $versionInstallRoot 'Modules\Structures'
+            $krRegistered = $manifest.SelectNodes('/RevitAddIns/AddIn').Count -ne 1
+            $krValid = !$krRegistered -and !(Test-Path -LiteralPath "$versionInstallRoot\Modules\KR.Rebar") -and
+                ((Test-Path -LiteralPath $krDir) -eq ($year -in '2022','2024'))
+            if ($krValid -and $year -in '2022','2024') {
+                $version = [Reflection.AssemblyName]::GetAssemblyName($expectedDllPath).Version
                 foreach ($name in 'Core.dll','UI.dll','Slabs.dll',"Revit$year.dll",'Pdf.exe') {
-                    if (!(Test-Path -LiteralPath "$krDir\KR.Rebar.$name" -PathType Leaf)) { $krValid = $false }
+                    $binary = [Reflection.AssemblyName]::GetAssemblyName("$krDir\TrueBIM.Structures.$name")
+                    if ($binary.Version -ne $version -or $binary.Name -cne [IO.Path]::GetFileNameWithoutExtension("TrueBIM.Structures.$name")) { $krValid = $false }
                 }
             }
         }
         catch {
+            $krValid = $false
             $errorMessage = $_.Exception.Message
         }
     }
@@ -120,8 +120,7 @@ $report = foreach ($year in $Years) {
         ManifestPathEncodingValid = $manifestPathEncodingValid
         AssemblyPath = $assemblyPath
         AssemblyFound = $assemblyFound
-        KrRebarRegisteredByTrueBim = $krRegistered
-        KrRebarRegistrationValid = if ($krRegistered) { $krValid } else { $null }
+        StructuresValid = $krValid
         Net8DepsFound = if ($year -in @("2025", "2026")) { $depsFound } else { $null }
         Net8RuntimeConfigFound = if ($year -in @("2025", "2026")) { $runtimeConfigFound } else { $null }
         IsoFieldGuideFound = $isoFieldGuideFound
