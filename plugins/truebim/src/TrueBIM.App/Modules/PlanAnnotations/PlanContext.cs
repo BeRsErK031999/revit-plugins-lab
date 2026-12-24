@@ -248,8 +248,9 @@ internal sealed class PlanContext
         if (CategoryOf(tag) == BuiltInCategory.OST_GenericModelTags && tag.HasLeader && element != null)
         {
             // On a repeat run Revit's bounds may exclude the attached part
-            // of the leader or the projecting end of the horizontal shelf.
+            // of the leader or the projecting end of the shelf.
             var half = Math.Max(2.5, tag.TagText.TrimEnd('-').Length * 0.85) * Paper;
+            PlanBox Shelf() => PlanLayout.ShelfBounds(head, half, Paper, tag.TagOrientation == TagOrientation.Vertical);
 #if REVIT2022_OR_GREATER
             if (tag.LeaderEndCondition == LeaderEndCondition.Free &&
                 Document.GetElement(tag.GetTypeId()) is FamilySymbol { Name: "(С полкой) Марка" } type &&
@@ -261,12 +262,11 @@ internal sealed class PlanContext
                     Dimensions.Any(d => d is not SpotDimension))
                 {
                     markedOpenings.Add(host);
-                    Layout.MarkedOpening(new(head.X - half, head.Y - 1.2 * Paper,
-                        head.X + half, head.Y + 4.2 * Paper));
+                    Layout.MarkedOpening(Shelf());
                 }
             }
 #endif
-            Layout.Reserve(new(head.X - half, head.Y - 1.2 * Paper, head.X + half, head.Y + 4.2 * Paper));
+            Layout.Reserve(Shelf());
 #if REVIT2022_OR_GREATER
             var reference = tag.GetTaggedReferences().FirstOrDefault(r => r.ElementId == host);
             if (reference != null && Bounds(element) is { } box)

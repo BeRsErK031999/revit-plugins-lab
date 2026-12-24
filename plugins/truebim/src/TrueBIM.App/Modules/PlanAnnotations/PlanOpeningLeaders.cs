@@ -101,6 +101,7 @@ public sealed partial class PlanLayout
 
         public readonly record struct Choice(OpeningLeader Route, PlanBox Label, PlanBox Shelf, double Cost)
         {
+            public bool Vertical { get; init; }
             public bool Conflicts(Choice other)
             {
                 var a = Route; var b = other.Route;
@@ -499,6 +500,7 @@ public sealed partial class PlanLayout
                 Fit(i, 3, checkInk: true);
             }
             Widen(marks, current);
+            SeparateLiningNumbers(marks, current);
             return current;
         }
     }

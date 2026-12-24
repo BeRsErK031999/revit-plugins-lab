@@ -104,6 +104,7 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
                 var reference = tag.GetTaggedReferences().Single();
                 var z = tag.TagHeadPosition.Z;
                 var endZ = tag.GetLeaderEnd(reference).Z;
+                if (result[i].Vertical) tag.TagOrientation = TagOrientation.Vertical;
                 tag.TagHeadPosition = plan.Point(route.Head, z);
                 tag.SetLeaderEnd(reference, plan.Point(route.End, endZ));
                 tag.SetLeaderElbow(reference, plan.Point(route.Bend, z));
@@ -117,7 +118,8 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
                 var reference = tag.GetTaggedReferences().Single();
                 bool Same(XYZ value, PlanPoint target) =>
                     value.DistanceTo(plan.Point(target, value.Z)) < 0.001 * paper;
-                if (!Same(tag.TagHeadPosition, route.Head) || !Same(tag.GetLeaderEnd(reference), route.End) ||
+                if ((result[i].Vertical && tag.TagOrientation != TagOrientation.Vertical) ||
+                    !Same(tag.TagHeadPosition, route.Head) || !Same(tag.GetLeaderEnd(reference), route.End) ||
                     !tag.HasLeaderElbow(reference) || !Same(tag.GetLeaderElbow(reference), route.Bend))
                     throw new InvalidOperationException($"Revit изменил положение полки · ID {tag.Id}.");
             }

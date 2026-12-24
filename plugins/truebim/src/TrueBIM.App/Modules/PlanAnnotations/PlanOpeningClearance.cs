@@ -21,6 +21,20 @@ public sealed partial class PlanLayout
             return Near(a, c, d) || Near(b, c, d) || Near(c, a, b) || Near(d, a, b);
         }
 
+        private bool Room(OpeningLeader r, PlanPoint far,
+            List<(PlanPoint A, PlanPoint B, double Extra)> near, double gap)
+        {
+            foreach (var edge in near)
+                if (Close(r.End, r.Bend, edge.A, edge.B, gap + edge.Extra) ||
+                    Close(r.Bend, far, edge.A, edge.B, gap + edge.Extra)) return false;
+            foreach (var g in grids)
+            {
+                var padded = g.Expand(gap - 0.07 * paper);
+                if (Crosses(r.End, r.Bend, padded) || Crosses(r.Bend, far, padded)) return false;
+            }
+            return true;
+        }
+
         // Two 0.1 mm strokes need just over 0.2 mm between centrelines
         // to retain 0.1 mm of white space after rounding on export.
         private void Widen(IReadOnlyList<OpeningNote> marks, Choice[] current)
@@ -44,15 +58,7 @@ public sealed partial class PlanLayout
                 {
                     var r = c.Route;
                     var far = r.Head.Shift(r.Head.X < r.Bend.X ? -mark.Half : mark.Half, 0);
-                    foreach (var edge in near)
-                        if (Close(r.End, r.Bend, edge.A, edge.B, gap + edge.Extra) ||
-                            Close(r.Bend, far, edge.A, edge.B, gap + edge.Extra)) return false;
-                    foreach (var g in grids)
-                    {
-                        var padded = g.Expand(gap - 0.07 * paper);
-                        if (Crosses(r.End, r.Bend, padded) || Crosses(r.Bend, far, padded)) return false;
-                    }
-                    return true;
+                    return this.Room(r, far, near, gap);
                 }
                 bool Free(Choice c) => !others.Any(j => Touch(c, current[j], gap));
                 if (Room(old) && Free(old)) return true;

@@ -6,6 +6,73 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanOpeningClearanceTests
 {
     [Theory]
+    [InlineData(0.5)]
+    [InlineData(1.0)]
+    public void StaggersNumbersBesideStackedOpeningsWithoutMovingTheirTips(double paper)
+    {
+        PlanPoint P(double x, double y) => new(x * paper, y * paper);
+        var map = new PlanLayout.OpeningMap(paper);
+        map.Grid(PlanBox.Around(default, 50 * paper, 0.14 * paper));
+        map.Grid(PlanBox.Around(P(11.4, 0), 0.14 * paper, 30 * paper));
+        OpeningNote[] pair =
+        [
+            new(PlanBox.Around(P(1, 3.46), 2 * paper, 0.325 * paper),
+                new(P(0.24, 3.58), P(1.5, 2.71), P(5, 2.71)), "22", 2 * paper),
+            new(PlanBox.Around(P(1, 4.9), 2 * paper, 2 * paper),
+                new(P(1.76, 4.14), P(3.75, 3), P(8.25, 3)), "113", 2.5 * paper)
+        ];
+
+        var result = map.Solve(pair);
+
+        Assert.All(result, c => Assert.True(!c.Vertical && map.Clear(c)));
+        Assert.False(map.Touch(result[0], result[1]));
+        Assert.True(result[0].Label.Left - result[1].Label.Right >= 0.85 * paper);
+        Assert.True(result[1].Route.Head.Y - result[0].Route.Head.Y > 1.8 * paper);
+        Assert.Equal(pair.Select(m => m.Original.End), result.Select(c => c.Route.End));
+        var repeat = pair.Select((m, i) => m with { Original = result[i].Route }).ToArray();
+        Assert.Equal(result.Select(c => c.Route), map.Solve(repeat).Select(c => c.Route));
+    }
+
+    [Theory]
+    [InlineData(1, 7.1, true)]
+    [InlineData(0.5, 7.1, true)]
+    [InlineData(1, 5.9, false)]
+    public void TurnsOnlyTheUpperNumberIfItsShelfFitsInTheReturn(double paper, double width, bool fits)
+    {
+        PlanPoint P(double x, double y) => new(x * paper, y * paper);
+        var map = new PlanLayout.OpeningMap(paper);
+        map.Grid(PlanBox.Around(P(15, 0), 40 * paper, 0.14 * paper));
+        map.Wall(new(-paper, -paper, 0, 6 * paper));
+        map.Wall(new(width * paper, 3.3 * paper, (width + 0.5) * paper, 7 * paper));
+        OpeningNote[] pair =
+        [
+            new(PlanBox.Around(P(21.85, 3.46), 1.7 * paper, 0.325 * paper),
+                new(P(21.2, 3.58), P(8.85, 0.42), P(5.35, 0.42)), "32", 2 * paper),
+            new(PlanBox.Around(P(24.6, 4.9), 2 * paper, 2 * paper),
+                new(P(23.62, 5.66), P(6.35, 0.65), P(1.85, 0.65)), "113", 2.5 * paper)
+        ];
+
+        var result = map.Solve(pair);
+
+        Assert.All(result, c => Assert.True(map.Clear(c)));
+        Assert.False(map.Touch(result[0], result[1]));
+        Assert.False(result[0].Vertical);
+        Assert.Equal(fits, result[1].Vertical);
+        if (!fits)
+        {
+            Assert.Equal(pair.Select(m => m.Original), result.Select(c => c.Route));
+            return;
+        }
+        var turned = result[1];
+        Assert.Equal(turned.Route.Bend.X, turned.Route.Head.X);
+        Assert.True(turned.Label.Right < turned.Shelf.Left);
+        Assert.True(turned.Label.Left - result[0].Label.Right >= 0.45 * paper);
+        var bounds = PlanLayout.ShelfBounds(turned.Route.Head, 3.55 * paper, paper, true);
+        Assert.True(bounds.Left < turned.Label.Left && bounds.Top > turned.Shelf.Top);
+        Assert.True(bounds.Right > turned.Shelf.Right && bounds.Bottom < turned.Shelf.Bottom);
+    }
+
+    [Theory]
     [InlineData(716.25, 100, 1050)]
     [InlineData(900, 100, 1050)]
     [InlineData(976.25, 100, 1426.25)]
