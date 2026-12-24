@@ -61,6 +61,8 @@ namespace TrueBIM.Structures.Slabs.Tests
         {
             Verify("LIRA ASP input and independent control", IsoFields.AspTests.Run);
             Verify("Spatial DXF output and elevation legends", IsoFields.IsoDxfTests.Run);
+            Verify("DXF registration, filtering, reload and data guards", IsoFields.IsoDxfSetupTests.Run);
+            Verify("Isofield revision and fast point inspection", IsoRevisionTests.Run);
             Verify("LIRA routes, palettes, demand and 3D walls", IsoFields.IsoRomanTests.Run);
             Verify("As units, registration, mesh integrity and source locking", IsoTests.Run);
             Verify("Strip projection and spacing from four As fields", IsoSteelTests.Run);

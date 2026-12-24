@@ -23,6 +23,10 @@ namespace TrueBIM.Structures.Revit.IsoFields
         private static readonly Guid StorageId = new Guid("3171d16a-9567-4367-bf78-ef78e9c81ac8");
         private const string SchemaName = "KRRebarIsoOverlayV1";
 #endif
+        // The numerical map and the DXF can coexist on the same host and plan.
+        // Never reinterpret a legacy numerical map as a drawing.
+        private static readonly Guid DxfId = new Guid("38c9a9cb-2217-4e50-a7cc-f301e441644c");
+        private const string DxfName = "TrueBimDxfPlanV1";
         private const double FeetPerMm = 1.0 / 304.8;
         private const double Tolerance = 0.01 * FeetPerMm;
 
@@ -44,6 +48,13 @@ namespace TrueBIM.Structures.Revit.IsoFields
                                      double widthMm, double heightMm, double offsetRightMm, double offsetUpMm,
                                      string field)
         {
+            return Store(floor, view, slab, png, widthMm, heightMm, offsetRightMm, offsetUpMm, field, false);
+        }
+
+        internal static string Store(Floor floor, View view, SlabSnapshot slab, byte[] png,
+                                     double widthMm, double heightMm, double offsetRightMm, double offsetUpMm,
+                                     string field, bool dxf)
+        {
             var doc = CheckTarget(floor, view);
             var current = SlabReader.Read(floor);
             if (slab == null || !SameSlab(current, slab))
@@ -55,10 +66,11 @@ namespace TrueBIM.Structures.Revit.IsoFields
             CheckPng(png);
             var bounds = new Bounds(current, view, widthMm, heightMm, offsetRightMm, offsetUpMm,
                 Size(png, 16), Size(png, 20));
-            var schema = Storage(true);
+            var schema = Storage(true, dxf);
             var old = Find(floor, view, schema);
             string digest;
             using (var sha = SHA256.Create()) digest = Convert.ToBase64String(sha.ComputeHash(png));
+            string subject = dxf ? "Изображение DXF" : "Изополе";
             if (old != null)
             {
                 CheckOwned(old, schema);
@@ -67,7 +79,7 @@ namespace TrueBIM.Structures.Revit.IsoFields
                 using (var tag = ModelStorage.Read(old, schema))
                     if (tag.Get<string>("Png") == digest && tag.Get<string>("Field") == field &&
                         bounds.Matches(old) && Visible(old, view))
-                        return "Изополе уже совпадает с предпросмотром. Изменений нет." + bounds.CropNotice;
+                        return subject + " уже совпадает с предпросмотром. Изменений нет." + bounds.CropNotice;
             }
 
             // Revit reads from a path. Open a unique file exclusively for writing,
@@ -90,10 +102,10 @@ namespace TrueBIM.Structures.Revit.IsoFields
                     if (!options.IsValid(doc))
                         throw new InvalidOperationException("Revit не смог прочитать изображение изополя.");
                     ImageInstance image = null;
-                    new AtomicUpdate("TrueBIM · КР — изополе на плане", "Разместить изополе", "Проверить привязку изополя")
+                    new AtomicUpdate(dxf ? "TrueBIM · КР — подложка DXF" : "TrueBIM · КР — изополе на плане", "Разместить подложку", "Проверить привязку")
                         .Run(doc, delegate
                         {
-                            if (old != null) DeleteOwned(doc, old);
+                            if (old != null) DeleteOwned(doc, old, schema);
                             var type = ImageType.Create(doc, options);
                             if (type == null || type.Source != ImageTypeSource.Import ||
                                 type.WidthInPixels != Size(png, 16) || type.HeightInPixels != Size(png, 20))
@@ -142,27 +154,32 @@ namespace TrueBIM.Structures.Revit.IsoFields
                     catch (UnauthorizedAccessException ex) { Log.Error("iso.temp", ex); }
                 }
             }
-            return (old == null ? "Изополе добавлено" : "Изополе обновлено") + " на плане «" + view.Name + "»." +
+            return subject + (old == null ? " добавлено" : " обновлено") + " на плане «" + view.Name + "»." +
                 bounds.CropNotice;
         }
 
         internal static string Remove(Floor floor, View view)
         {
+            return Erase(floor, view, false);
+        }
+
+        internal static string Erase(Floor floor, View view, bool dxf)
+        {
             var doc = CheckTarget(floor, view);
-            var schema = Storage(false);
+            var schema = Storage(false, dxf);
             var image = Find(floor, view, schema);
-            if (image == null) return "На этом плане нет изополя TrueBIM · КР для выбранной плиты.";
+            if (image == null) return dxf ? "Для этой плиты на плане нет подложки DXF." : "На этом плане нет изополя TrueBIM · КР для выбранной плиты.";
             CheckOwned(image, schema);
-            new AtomicUpdate("TrueBIM · КР — снять изополе", "Снять изополе", "Проверить удаление изополя")
-                .Run(doc, delegate { DeleteOwned(doc, image); }, delegate { }, delegate
+            new AtomicUpdate(dxf ? "TrueBIM · КР — снять DXF" : "TrueBIM · КР — снять изополе", "Снять подложку", "Проверить удаление")
+                .Run(doc, delegate { DeleteOwned(doc, image, schema); }, delegate { }, delegate
                 {
                     if (Find(floor, view, schema) != null)
                         throw new InvalidOperationException("Не удалось подтвердить удаление изополя.");
                 });
-            return "Изополе снято с плана «" + view.Name + "».";
+            return (dxf ? "Изображение DXF" : "Изополе") + " снято с плана «" + view.Name + "».";
         }
 
-        private static bool Supported(View view)
+        internal static bool Supported(View view)
         {
             return view is ViewPlan && !view.IsTemplate &&
                 (view.ViewType == ViewType.FloorPlan || view.ViewType == ViewType.EngineeringPlan) &&
@@ -204,7 +221,7 @@ namespace TrueBIM.Structures.Revit.IsoFields
                 return collector.WherePasses(filter).FirstElementId() == item.Id;
         }
 
-        private static bool SameSlab(SlabSnapshot a, SlabSnapshot b)
+        internal static bool SameSlab(SlabSnapshot a, SlabSnapshot b)
         {
             const double epsilon = SlabGeometry.Epsilon;
             if (a.Key != b.Key || Math.Abs(a.Length - b.Length) > epsilon || Math.Abs(a.Width - b.Width) > epsilon ||
@@ -289,21 +306,44 @@ namespace TrueBIM.Structures.Revit.IsoFields
             }
         }
 
-        private static Schema Storage(bool create)
+        private static Schema Storage(bool create, bool dxf = false)
         {
-            var schema = Schema.Lookup(StorageId);
+            var key = dxf ? DxfId : StorageId;
+            var nameOfSchema = dxf ? DxfName : SchemaName;
+            var schema = Schema.Lookup(key);
             if (schema == null && create)
             {
-                using (var builder = new SchemaBuilder(StorageId))
+                using (var builder = new SchemaBuilder(key))
                 {
-                    builder.SetSchemaName(SchemaName);
+                    builder.SetSchemaName(nameOfSchema);
                     ModelStorage.Configure(builder);
                     foreach (var name in new[] { "Host", "Plan", "Image", "Type", "Field", "Png", "Geometry", "Pixels", "Dependents" })
                         builder.AddSimpleField(name, typeof(string));
                     schema = builder.Finish();
                 }
             }
-            return ModelStorage.Resolve(schema, StorageId, SchemaName);
+            return ModelStorage.Resolve(schema, key, nameOfSchema);
+        }
+
+        internal static string DxfField(Floor floor, View view)
+        {
+            var schema = Storage(false, true);
+            var image = Find(floor, view, schema);
+            if (image == null) return null;
+            using (var tag = ModelStorage.Read(image, schema)) return tag.Get<string>("Field");
+        }
+
+        internal static IEnumerable<KeyValuePair<string,string>> DxfHosts(View view)
+        {
+            var schema = Storage(false, true);
+            if (schema == null) yield break;
+            using (var collector = new FilteredElementCollector(view.Document))
+            using (var filter = new ExtensibleStorageFilter(schema.GUID))
+            foreach (var image in collector.WherePasses(filter).OwnedByView(view.Id).OfType<ImageInstance>())
+            using (var tag = ModelStorage.Read(image, schema))
+                if (tag != null && tag.IsValid() && tag.Get<string>("Plan") == view.UniqueId &&
+                    tag.Get<string>("Image") == image.UniqueId)
+                    yield return new KeyValuePair<string,string>(tag.Get<string>("Host"), tag.Get<string>("Field"));
         }
 
         private static ImageInstance Find(Floor floor, View view, Schema schema)
@@ -351,7 +391,7 @@ namespace TrueBIM.Structures.Revit.IsoFields
                 .Select(id => doc.GetElement(id)).Where(child => child != null && !(child is ImageInstance));
         }
 
-        private static void DeleteOwned(Document doc, ImageInstance image)
+        private static void DeleteOwned(Document doc, ImageInstance image, Schema schema)
         {
             var id = image.Id;
             var type = image.GetTypeId();
@@ -363,7 +403,7 @@ namespace TrueBIM.Structures.Revit.IsoFields
             var expected = new HashSet<ElementId> { id };
             if (!shared) expected.Add(type);
             var allowed = new HashSet<ElementId>(expected);
-            using (var tag = ModelStorage.Read(image, Storage(false)))
+            using (var tag = ModelStorage.Read(image, schema))
             {
                 var original = new HashSet<string>(tag.Get<string>("Dependents").Split('|'));
                 foreach (var child in Children(image, (ImageType)doc.GetElement(type)))

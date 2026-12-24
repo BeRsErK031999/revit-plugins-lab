@@ -194,6 +194,8 @@ internal static class IsoRomanUiTests
             {
                 Click(w,button);
                 WaitFor(()=>Part<Button>(w,"Assess").IsEnabled,button);
+                Check(w.InspectAt(240,200) && Part<TextBlock>(w,"PointInfo").Text.Contains(
+                    button=="DraftDemand"?"оси предпросмотра":"оси модели"),"Point source "+button);
                 Check(Part<TextBlock>(w,"SurveyDemand").Text.Contains(button=="DraftDemand"?"Предпросмотр":"Модель"),
                     "Missing "+button);
                 Check(Part<TextBox>(w,"Pitch").Text==pitch && w.Steel==null &&

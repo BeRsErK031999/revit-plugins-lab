@@ -2,7 +2,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="clr-namespace:TrueBIM.Structures.UI"
-    Title="TrueBIM · КР   /   Проверка DXF" Width="980" Height="685" MinWidth="855" MinHeight="525"
+    Title="TrueBIM · КР   /   Подложка DXF" Width="1150" Height="790" MinWidth="885" MinHeight="525"
     WindowStartupLocation="CenterOwner" Background="#F3F6FA" FontFamily="Segoe UI" FontSize="13"
     Foreground="#182433" ShowInTaskbar="False" Language="ru-RU">
   <Window.Resources>
@@ -12,41 +12,111 @@
     <DockPanel>
       <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
         <Button DockPanel.Dock="Right" Content="Закрыть" IsCancel="True"/>
+        <Button DockPanel.Dock="Right" Name="Place" Content="Первый DXF на план" Click="SendToPlan"
+                Visibility="Collapsed" IsEnabled="False" Margin="0,0,8,0" Style="{StaticResource PrimaryButton}"/>
         <Button DockPanel.Dock="Right" Name="Second" Content="+ Второй DXF" Click="Open" Margin="0,0,6,0"/>
-        <Button DockPanel.Dock="Right" Name="First" Content="Открыть DXF" Click="Open" Margin="0,0,6,0" Style="{StaticResource PrimaryButton}"/>
-        <TextBlock Text="Сравнить геометрию DXF" FontWeight="SemiBold" FontSize="20" Foreground="{StaticResource Primary}"/>
+        <Button DockPanel.Dock="Right" Name="First" Content="Открыть DXF" Click="Open" Margin="0,0,6,0"/>
+        <TextBlock Text="Подложка DXF" FontWeight="SemiBold" FontSize="20" Foreground="{StaticResource Primary}"/>
       </DockPanel>
       <TextBlock DockPanel.Dock="Bottom" Name="Status" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
-      <Border DockPanel.Dock="Left" Width="270" Margin="0,0,8,0" Style="{StaticResource Card}" Padding="12">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <Border DockPanel.Dock="Left" Width="310" Margin="0,0,10,0" Style="{StaticResource Card}" Padding="12">
+        <ScrollViewer Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Name="Controls" IsEnabled="False">
-            <ui:HelpLabel Text="Проекция" Help="В плане видны X и Y. На фасадах горизонталь соответствует X или Y, высота соответствует Z. В 3D показаны исходные координаты без совмещения по габаритам."/>
-            <ComboBox Name="Mode" SelectedIndex="0" SelectionChanged="Changed" Margin="0,5,0,12">
-              <ComboBoxItem>План XY</ComboBoxItem><ComboBoxItem>Фасад XZ</ComboBoxItem>
-              <ComboBoxItem>Фасад YZ</ComboBoxItem><ComboBoxItem>3D</ComboBoxItem>
-            </ComboBox>
-            <CheckBox Name="A" Foreground="#0E64A8" Content="Синий · первый DXF" Checked="Changed" Unchecked="Changed" IsEnabled="False"/>
-            <TextBlock Name="InfoA" Style="{StaticResource Caption}" Margin="0,3,0,10" TextWrapping="Wrap"/>
-            <CheckBox Name="B" Foreground="#A7370A" Content="Оранжевый · второй DXF" Checked="Changed" Unchecked="Changed" IsEnabled="False"/>
-            <TextBlock Name="InfoB" Style="{StaticResource Caption}" Margin="0,3,0,10" TextWrapping="Wrap"/>
-            <CheckBox Name="C" Foreground="#008352" Content="Зелёный · текущая карта" Checked="Changed" Unchecked="Changed" IsEnabled="False"/>
-            <TextBlock Name="Reference" Style="{StaticResource Caption}" Margin="0,3,0,10" TextWrapping="Wrap"/>
-            <CheckBox Name="Crop" Content="Вписать по карте" Checked="Changed" Unchecked="Changed" Margin="0,0,0,8"
-                      IsEnabled="{Binding IsChecked,ElementName=C}"/>
+            <ui:HelpLabel Text="Источники" Help="Синий и оранжевый обозначают файлы, зелёный — контур плиты или сетку этажа. Числа O, X, Y показывают расстояние от трёх опорных точек до рёбер в пространстве."/>
+            <CheckBox Name="A" Foreground="#0E64A8" Content="Первый DXF" Margin="0,8,0,0" Checked="Changed" Unchecked="Changed" IsEnabled="False"/>
+            <TextBlock Name="InfoA" Style="{StaticResource Caption}" Margin="0,3,0,9" TextWrapping="Wrap"/>
+            <CheckBox Name="B" Foreground="#A7370A" Content="Второй DXF" Checked="Changed" Unchecked="Changed" IsEnabled="False"/>
+            <TextBlock Name="InfoB" Style="{StaticResource Caption}" Margin="0,3,0,9" TextWrapping="Wrap"/>
+            <CheckBox Name="C" Foreground="#008352" Content="Опорная карта" Checked="Changed" Unchecked="Changed" IsEnabled="False"/>
+            <TextBlock Name="Reference" Style="{StaticResource Caption}" Margin="0,3,0,9" TextWrapping="Wrap"/>
             <CheckBox Name="OnlyDifferences" Content="Только различия DXF" IsEnabled="False" Checked="Changed" Unchecked="Changed"
-                      ToolTip="Скрыть общие отрезки двух файлов, сохранив текущую карту. Совпадение проверяется в XYZ с округлением концов до 0,1 мм."/>
-            <TextBlock Name="DifferenceInfo" Style="{StaticResource Caption}" Margin="0,4,0,8" TextWrapping="Wrap"/>
-            <Button Name="SwitchContrast" Content="Светлый / тёмный фон" Click="Contrast" Margin="0,0,0,10"/>
-            <TextBlock Text="Только просмотр. Тексты, блоки, внешние ссылки и заливки игнорируются. Цвета на экране различают источники. Значения As из DXF не извлекаются." TextWrapping="Wrap" Foreground="{StaticResource Caution}"/>
+                      ToolTip="Скрыть совпадающие отрезки. Оба конца должны совпасть в XYZ с допуском 0,1 мм."/>
+            <TextBlock Name="DifferenceInfo" Style="{StaticResource Caption}" Margin="0,4,0,10" TextWrapping="Wrap"/>
+            <StackPanel Name="Settings" Visibility="Collapsed">
+              <Border Height="1" Background="{StaticResource Line}" Margin="0,2,0,10"/>
+              <ui:HelpLabel Text="Файл для настройки" Help="Для каждого DXF можно задать свой этаж, слой и привязку. На план передаётся только первый файл с выбранными фильтрами."/>
+              <DockPanel Margin="0,5,0,8">
+                <Button DockPanel.Dock="Right" Name="Reload" Content="Перечитать" Click="ReadAgain" Margin="6,0,0,0"
+                        ToolTip="Обновить этот файл с сохранением настроек привязки и фильтров"/>
+                <ComboBox Name="SourceFile" SelectionChanged="SourceChanged"><ComboBoxItem>Первый DXF</ComboBoxItem><ComboBoxItem>Второй DXF</ComboBoxItem></ComboBox>
+              </DockPanel>
+              <ui:HelpLabel Text="Отметка, мм" Help="Исходная высота горизонтальных рёбер DXF до сдвига. В режиме «Все отметки» видны и наклонные рёбра."/>
+              <ComboBox Name="FloorLevel" Margin="0,4,0,8" SelectionChanged="FilterChanged"/>
+              <ui:HelpLabel Text="Слой DXF" Help="Имя слоя из файла. Совпадающие рёбра остаются доступны на каждом из исходных слоёв."/>
+              <ComboBox Name="DrawingLayer" Margin="0,4,0,8" SelectionChanged="FilterChanged" ToolTip="{Binding SelectedItem,RelativeSource={RelativeSource Self}}"/>
+              <ui:HelpLabel Text="Направление" Help="Работает для подписей слоёв TOP_X, BOTTOM_Y, «Верх X», «Низ Y» и подобных. Содержимое слоя не используется для вычисления As."/>
+              <ComboBox Name="Direction" Margin="0,4,0,6" SelectionChanged="FilterChanged">
+                <ComboBoxItem>Все направления</ComboBoxItem>
+                <ComboBoxItem>Верх X</ComboBoxItem><ComboBoxItem>Верх Y</ComboBoxItem>
+                <ComboBoxItem>Низ X</ComboBoxItem><ComboBoxItem>Низ Y</ComboBoxItem>
+              </ComboBox>
+              <Button Content="Сбросить фильтры" Click="ClearFilter" Margin="0,0,0,9"/>
+              <Expander Name="Registration" Header="Привязать по точкам" Expanded="ExpandMarkers" Collapsed="ExpandMarkers" Margin="0,2,0,11" Foreground="{StaticResource Primary}">
+                <StackPanel Margin="0,8,0,0">
+                  <TextBlock Name="Guide" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
+                  <CheckBox Name="UseThird" Content="Проверить третью пару" Margin="0,9,0,7" Checked="PairsChanged" Unchecked="PairsChanged"/>
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <StackPanel>
+                      <TextBlock Text="Из DXF" Style="{StaticResource Caption}"/>
+                      <TextBox Name="From1" Margin="0,3,0,3" AutomationProperties.Name="DXF, точка 1"/>
+                      <TextBox Name="From2" Margin="0,0,0,3" AutomationProperties.Name="DXF, точка 2"/>
+                      <TextBox Name="From3" Visibility="Collapsed" AutomationProperties.Name="DXF, точка 3"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                      <TextBlock Name="TargetCaption" Text="На карте" Style="{StaticResource Caption}"/>
+                      <TextBox Name="To1" Margin="0,3,0,3" AutomationProperties.Name="Опора, точка 1"/>
+                      <TextBox Name="To2" Margin="0,0,0,3" AutomationProperties.Name="Опора, точка 2"/>
+                      <TextBox Name="To3" Visibility="Collapsed" AutomationProperties.Name="Опора, точка 3"/>
+                    </StackPanel>
+                  </Grid>
+                  <Button Name="Pick" Content="Указать на чертеже" Click="TogglePick" Margin="0,6,0,4"/>
+                  <UniformGrid Columns="2">
+                    <Button Name="ApplyPoints" Content="Совместить" Click="BindPoints" Padding="5,4" Style="{StaticResource PrimaryButton}" Margin="0,0,3,0"/>
+                    <Button Name="ResetPoints" Content="Сбросить" Click="ResetRegistration" Margin="3,0,0,0"/>
+                  </UniformGrid>
+                </StackPanel>
+              </Expander>
+              <TextBlock Name="TransformStatus" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,14"/>
+              <StackPanel Name="ForPlan" Visibility="Collapsed">
+                <Border Height="1" Background="{StaticResource Line}" Margin="0,2,0,10"/>
+                <ui:HelpLabel Text="На плане · первый DXF" Help="Настройки размещения относятся к первому DXF. Сравнение со вторым файлом и контур плиты на план не попадают."/>
+                <DockPanel Margin="0,6,0,0">
+                  <TextBlock DockPanel.Dock="Right" Text="{Binding Value,ElementName=Alpha,StringFormat={}{0:0}%}"/>
+                  <TextBlock Text="Непрозрачность"/>
+                </DockPanel>
+                <Slider Name="Alpha" Minimum="1" Maximum="100" Value="70" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="AlphaChanged" Margin="0,4,0,6"/>
+                <CheckBox Name="Watch" Content="Автообновление на активном плане" FontSize="12" Margin="0,6,0,6"/>
+                <CheckBox Name="Confirmed" Content="Привязка к плите проверена" Checked="Confirm" Unchecked="Confirm" Margin="0,4,0,8"/>
+              </StackPanel>
+            </StackPanel>
+            <TextBlock Text="Видны линейные контуры. Тексты, блоки и заливки пропускаются. Для сравнения As нужны численные данные." TextWrapping="Wrap" Foreground="{StaticResource Caution}"/>
           </StackPanel>
         </ScrollViewer>
       </Border>
       <Border Style="{StaticResource Card}" Padding="10">
-        <Grid Name="Canvas" Background="#F4F7FA">
-          <Image Name="Scene" Stretch="Uniform"/>
-          <TextBlock Name="Empty" Text="Откройте текстовый DXF с линейной геометрией" TextWrapping="Wrap" MaxWidth="310" TextAlignment="Center"
-            VerticalAlignment="Center" HorizontalAlignment="Center" Style="{StaticResource Caption}"/>
-        </Grid>
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Button DockPanel.Dock="Right" Name="SwitchContrast" Content="Светлый / тёмный фон" Padding="9,4" Click="Contrast"/>
+            <Button DockPanel.Dock="Right" Name="FitView" Content="Вписать" Click="Fit" Margin="0,0,6,0" Padding="9,4"/>
+            <CheckBox DockPanel.Dock="Right" Name="Crop" Content="По карте" Checked="Changed" Unchecked="Changed" VerticalAlignment="Center"
+                      ToolTip="Ограничить область просмотра габаритами опорной карты" Margin="0,0,11,0" IsEnabled="{Binding IsChecked,ElementName=C}"/>
+            <ComboBox Name="Mode" SelectedIndex="0" SelectionChanged="Changed" MaxWidth="154" HorizontalAlignment="Left">
+              <ComboBoxItem>План XY</ComboBoxItem><ComboBoxItem>Фасад XZ</ComboBoxItem>
+              <ComboBoxItem>Фасад YZ</ComboBoxItem><ComboBoxItem>3D</ComboBoxItem>
+            </ComboBox>
+          </DockPanel>
+          <TextBlock DockPanel.Dock="Bottom" Name="MouseHint" Text="Колесо — масштаб. Перетаскивание — сдвиг." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,7,0,0"/>
+          <Grid Name="Canvas" Background="#F4F7FA" ClipToBounds="True" MouseWheel="Zoom" MouseDown="Down" MouseUp="Up" MouseMove="MoveView">
+            <Grid Name="Viewport" IsHitTestVisible="False">
+              <Image Name="Prior" Stretch="Uniform"/>
+              <Image Name="Scene" Stretch="Uniform"/>
+            </Grid>
+            <Canvas Name="Markers" IsHitTestVisible="False"/>
+            <TextBlock Name="Empty" Text="Откройте текстовый DXF с линейной геометрией" TextWrapping="Wrap" MaxWidth="310" TextAlignment="Center"
+                       VerticalAlignment="Center" HorizontalAlignment="Center" Style="{StaticResource Caption}"/>
+          </Grid>
+        </DockPanel>
       </Border>
     </DockPanel>
   </Border>
