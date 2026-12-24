@@ -147,21 +147,42 @@ namespace KR.Rebar.Revit2024
             internal string Create(Document doc)
             {
                 if (!symbol.IsActive) { symbol.Activate(); doc.Regenerate(); }
-                var item = doc.Create.NewFamilyInstance(location, symbol, level, StructuralType.NonStructural);
+                // This overload uses the level as Z origin for one-level families.
+                // World() is in project coordinates, independent of the displayed elevation base.
+                var localPoint = new XYZ(location.X, location.Y, location.Z - level.ProjectElevation);
+                var item = doc.Create.NewFamilyInstance(localPoint, symbol, level, StructuralType.NonStructural);
                 if (item == null || !PinParameter(item, "KR_Count", StorageType.Integer).Set(Count) ||
                     !PinParameter(item, "KR_Position", StorageType.String).Set(Position))
                     throw new InvalidOperationException("Не удалось задать количество или марку условных связей.");
                 return item.UniqueId;
             }
 
+            // Some templates apply an instance elevation after placement. Only the new
+            // symbol may be aligned, and only along its own level's vertical axis.
+            internal bool AlignNew(FamilyInstance item)
+            {
+                if (item == null || item.Symbol.Id != symbol.Id || item.LevelId != level.Id ||
+                    item.Pinned || !(item.Location is LocationPoint)) return false;
+                var delta = location - item.GetTransform().Origin;
+                if (Math.Abs(Mm(delta.Z)) <= CheckMm ||
+                    Mm(new XYZ(delta.X, delta.Y, 0).GetLength()) > CheckMm) return false;
+                ElementTransformUtils.MoveElement(item.Document, item.Id, new XYZ(0, 0, delta.Z));
+                return true;
+            }
+
             internal string Verify(FamilyInstance item, PinIndex pins)
             {
                 string state = PinState(item, pins);
-                if (item.Symbol.Id != symbol.Id || item.LevelId != level.Id ||
-                    Mm(item.GetTransform().Origin.DistanceTo(location)) > CheckMm ||
-                    PinParameter(item, "KR_Count", StorageType.Integer).AsInteger() != Count ||
+                if (item.Symbol.Id != symbol.Id || item.LevelId != level.Id)
+                    throw new InvalidOperationException("Тип или базовый уровень KR.Pin отличается от предпросмотра.");
+                var delta = item.GetTransform().Origin - location;
+                if (Mm(delta.GetLength()) > CheckMm)
+                    throw new InvalidOperationException(string.Format(
+                        "Положение KR.Pin отличается от предпросмотра. Смещение по X, Y, Z в мм — {0:F3}, {1:F3}, {2:F3}.",
+                        Mm(delta.X), Mm(delta.Y), Mm(delta.Z)));
+                if (PinParameter(item, "KR_Count", StorageType.Integer).AsInteger() != Count ||
                     PinParameter(item, "KR_Position", StorageType.String).AsString() != Position)
-                    throw new InvalidOperationException("Семейство KR.Pin отличается от предпросмотра.");
+                    throw new InvalidOperationException("Количество или позиция KR.Pin отличается от предпросмотра.");
                 return state;
             }
         }

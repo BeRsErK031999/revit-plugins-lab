@@ -28,6 +28,10 @@ namespace KR.Rebar.Revit2024
                 host.CreateRibbonTab(TabName);
                 var bars=host.CreateRibbonPanel(TabName,"Армирование");
                 Add<SlabCommand>(bars,"Плиты","Сетки, проёмы и торцы. План и два сечения.",null);
+#if !REVIT2022
+                Add<OpeningReview.SlabOpeningsCommand>(bars,"Обрамление\nотверстий","Плита и направление буквенных осей. Обрамление отверстий и каркасы в перешейках с проверкой на плане.",
+                    "M3 9 H29 M3 22 H29 M9 3 V29 M22 3 V29 M12 12 H19 V19 H12 Z M4 6 H28 M4 25 H28 M6 4 V28 M25 4 V28");
+#endif
                 Add<IsoFields.IsoCommand>(bars,"Изополя\nЛИРА","Загрузить требуемую As из ЛИРА-САПР, наложить поле на план или подобрать сетки плиты.",
                     "M3 7 L12 4 21 7 29 4 V25 L21 28 12 25 3 28 Z M12 4 V25 M21 7 V28 M3 17 C10 6 18 28 29 14");
                 Add<Vertical.WallCommand>(bars,"Стены","Сетки, проёмы и локальное усиление стен.",

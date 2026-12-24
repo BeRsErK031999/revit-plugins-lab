@@ -74,6 +74,7 @@ namespace KR.Rebar.Slabs.Tests
             Verify("Vertical reinforcement", VerticalTests.Run);
             Verify("Wall layout and grouping", WallRevisionTests.Run);
             Verify("Cage clearances, pins and release heights", CageReviewTests.Run);
+            Verify("Opening rows, piers, spacing and anchorage", OpeningReviewTests.Run);
             Verify("Sheet numbering and output", SheetsTests.Run);
             Verify("Team exchange and statistics", TeamTests.Run);
             Verify("Reference: 100 bars, 460 m, all coordinates", Reference);

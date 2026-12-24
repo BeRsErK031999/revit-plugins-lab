@@ -81,6 +81,7 @@ try {
         'docs/vertical.md' = 'docs\vertical.md'
         'docs/area.md' = 'docs\area.md'
         'docs/isofields.md' = 'docs\isofields.md'
+        'docs/openings.md' = 'docs\openings.md'
         'examples/As-5400x3800.csv' = 'examples\As-5400x3800.csv'
         'examples/As-local-6000x4000.csv' = 'examples\As-local-6000x4000.csv'
         'examples/As-demo.asp' = 'examples\As-demo.asp'

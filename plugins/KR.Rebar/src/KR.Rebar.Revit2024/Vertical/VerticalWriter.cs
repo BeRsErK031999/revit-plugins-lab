@@ -316,6 +316,8 @@ namespace KR.Rebar.Revit2024
                 bool adjusted = false;
                 foreach (var c in pending)
                 {
+                    if (c.Schedule != null && !c.Kept.ContainsKey(c.Schedule.Key))
+                        adjusted |= c.Schedule.AlignNew(doc.GetElement(final[c][c.Schedule.Key]) as FamilyInstance);
                     // A wall used as a pylon can snap new corner bars to bends of
                     // the closed ties in this cage. Never take over another cage.
                     HashSet<string> ties = null;

@@ -31,6 +31,15 @@ namespace KR.Rebar.Revit2024
             WriteState original = delta.Original;
             WriteState current = Inspect(floor);
             if (!string.IsNullOrEmpty(current.BlockReason)) throw new InvalidOperationException(current.BlockReason);
+#if !REVIT2022
+            if (IncludesOpening(delta))
+            {
+                using (var data = RebarHostData.GetRebarHostData(floor))
+                    if (ReadOpeningBars(floor, data.GetRebarsInHost(), true).Count != 0 ||
+                        OpeningReview.OpeningPierFrames.HasFrames(floor))
+                        throw new InvalidOperationException("На плите есть отдельное обрамление. В «Плитах» оставьте режим «Нет» для всех проёмов.");
+            }
+#endif
             if (current.HostKey != original.HostKey || current.Fingerprint != original.Fingerprint ||
                 current.ShapeCatalog != original.ShapeCatalog || current.OwnedCount != original.OwnedCount)
                 throw new InvalidOperationException("Состав арматуры или формы изменились. Откройте настройки заново.");
@@ -100,6 +109,9 @@ namespace KR.Rebar.Revit2024
                     }
                     expected = Digest(records);
                     Stamp(schema, floor, snapshot.Key, Digest(delta.Paths.Keys), expected, records.Count);
+#if !REVIT2022
+                    RememberParts(floor, delta, expected);
+#endif
                 },
                 delegate
                 {

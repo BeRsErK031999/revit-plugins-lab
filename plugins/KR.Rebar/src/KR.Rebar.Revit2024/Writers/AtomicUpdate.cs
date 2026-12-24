@@ -25,6 +25,16 @@ namespace KR.Rebar.Revit2024
 
         internal void Run(Document doc, Action build, Action stamp, Action verify)
         {
+            ExecuteGroup(doc, build, stamp, verify, false);
+        }
+
+        internal void Preview(Document doc, Action build, Action stamp, Action verify)
+        {
+            ExecuteGroup(doc, build, stamp, verify, true);
+        }
+
+        private void ExecuteGroup(Document doc, Action build, Action stamp, Action verify, bool preview)
+        {
             if (IsPending) throw new InvalidOperationException("Revit завершает предыдущую операцию.");
             group = new TransactionGroup(doc, caption);
             try
@@ -34,6 +44,8 @@ namespace KR.Rebar.Revit2024
                 Execute(doc, buildTitle, build);
                 Execute(doc, stampTitle, stamp);
                 verify();
+                // CloseGroup in finally must confirm rollback before returning the preview.
+                if (preview) return;
                 commits.Start();
                 var result = group.Assimilate();
                 commits.Stop();
