@@ -76,7 +76,8 @@ internal sealed class OpeningWindow : TrueBimWindow
         foreach (var input in new[] { pipe, duct, gap, step })
             input.TextChanged += (_, _) => Status("", false);
         foreach (Slot slot in Enum.GetValues(typeof(Slot))) AddSelector(right, slot);
-        right.Children.Add(Hint("Кнопка RFA загружает семейство при создании. Если тип не выбран, такие проходы будут пропущены."));
+        right.Children.Add(Hint("RFA загружает семейство при создании. Без выбранного типа проходы будут пропущены."));
+        right.Children.Add(Hint("Если вырезы под трубы касаются или пересекаются, команда создаст одно прямоугольное отверстие с заданным зазором на сторону."));
         Field(right, "Раздел связи", section);
         parameter.IsEditable = true;
         parameter.Text = settings.Parameter;

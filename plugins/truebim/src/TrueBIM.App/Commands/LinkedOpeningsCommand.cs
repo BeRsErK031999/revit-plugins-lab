@@ -202,6 +202,7 @@ public sealed class LinkedOpeningsCommand : IExternalCommand
                 $"Создание отверстий — {report.PlacementTime.TotalSeconds:0.00} с.\n\n" +
                 (report.Created.Count == 0 ? "Нет новых отверстий. Проверьте область и выбранные категории."
                 : "ID отверстий: " + string.Join(", ", report.Created)) +
+                (report.Groups.Count == 0 ? "" : "\n\nОбщие отверстия для труб\n" + string.Join("\n", report.Groups)) +
                 (report.Notes.Count == 0 ? "" : "\n\nПропуски и замечания\n" + string.Join("\n", report.Notes))
         };
         var close = TrueBimUi.CreatePrimaryButton("Закрыть", TrueBimIcon.Check, (_, _) => window.Close());

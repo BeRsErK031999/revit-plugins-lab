@@ -25,6 +25,7 @@ internal sealed class OpeningReport
     public readonly Dictionary<Slot, FamilyChoice> Loaded = new();
     public int Passages;
     public readonly List<ElementId> Created = new();
+    public readonly List<string> Groups = new();
     public readonly List<string> Notes = new();
     public string Summary => $"Создано отверстий: {Created.Count}. Сквозных проходов: {Passages}.\n" +
         $"Проверено {Examined} из {Candidates}. Меньше порога: труб — {SmallPipes}, воздуховодов — {SmallDucts}.";
@@ -34,6 +35,9 @@ internal sealed record Passage(HostObject Host, ElementId Source, XYZ Center, XY
     Slot Slot, double WidthMm, double HeightMm)
 {
     public bool Round => Slot is Slot.WallRound or Slot.FloorRound;
-    public string Ids => $"Связь ID {Source}, основа ID {Host.Id}";
+    public PipeOutline? Pipe { get; init; }
+    public ElementId[]? GroupSources { get; init; }
+    public string Ids => GroupSources == null ? $"Связь ID {Source}, основа ID {Host.Id}"
+        : $"Трубы связи ID {string.Join(", ", GroupSources.Select(id => id.ToString()))}, основа ID {Host.Id}";
 }
 #endif
