@@ -22,7 +22,7 @@ internal static class PlanDimensionLayout
     private static double Width(Label label, double size) =>
         Math.Max(1.6, (label.Text.Length == 0 ? 4 : label.Text.Length) * 0.66 + 0.18) * size;
 
-    public static void ReserveExisting(PlanContext plan, Dimension dim, PlanLayout? destination = null)
+    public static void ReserveExisting(PlanContext plan, Dimension dim, PlanLayout? destination = null, PlanLayout? routes = null)
     {
         var target = destination ?? plan.Layout;
         try
@@ -36,6 +36,27 @@ internal static class PlanDimensionLayout
                     var size = TextSize(plan, dim);
                     foreach (var label in Read(dim))
                     {
+                        if (destination != null)
+                        {
+                            // A pipe row can run beside an existing shelf. Reserve the actual
+                            // route instead of blocking the full rectangle up to its text.
+                            double width = Width(label, size);
+                            var head = plan.Project(label.Position);
+                            target.Reserve(new PlanDimensionText(head, width, size + 1.1 * plan.Paper, horizontal)
+                                .Bounds.Expand(0.25 * plan.Paper));
+                            var centre = plan.Project(label.Origin);
+                            if (Math.Abs(horizontal ? head.Y - centre.Y : head.X - centre.X) > 0.01 * plan.Paper)
+                            {
+                                double sign = Math.Sign((label.Origin - label.Position).DotProduct(along));
+                                var elbow = plan.Project(label.Position + along * (sign * width * 0.43));
+                                target.Leader(centre, elbow);
+                                routes?.Leader(centre, elbow);
+                                routes?.Leader(elbow, plan.Project(label.Position - along * (sign * width * 0.43)));
+                            }
+                            target.Stroke(PlanBox.Span(plan.Project(label.Origin - along * (label.Length / 2)),
+                                plan.Project(label.Origin + along * (label.Length / 2))).Expand(0.18 * plan.Paper));
+                            continue;
+                        }
                         var bounds = new PlanDimensionText(plan.Project(label.Position), Width(label, size),
                             size + 1.65 * plan.Paper, horizontal).Bounds;
                         target.Reserve(bounds.Expand(0.35 * plan.Paper));

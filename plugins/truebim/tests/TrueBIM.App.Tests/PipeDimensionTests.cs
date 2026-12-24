@@ -79,4 +79,40 @@ public sealed class PipeDimensionTests
         Assert.True(point.Y < -3.8);
         Assert.Null(PipeLabelLayout.Arrange(labels, 3.6, 1, _ => false, _ => true));
     }
+
+    [Fact]
+    public void BlockedLeaderPathUsesClearSideOfTheRow()
+    {
+        PipeLabel[] labels = [new(0, 1, 5)];
+        var strip = new PlanBox(-15, -0.01, 15, 3.61);
+        var point = Assert.Single(PipeLabelLayout.Arrange(labels, 3.6, 1,
+            box => !strip.Intersects(box), _ => true, route: (_, b) => b.Y < 0)!);
+        Assert.True(point.Y < 0);
+        Assert.Null(PipeLabelLayout.Arrange(labels, 3.6, 1,
+            box => !strip.Intersects(box), _ => true, route: (_, _) => false));
+    }
+
+    [Fact]
+    public void LeaderAvoidsExistingTextBeforeMinimizingDistance()
+    {
+        PipeLabel[] labels = [new(0, 1, 5)];
+        var strip = new PlanBox(-15, -0.01, 15, 3.61);
+        var point = Assert.Single(PipeLabelLayout.Arrange(labels, 3.6, 1,
+            box => !strip.Intersects(box), _ => true, (_, end) => end.Y > 0 ? 50 : 0)!);
+        Assert.True(point.Y < 0);
+    }
+
+    [Fact]
+    public void DenseFanClearsObstaclesAndPreservesOrderWhenOnlyOneEndIsFree()
+    {
+        var labels = Enumerable.Range(0, 8).Select(i => new PipeLabel(i * 1.4, 1.4, 5)).ToArray();
+        var points = PipeLabelLayout.Arrange(labels, 3.6, -1, box => box.Left > 10, _ => true);
+        Assert.NotNull(points);
+        for (int i = 1; i < points.Length; i++)
+        {
+            Assert.True(points[i].X > 10);
+            Assert.True(points[i].Y - points[i - 1].Y > 3.6);
+        }
+    }
+
 }

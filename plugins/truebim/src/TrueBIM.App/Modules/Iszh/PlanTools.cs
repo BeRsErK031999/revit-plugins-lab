@@ -23,16 +23,22 @@ internal static class PlanTools
         var doc = ui.Document;
         var ids = ui.Selection.GetElementIds();
         var plan = new PlanContext(view, ids);
-        var selected = ids.Select(doc.GetElement).Where(PipeWitness.Supports).ToList();
+        bool Allowed(Element e) => PipeWitness.Supports(e) || e is Group || e is RevitLinkInstance link && plan.Links.Any(l => l.Id == link.Id);
+        var selected = ids.Select(doc.GetElement).Where(Allowed).ToList();
+        IList<Reference> linked = new List<Reference>();
         var axes = plan.Visible.OfType<Grid>().Where(g => g.Curve is Line).ToList();
         Grid? grid = null;
         XYZ? position = null;
         if (pipes)
         {
             if (selected.Count == 0)
-                selected = ui.Selection.PickObjects(ObjectType.Element, new Pick<Element>(PipeWitness.Supports), "Выберите трубы, фитинги, арматуру или сантехнические приборы и нажмите «Готово»")
-                    .Select(r => doc.GetElement(r.ElementId)).Where(PipeWitness.Supports).ToList();
+                selected = ui.Selection.PickObjects(ObjectType.Element, new Pick<Element>(Allowed), "Выберите элементы ВК, группы или связи с трубами и нажмите «Готово»")
+                    .Select(r => doc.GetElement(r.ElementId)).Where(Allowed).ToList();
             if (selected.Count == 0) return Result.Cancelled;
+            var links = selected.OfType<RevitLinkInstance>().ToList();
+            if (links.Count > 0)
+                linked = ui.Selection.PickObjects(ObjectType.LinkedElement, new LinkedPipeFilter(links),
+                    "Укажите трубы в выбранных связях, затем нажмите «Готово»");
             var picked = ui.Selection.PickObject(ObjectType.Element, new Pick<Grid>(e => ((Grid)e).Curve is Line), "Укажите прямую ось для привязки");
             grid = axes.FirstOrDefault(g => g.Id == picked.ElementId);
             if (grid == null) return IszhAction.Explain(title, "Выберите прямую видимую ось основной модели.");
@@ -46,7 +52,8 @@ internal static class PlanTools
             if (!PlanProgress.Run(owner, plan, () =>
             {
                 if (grid == null) Outside(plan);
-                else new PipeDimensions(plan, grid, position!).Create(selected, ChooseEnd);
+                else new PipeDimensions(plan, grid, position!).Create(selected, ChooseEnd, linked,
+                    (caption, options, many) => PipeSourceDialog.Pick(owner, caption, options, many));
             })) return false;
             ui.RefreshActiveView();
             var info = $"Уже есть: {plan.Existing}. Замечаний: {plan.Issues.Count}.";

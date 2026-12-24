@@ -39,8 +39,10 @@ internal static class PipeDimensionText
         // A tag's bounding rectangle includes its entire leader. Keep dimension
         // text and tag heads clear, but treat the surrounding space as a preference.
         var text = new PlanLayout(paper);
+        var rows = new PlanLayout(paper);
+        var routes = new PlanLayout(paper);
         foreach (var existing in plan.Dimensions.Where(d => d is not SpotDimension))
-            PlanDimensionLayout.ReserveExisting(plan, existing, text);
+            PlanDimensionLayout.ReserveExisting(plan, existing, rows, routes);
         foreach (var note in new FilteredElementCollector(plan.Document, plan.View.Id).OfClass(typeof(TextNote)))
             if (plan.Bounds(note) is { } bounds) text.Reserve(bounds);
         foreach (var room in new FilteredElementCollector(plan.Document, plan.View.Id)
@@ -95,8 +97,36 @@ internal static class PipeDimensionText
             if (location is LocationPoint p) direction += Math.Sign((start - p.Point).DotProduct(across));
         }
         var result = PipeLabelLayout.Arrange(input, size + 1.1, direction < 0 ? -1 : 1,
-            box => text.Clear(Project(box)),
-            box => pipes.Free(Project(box)) && !plan.Layout.OverGrid(Project(box)) && text.Free(Project(box)));
+            box => text.Clear(Project(box)) && rows.Free(Project(box)),
+            box => pipes.Free(Project(box)) && !plan.Layout.OverGrid(Project(box)) && text.Free(Project(box)),
+            (a, b) =>
+            {
+                var from = plan.Project(Point(a.X, a.Y));
+                var to = plan.Project(Point(b.X, b.Y));
+                if (rows.LeaderFits(from, to) && text.LeaderFits(from, to)) return 0;
+                // When a tick is already under a tag, prefer the shortest way
+                // out of its bounds rather than traversing the entire tag.
+                double dx = to.X - from.X, dy = to.Y - from.Y;
+                int steps = (int)Math.Ceiling(Math.Sqrt(dx * dx + dy * dy) / paper);
+                double cost = 50;
+                for (int j = 1; j <= steps; j++)
+                {
+                    var p = from.Shift(dx * j / steps, dy * j / steps);
+                    var sample = PlanBox.Around(p, 0.1 * paper, 0.1 * paper);
+                    if (!text.Clear(sample)) cost += 6;
+                    if (!rows.Clear(sample)) cost += 12;
+                }
+                return cost;
+            },
+            (a, b) =>
+            {
+                var from = plan.Project(Point(a.X, a.Y));
+                var to = plan.Project(Point(b.X, b.Y));
+                return routes.LeaderFits(from, to) && routes.LeaderFits(from, to.Shift(along.DotProduct(plan.View.RightDirection) * 0.35 * paper,
+                    along.DotProduct(plan.View.UpDirection) * 0.35 * paper)) &&
+                    routes.LeaderFits(from, to.Shift(-along.DotProduct(plan.View.RightDirection) * 0.35 * paper,
+                        -along.DotProduct(plan.View.UpDirection) * 0.35 * paper));
+            });
         if (result == null) throw new InvalidOperationException("Для чисел нет места. Выберите другую линию.");
         if (result.Any(p => Math.Abs(p.Y) > 0) && !dim.HasLeader) dim.HasLeader = true;
         for (int i = 0; i < labels.Count; i++)

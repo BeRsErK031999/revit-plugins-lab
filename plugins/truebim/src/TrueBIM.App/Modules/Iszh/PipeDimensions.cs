@@ -11,27 +11,19 @@ internal sealed class PipeDimensions(PlanContext plan, Grid grid, XYZ point)
     private readonly XYZ normal = plan.View.ViewDirection.CrossProduct(((Line)grid.Curve).Direction).Normalize();
     private double Station(XYZ p) => (p - origin).DotProduct(normal);
 
-    public void Create(List<Element> selection, Func<Pipe, double, double, int> chooseEnd)
+    public void Create(List<Element> selection, Func<Pipe, double, double, int> chooseEnd,
+        IList<Reference> linked, Func<string, string[], bool, int[]> choose)
     {
         var doc = plan.Document;
-        var filter = new ElementMulticategoryFilter(PipeWitness.Categories);
-        var visible = new HashSet<ElementId>(new FilteredElementCollector(doc, plan.View.Id)
-            .WherePasses(filter).WhereElementIsNotElementType().ToElementIds());
+        var sources = new PipeSources(plan, origin, normal, chooseEnd, choose);
         var anchors = new List<PipeWitness> { new(grid, 0, new Reference(grid)) };
-        foreach (var e in selection.OrderBy(e => RevitElementIds.GetValue(e.Id)))
+        var local = sources.Members(selection).GroupBy(e => e.Id).Select(g => g.First())
+            .OrderBy(e => RevitElementIds.GetValue(e.Id));
+        foreach (var witness in local.Select(sources.Local).Concat(linked.Select(sources.Linked)))
         {
+            if (witness == null) continue;
+            var e = witness.Target;
             plan.Progress?.Invoke($"Проверка привязки {e.Id}");
-            if (!visible.Contains(e.Id))
-            {
-                plan.Issues.Add($"Элемент {e.Id} не виден на плане.");
-                continue;
-            }
-            var witness = PipeWitness.Resolve(e, plan.View, origin, normal, chooseEnd);
-            if (witness == null)
-            {
-                plan.Issues.Add($"Нет подходящей привязки к центру элемента {e.Id}.");
-                continue;
-            }
             if (anchors.Any(a => !PipeDimensionRules.NeedsEnd(a.Station, witness.Station)))
             {
                 plan.Issues.Add($"Элемент {e.Id} совпадает с другой привязкой.");
@@ -43,8 +35,16 @@ internal sealed class PipeDimensions(PlanContext plan, Grid grid, XYZ point)
         anchors.Sort((a, b) => a.Station.CompareTo(b.Station));
         var stations = anchors.Select(a => a.Station).ToArray();
         if (Occupied(stations, anchors)) return;
+        var tangents = anchors.Select(a => a.Tangent).Where(t => t != 0).Distinct().ToList();
+        if (tangents.Count > 1)
+        {
+            plan.Issues.Add("Выберите касательные с одной стороны или вынесите вторую привязку в другой ряд.");
+            return;
+        }
         var start = point - normal * Station(point);
         var line = Line.CreateBound(start + normal * stations.First(), start + normal * stations.Last());
+        // Revit selects the tangent on the positive side of the dimension direction.
+        if (tangents.Contains(-1)) line = (Line)line.CreateReversed();
         IszhAction.Write(doc, "Привязки на плане", () =>
         {
             bool geometryOk = false;
@@ -57,6 +57,8 @@ internal sealed class PipeDimensions(PlanContext plan, Grid grid, XYZ point)
                 if (dimension == null) throw new InvalidOperationException("Revit не принял привязки.");
                 doc.Regenerate();
                 Validate(dimension, stations);
+                if (!dimension.AreReferencesAvailable && tangents.Count > 0)
+                    plan.Issues.Insert(0, "Касательная. Revit не подтверждает доступность всех опор. Проверьте грань или выберите ось стояка.");
                 geometryOk = true;
                 PipeDimensionText.Arrange(plan, dimension);
                 Validate(dimension, stations);
@@ -93,12 +95,14 @@ internal sealed class PipeDimensions(PlanContext plan, Grid grid, XYZ point)
         {
             if (dim is SpotDimension || dim.Curve is not Line line ||
                 Math.Abs(line.Direction.DotProduct(normal)) < 1 - 1e-8) continue;
-            var ids = dim.References.Cast<Reference>().Select(r => r.ElementId).ToList();
+            var refs = dim.References.Cast<Reference>().ToList();
+            var ids = refs.Select(r => r.ElementId).ToList();
             double gap = (point - line.Origin).DotProduct(((Line)grid.Curve).Direction);
             if (!ids.Contains(grid.Id) && Math.Abs(gap) > plan.Paper) continue;
             var measured = Stations(dim);
             if (measured.Length < 2) continue;
-            if (PipeDimensionRules.Covered(stations, measured, gap, plan.Paper, anchors.All(a => ids.Contains(a.Target.Id))))
+            if (PipeDimensionRules.Covered(stations, measured, gap, plan.Paper, anchors.All(a => refs.Any(r => r.ElementId == a.Target.Id &&
+                    (a.Target is not RevitLinkInstance || r.LinkedElementId == a.Anchor.LinkedElementId)))))
             {
                 plan.Existing++;
                 return true;

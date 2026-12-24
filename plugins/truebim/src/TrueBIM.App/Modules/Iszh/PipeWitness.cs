@@ -4,7 +4,7 @@ using TrueBIM.App.Modules.PlanAnnotations;
 
 namespace TrueBIM.App.Modules.Iszh;
 
-internal sealed record PipeWitness(Element Target, double Station, Reference Anchor)
+internal sealed record PipeWitness(Element Target, double Station, Reference Anchor, int Tangent = 0)
 {
     internal static readonly BuiltInCategory[] Categories =
     [
