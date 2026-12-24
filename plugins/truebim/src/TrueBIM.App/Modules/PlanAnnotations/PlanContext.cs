@@ -13,7 +13,9 @@ internal sealed class PlanContext
     public IReadOnlyList<Element> Visible { get; }
     public IReadOnlyList<Wall> Walls { get; }
     public IReadOnlyList<RevitLinkInstance> Links { get; }
-    public IReadOnlyList<Dimension> Dimensions { get; }
+    private readonly List<Dimension> dimensions;
+    public IReadOnlyList<Dimension> Dimensions => dimensions;
+    private readonly HashSet<ElementId> newJoints = [];
     public List<(ElementId Host, ElementId Type, PlanPoint Point)> FloorPositions { get; } = [];
     public HashSet<ElementId> Selection { get; }
     public HashSet<(ElementId Host, ElementId Type)> Tagged { get; } = [];
@@ -53,7 +55,7 @@ internal sealed class PlanContext
             (selection.Count == 0 || Selection.Contains(room.Id))).Select(room => room.Id).ToList();
         if (unresolved.Count != 0)
             Issues.Add($"Помещения без расчётной площади ({unresolved.Count}). Проверьте границы и связи. ID {string.Join(", ", unresolved)}.");
-        Dimensions = new FilteredElementCollector(Document, view.Id).OfClass(typeof(Dimension))
+        dimensions = new FilteredElementCollector(Document, view.Id).OfClass(typeof(Dimension))
             .Cast<Dimension>().ToList();
         foreach (var spot in Dimensions.OfType<SpotDimension>())
         {
@@ -208,6 +210,12 @@ internal sealed class PlanContext
             Layout.Boundary(Project(points[i - 1]), Project(points[i]));
     }
 
+    public void TrackJoint(ElementId current, Dimension? previous)
+    {
+        if (previous != null) dimensions.Remove(previous);
+        newJoints.Add(current);
+    }
+
     private IEnumerable<Element> OwnedAnnotations() =>
         new FilteredElementCollector(Document).OwnedByView(View.Id)
             .Where(e => e is IndependentTag or RoomTag or Dimension || EntryNotes.Contains(e.Id));
@@ -220,6 +228,10 @@ internal sealed class PlanContext
         Progress?.Invoke("Проверка оформления на виде");
         var added = OwnedAnnotations().Where(e => !original.Contains(e.Id)).ToList();
         var visible = new HashSet<ElementId>(new FilteredElementCollector(Document, View.Id).ToElementIds());
+        // Revit resolves the linked references only after the parent transaction commits.
+        if (!newJoints.IsSubsetOf(visible) || newJoints.Any(id =>
+            Document.GetElement(id) is not Dimension d || !d.IsValid || !d.AreReferencesAvailable))
+            throw new InvalidOperationException("Размер стыка не виден или потерял опору. Изменения отменены.");
         var hidden = added.Where(e => !visible.Contains(e.Id)).Select(e => e.Id).ToList();
         if (hidden.Count != 0)
         {

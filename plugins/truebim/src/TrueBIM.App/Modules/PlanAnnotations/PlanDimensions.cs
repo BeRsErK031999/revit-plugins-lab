@@ -359,6 +359,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                 Create(piers, horizontal, boundary + sign * FacadeOffset, $"Выступы фасада · {sample.Wall.Name}",
                     clearPiers: clearPiers))
                 return true;
+            if (horizontal && !settings.SelectionOnly && FacadeJoint(ordered, sample, boundary, sign)) return true;
             if (Create(ordered, horizontal, boundary + sign * FacadeOffset, $"Фасад · {row.First().Wall.Name}")) return true;
         }
         return false;
@@ -419,7 +420,9 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
     }
 
     private bool WriteDimension(List<Station> ordered, bool horizontal, double axis, string label,
-        double? wallAxis, bool keepSide, IReadOnlyList<double>? sections, bool corridor, bool fixedSection, bool clearPiers)
+        double? wallAxis = null, bool keepSide = false, IReadOnlyList<double>? sections = null,
+        bool corridor = false, bool fixedSection = false, bool clearPiers = false,
+        double? jointGrid = null, Dimension? replace = null)
     {
         var key = Key(ordered.Select(s => s.Reference));
         if (existing.Contains(key))
@@ -441,6 +444,8 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         }
         DimensionLane? lane = null;
         double? witnessGap = null;
+        ElementId? replacement = null;
+        if (replace != null) PlanDimensionLayout.ReserveExisting(plan, replace, release: true);
         if (!plan.TryCreate(label, () =>
         {
             var line = Line.CreateBound(At(ordered.First().Value, axis, horizontal), At(ordered.Last().Value, axis, horizontal));
@@ -482,10 +487,28 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                 Math.Abs(Along(plan.Project(dim.Origin), horizontal) - (ordered[0].Value + ordered[1].Value) / 2) > Tolerance)
                 throw new InvalidOperationException("Опорная плоскость не совпала с гранью отверстия.");
             lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis,
-                wallAxis, keepSide, sections, corridor, fixedSection, clearPiers);
+                wallAxis, keepSide, sections, corridor, fixedSection, clearPiers, jointGrid);
+            if (jointGrid != null)
+            {
+                if (Key(dim.References.Cast<Reference>()) != key)
+                    throw new InvalidOperationException("Не подтверждены опоры стыка.");
+                StampJoint(dim);
+                if (replace != null)
+                {
+                    var id = replace.Id;
+                    if (Doc.Delete(id).Any(other => other != id) || replace.IsValidObject)
+                        throw new InvalidOperationException("С размером связаны другие элементы.");
+                }
+                replacement = dim.Id;
+            }
             if (checkShelves && dim.DimensionType.get_Parameter(BuiltInParameter.DIM_WITNS_LINE_CNTRL)?.AsInteger() == 0)
                 witnessGap = dim.DimensionType.get_Parameter(BuiltInParameter.WITNS_LINE_GAP_TO_ELT)?.AsDouble() * View.Scale;
-        })) return false;
+        }))
+        {
+            if (replace != null) PlanDimensionLayout.ReserveExisting(plan, replace);
+            return false;
+        }
+        if (replacement != null) plan.TrackJoint(replacement, replace);
         lane!.Reserve(plan.Layout, corridor);
         if (witnessGap is { } gap)
             foreach (var station in ordered) OpeningExtension(station, horizontal, lane.Axis, gap);

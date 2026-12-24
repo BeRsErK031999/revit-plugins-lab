@@ -22,8 +22,18 @@ internal static class PlanDimensionLayout
     private static double Width(Label label, double size) =>
         Math.Max(1.6, (label.Text.Length == 0 ? 4 : label.Text.Length) * 0.66 + 0.18) * size;
 
-    public static void ReserveExisting(PlanContext plan, Dimension dim)
+    public static void ReserveExisting(PlanContext plan, Dimension dim, bool release = false)
     {
+        void Text(PlanBox box)
+        {
+            if (release) plan.Layout.Release(box);
+            else plan.Layout.Reserve(box);
+        }
+        void LineBox(PlanBox box)
+        {
+            if (release) plan.Layout.ReleaseDimension(box);
+            else plan.Layout.Dimension(box);
+        }
         try
         {
             if (dim.Curve is Line line)
@@ -37,12 +47,12 @@ internal static class PlanDimensionLayout
                     {
                         var bounds = new PlanDimensionText(plan.Project(label.Position), Width(label, size),
                             size + 1.65 * plan.Paper, horizontal).Bounds;
-                        plan.Layout.Reserve(bounds.Expand(0.35 * plan.Paper));
+                        Text(bounds.Expand(0.35 * plan.Paper));
                         if (Math.Abs((label.Position - label.Origin).DotProduct(
                             horizontal ? plan.View.UpDirection : plan.View.RightDirection)) > 0.01 * plan.Paper)
-                            plan.Layout.Dimension(PlanBox.Span(plan.Project(label.Origin), plan.Project(label.Position))
+                            LineBox(PlanBox.Span(plan.Project(label.Origin), plan.Project(label.Position))
                                 .Expand(0.18 * plan.Paper));
-                        plan.Layout.Dimension(PlanBox.Span(plan.Project(label.Origin - along * (label.Length / 2)),
+                        LineBox(PlanBox.Span(plan.Project(label.Origin - along * (label.Length / 2)),
                             plan.Project(label.Origin + along * (label.Length / 2))).Expand(0.18 * plan.Paper));
                     }
                     return;
@@ -54,12 +64,12 @@ internal static class PlanDimensionLayout
         {
             // Locked, radial or equality dimensions may have no adjustable text point.
         }
-        if (plan.Bounds(dim) is { } box) plan.Layout.Reserve(box);
+        if (plan.Bounds(dim) is { } box) Text(box);
     }
 
     public static DimensionLane Arrange(PlanContext plan, Dimension dim, IReadOnlyList<double> stations,
         bool horizontal, double axis, double? wallAxis, bool keepSide, IReadOnlyList<double>? sections,
-        bool corridor, bool fixedSection, bool clearPiers)
+        bool corridor, bool fixedSection, bool clearPiers, double? jointGrid)
     {
         double paper = plan.Paper;
         var size = TextSize(plan, dim);
@@ -131,13 +141,13 @@ internal static class PlanDimensionLayout
             if (cost < 1) break;
         }
         if (best == null) throw new InvalidOperationException("Нет свободного ряда для всех чисел размера.");
-        if (clearPiers)
+        if (clearPiers || jointGrid != null)
         {
             var direction = horizontal ? plan.View.UpDirection : plan.View.RightDirection;
             var grids = plan.Visible.OfType<Grid>().Select(g => g.Curve).OfType<Line>()
                 .Where(l => Math.Abs(l.Direction.DotProduct(direction)) > 0.999999)
                 .Select(l => Along(plan.Project(l.GetEndPoint(0)))).ToList();
-            best.ClearPierText(plan.Layout, stations, grids);
+            best.ClearPierText(plan.Layout, stations, grids, jointGrid);
         }
         if (wallAxis == axis && !corridor && widths.Count == 2 && sections != null &&
             Math.Min(stations[1] - stations[0], stations[2] - stations[1]) <= paper)

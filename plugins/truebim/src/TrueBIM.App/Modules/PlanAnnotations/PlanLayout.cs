@@ -39,6 +39,12 @@ public sealed partial class PlanLayout(double paper)
     private readonly List<(PlanPoint From, PlanPoint To)> leaders = [];
 
     public void Reserve(PlanBox box) => occupied.Add(box);
+    internal void Release(PlanBox box) => occupied.Remove(box);
+    internal void ReleaseDimension(PlanBox line)
+    {
+        dimensions.Remove(line);
+        lines.Remove(line);
+    }
     internal void ReserveNumber(PlanBox box)
     {
         dimensionLabels.Add(box);
@@ -112,6 +118,7 @@ public sealed partial class PlanLayout(double paper)
         return sides.Count == 1 ? -sides[0] : 0;
     }
     private readonly List<PlanBox> tagGrids = [];
+    private readonly List<PlanBox> linkedGrids = [];
     public void Grid(PlanBox line)
     {
         grids.Add(line);
@@ -123,9 +130,38 @@ public sealed partial class PlanLayout(double paper)
         bool vertical = line.Top - line.Bottom > line.Right - line.Left;
         if (grids.Any(g => g.Intersects(line) && (g.Top - g.Bottom > g.Right - g.Left) == vertical &&
             Math.Abs(vertical ? g.Left - line.Left : g.Bottom - line.Bottom) < 1e-6))
+        {
             tagGrids.Add(line);
+            linkedGrids.Add(line);
+        }
     }
     public bool OverGrid(PlanBox box) => grids.Any(box.Intersects);
+
+    public static bool JointReturn(double grid, double start, double end, double edge, double next, double depth)
+    {
+        const double tolerance = 0.5 / 304.8;
+        return start < grid - tolerance && grid < edge - tolerance && Math.Abs(end - edge) <= tolerance &&
+            edge - start < depth && next - edge > tolerance && next - edge < depth;
+    }
+
+    public static bool JointCap(double seam, double tip, double start, double end, double axis,
+        double width, double depth) =>
+        Math.Abs(end - seam) <= width / 2 && Math.Abs(axis - tip) <= width &&
+        end - start > width && seam - start < depth;
+
+    // At a section joint a coincident linked grid can end in a bubble
+    // beyond the host datum. Leave room for the number and the slash
+    // below the head. Search in half-millimetre steps towards the facade.
+    public double JointAxis(double axis, double boundary, double left, double right)
+    {
+        if (axis <= boundary) return axis;
+        var ends = linkedGrids.Where(g => g.Top - g.Bottom > g.Right - g.Left &&
+            g.Right >= left && g.Left <= right && g.Bottom < boundary)
+            .Select(g => g.Top - 0.08 * paper).ToList();
+        for (var y = axis; y >= boundary + 6 * paper; y -= 0.5 * paper)
+            if (!ends.Any(end => y > end - 6.5 * paper && y < end + 8 * paper)) return y;
+        return axis;
+    }
     public bool NearCorridor(PlanPoint point) =>
         corridors.Any(PlanBox.Around(point, 36 * paper, 36 * paper).Intersects);
     public bool Clear(PlanBox box) => !occupied.Any(box.Intersects);
@@ -1062,7 +1098,8 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
     // At a pier the grid continues through the facade dimension to the
     // outer grid chain. Centre inline text in the wider clear half. With
     // equal halves the positive side avoids the rising slash on the first tick.
-    public void ClearPierText(PlanLayout layout, IReadOnlyList<double> stations, IReadOnlyList<double> grids)
+    public void ClearPierText(PlanLayout layout, IReadOnlyList<double> stations, IReadOnlyList<double> grids,
+        double? jointGrid = null)
     {
         for (int i = 0; i < Labels.Count; i++)
         {
@@ -1074,7 +1111,13 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
             var origin = Point((start + end) / 2, axis);
             bool leader = Math.Abs(across - axis) > 0.01 * paper;
             double target;
-            if (leader)
+            if (!leader && i == 0 && jointGrid is { } joint && start > joint && along < start)
+            {
+                // Without a neighbouring face the short local dimension
+                // is outside its first tick. Keep it beyond the grid too.
+                target = joint - label.Width / 2 - 1.2 * paper;
+            }
+            else if (leader)
             {
                 // A short label on a shelf may still straddle its own witness.
                 if (along >= start && along <= end) continue;

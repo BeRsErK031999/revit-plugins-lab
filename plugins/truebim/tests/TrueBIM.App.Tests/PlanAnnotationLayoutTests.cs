@@ -6,6 +6,61 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Theory]
+    [InlineData(-20, 280, 280, 840, true)]
+    [InlineData(20, 280, 280, 840, false)]
+    [InlineData(-20, 260, 280, 840, false)]
+    [InlineData(-420, -120, -120, 840, false)]
+    [InlineData(-20, 280, 280, 2760, false)]
+    public void SectionJointRequiresACapAcrossTheGridMeetingTheShortFirstReturn(
+        double start, double end, double edge, double next, bool expected)
+    {
+        const double mm = 1 / 304.8;
+        const double grid = 50;
+        Assert.Equal(expected, PlanLayout.JointReturn(grid, grid + start * mm, grid + end * mm,
+            grid + edge * mm, grid + next * mm, 1000 * mm));
+    }
+
+    [Theory]
+    [InlineData(-470, -20, 18780, true)]
+    [InlineData(-460, -10, 18780, true)]
+    [InlineData(-885, -565, 18520, false)]
+    [InlineData(-470, -20, 18520, false)]
+    [InlineData(-470, -100, 18780, false)]
+    [InlineData(-1670, -20, 18780, false)]
+    [InlineData(-140, -20, 18780, false)]
+    public void NeighbouringCapMustMeetBothTheSeamAndTheProjectingTip(
+        double start, double end, double axis, bool expected) =>
+        Assert.Equal(expected, PlanLayout.JointCap(-20, 18675, start, end, axis, 120, 1000));
+
+    [Fact]
+    public void OnlyTheUpperJointMovesBelowCoincidentLinkedGridHeads()
+    {
+        var layout = new PlanLayout(100);
+        layout.Grid(new(-8, -5637, 8, 18807));
+        layout.GridContinuation(new(-608, -4535, -592, 20008));
+        Assert.Equal(20175, layout.JointAxis(20175, 18675, 0, 36000));
+        layout.GridContinuation(new(-8, -4535, 8, 20008));
+        Assert.Equal(19325, layout.JointAxis(20175, 18675, 0, 36000));
+        Assert.Equal(-2175, layout.JointAxis(-2175, -675, 0, 36000));
+        Assert.Equal(21275, layout.JointAxis(21275, 18675, 0, 36000));
+    }
+
+    [Theory]
+    [InlineData(280, 540, -390)]
+    [InlineData(-470, 705, 420)]
+    public void JointLabelClearsTheFirstGridAndKeepsTheNextBay(
+        double first, double width, double expected)
+    {
+        var layout = new PlanLayout(100);
+        var lane = new DimensionLane(true, -2175, 100);
+        double[] ticks = [first, 840, 2760, 4440, 6360, 7865];
+        Assert.True(lane.Fit(layout, ticks, lane.Axis, [width, 705, 705, 705, 705], 415, false));
+        lane.ClearPierText(layout, ticks, [0, 3600, 7200], jointGrid: 0);
+        Assert.Equal(new[] { expected, 1800, 4020, 5400, 6780 }, lane.Labels.Select(l => l.Anchor.X));
+        Assert.All(lane.Labels, l => Assert.Equal(lane.Axis, l.Anchor.Y));
+    }
+
+    [Theory]
     [InlineData("19", 1.0, 0.1)]
     [InlineData("103", 2.0, 1)]
     [InlineData("103", -2.0, 2)]
