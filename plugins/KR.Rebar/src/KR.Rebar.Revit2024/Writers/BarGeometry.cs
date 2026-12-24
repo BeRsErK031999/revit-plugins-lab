@@ -66,6 +66,9 @@ namespace KR.Rebar.Revit2024
             XYZ[] points = bar.Points.Select(p => World(slab, p)).ToArray();
             XYZ normal = points.Length == 2 ? XYZ.BasisZ :
                 (points[1] - points[0]).CrossProduct(points[2] - points[1]).Normalize();
+            if(points.Length==4 && (bar.Positions!=1 || !normal.IsUnitLength() ||
+                Math.Abs(normal.Z)>1e-8 || Math.Abs(Mm(normal.DotProduct(points[3]-points[0])))>CheckMm))
+                throw Mismatch(bar,"Плоскость скобы должна быть вертикальной и перпендикулярной грани.");
             if(bar.Positions>1)normal=DistributionAxis(slab,bar);
             var curves = new List<Curve>();
             try
@@ -213,7 +216,7 @@ namespace KR.Rebar.Revit2024
             finally { foreach (Curve curve in actual) curve.Dispose(); }
         }
 
-        private static bool MatchesBent(IList<Curve> actual, XYZ[] target, BarTypeSpec type)
+        private static bool MatchesBent(IList<Curve> actual, XYZ[] target, BarTypeSpec type, bool inclined = false)
         {
             if ((target.Length != 3 && target.Length != 4) || actual.Count != 2 * target.Length - 3) return false;
             for (int i = 0; i < actual.Count; i += 2)
@@ -230,10 +233,13 @@ namespace KR.Rebar.Revit2024
                 Arc bend = actual[j] as Arc;
                 if (bend == null || Math.Abs(Mm(bend.Radius) - radius) > CheckMm) return false;
                 XYZ corner = target[i];
-                XYZ before = (target[i - 1] - corner).Normalize() * r;
-                XYZ after = (target[i + 1] - corner).Normalize() * r;
+                XYZ u = (target[i - 1] - corner).Normalize(), v = (target[i + 1] - corner).Normalize();
+                double half = inclined ? (Math.PI - u.AngleTo(v)) / 2 : Math.PI / 4;
+                double tangent = r * Math.Tan(half);
+                XYZ before = u * tangent;
+                XYZ after = v * tangent;
                 XYZ start = corner + before, end = corner + after;
-                XYZ middle = corner + (before + after) * (1 - 1 / Math.Sqrt(2));
+                XYZ middle = corner + (u + v).Normalize() * (r * (1 / Math.Cos(half) - 1));
                 if (Mm(actual[j - 1].GetEndPoint(1).DistanceTo(start)) > CheckMm ||
                     Mm(bend.GetEndPoint(0).DistanceTo(start)) > CheckMm ||
                     Mm(bend.Evaluate(0.5, true).DistanceTo(middle)) > CheckMm ||

@@ -29,6 +29,7 @@ namespace KR.Rebar.UI
         static readonly Pen Thin = Stroke(Colour(141, 156, 176), 0.8);
         static readonly Pen Cutting = Stroke(Muted, 0.9, DashStyles.DashDot);
         static readonly Pen Axis = Stroke(Accent, 1);
+        static readonly Pen FirstAxis = Stroke(Accent,1.4,DashStyles.Dash);
         static readonly Pen Active = Stroke(Colour(207, 34, 69), 2.6);
         static readonly Pen Halo = Stroke(Paper, 5);
         static readonly Pen[] Main = Array.ConvertAll(InkByLayer, b => Stroke(b, 1.2));
@@ -36,6 +37,12 @@ namespace KR.Rebar.UI
 
         SlabSnapshot slab;
         LayoutPlan plan;
+        IReadOnlyList<BarPath> drawingBars;
+        SlabDiagnostic diagnosis;
+        bool obsolete;
+        string axisLabel;
+        double? axisDistance;
+        bool transverseX;
         BarPath selected;
         bool top = true, bottom = true, frame = true;
         readonly List<BarPath>[] layers = { new List<BarPath>(), new List<BarPath>(),
@@ -66,7 +73,35 @@ namespace KR.Rebar.UI
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
         }
 
-        public void ShowPlan(SlabSnapshot slab, LayoutPlan plan)
+        public void ShowAxis(string group,string label,double? distance)
+        {
+            transverseX=group.EndsWith("Y",StringComparison.Ordinal);
+            axisLabel=label;
+            axisDistance=distance;
+            InvalidateVisual();
+        }
+
+        public void LocateDiagnostic()
+        {
+            if(diagnosis==null || paper.Sx<=0 || slab==null)return;
+            PointMm target;
+            int hole=diagnosis.Opening>=0?diagnosis.Opening:diagnosis.Other;
+            if(hole>=0 && OpeningPicked!=null)OpeningPicked(hole);
+            if(diagnosis.Location.HasValue)target=diagnosis.Location.Value;
+            else if(hole>=0)
+            {
+                var h=slab.Openings[hole];
+                target=new PointMm((h.X0+h.X1)*.5,(h.Y0+h.Y1)*.5,0);
+            }
+            else if(diagnosis.First!=null)target=diagnosis.First.Points[0];
+            else return;
+            double scale=paper.Sx/zoom;
+            zoom=Math.Min(40,Math.Max(2,Math.Max(slab.Length,slab.Width)/2500));
+            pan=new Vector((slab.Length*.5-target.X)*scale*zoom,(target.Y-slab.Width*.5)*scale*zoom);
+            InvalidateVisual();
+        }
+
+        public void ShowPlan(SlabSnapshot slab, LayoutPlan plan,SlabDiagnostic diagnostic=null,bool stale=false)
         {
             if (!ReferenceEquals(this.slab, slab))
             {
@@ -77,6 +112,9 @@ namespace KR.Rebar.UI
             }
             this.slab = slab;
             this.plan = plan;
+            diagnosis=diagnostic;
+            obsolete=stale;
+            drawingBars=plan==null?null:plan.IsValid?plan.Bars:diagnostic==null?null:diagnostic.Sketch;
             selected = null;
             sectionDrawing = null;
             for (int i = 0; i < layers.Length; i++)
@@ -86,9 +124,9 @@ namespace KR.Rebar.UI
             }
             marks[0].Clear();
             marks[1].Clear();
-            if (slab != null && plan != null && plan.Bars.Count > 0)
+            if (slab != null && drawingBars!=null && drawingBars.Count > 0)
             {
-                foreach (var b in plan.Bars)
+                foreach (var b in drawingBars)
                 {
                     int i = Layer(b);
                     var list = layers[i];
@@ -199,8 +237,8 @@ namespace KR.Rebar.UI
         {
             internal BarPath Bar;
             internal int Layer;
-            internal double A, B, Z;
-            internal bool Dot, Bent;
+            internal double A, B, Z, ZEnd;
+            internal bool Dot, Bent, Web;
         }
 
         int focusIndex;
@@ -213,7 +251,7 @@ namespace KR.Rebar.UI
             sectionDrawing=null;
             marks[0].Clear();
             marks[1].Clear();
-            if(plan!=null && plan.IsValid){Project(true,marks[0]);Project(false,marks[1]);}
+            if(drawingBars!=null){Project(true,marks[0]);Project(false,marks[1]);}
             InvalidateVisual();
         }
 
@@ -238,12 +276,31 @@ namespace KR.Rebar.UI
             var h = FocusHole;
             nearest.Clear();
             candidates.Clear();
-            foreach (var b in plan.Bars)
+            foreach (var b in drawingBars)
             {
                 PointMm p = b.Points[0], q = b.Points[1];
                 double a = Length(p, x), end = Length(q, x);
                 double t = Length(p, !x), u = Length(q, !x);
                 var m = new Mark { Bar = b, Layer = Layer(b), A = a, B = end, Z = p.Z, Bent = b.Points.Count == 4 };
+                if(m.Bent && Math.Abs(t-u)>1e-8 && Math.Abs(a-end)>1e-8)
+                {
+                    // A diagonal U is not parallel to an X or Y section. Draw
+                    // its true material cross-sections, including the fillet.
+                    double f=(station-u)/(t-u);
+                    if(f< -1e-8 || f>1+1e-8)continue;
+                    double local=Math.Sqrt((a-end)*(a-end)+(t-u)*(t-u))*Math.Max(0,f);
+                    double r=(b.Type.Diameter+b.Type.BendDiameter)*.5;
+                    double rise=local>=r?0:r-Math.Sqrt(Math.Max(0,r*r-(r-local)*(r-local)));
+                    m.Bent=false;
+                    m.A=m.B=end+(a-end)*f;
+                    m.Z=p.Z+rise;
+                    m.ZEnd=b.Points[2].Z-rise;
+                    m.Web=local<=1e-6;
+                    m.Dot=!m.Web;
+                    result.Add(m);
+                    if(m.Dot){m.Z=m.ZEnd;result.Add(m);}
+                    continue;
+                }
                 if (Math.Abs(a - end) < 1e-7)
                 {
                     if (!m.Bent && station >= Math.Min(t, u) && station <= Math.Max(t, u))
@@ -315,6 +372,7 @@ namespace KR.Rebar.UI
 
             double cutHeight = Math.Max(104, Math.Min(205, Math.Round(h * 0.28)));
             double split = h - cutHeight;
+            if(obsolete)dc.PushOpacity(.48);
             DrawPlan(dc, new Rect(0, 0, w, split));
             // Panning and zooming the plan do not change section geometry.
             if (sectionDrawing == null || sectionSize != RenderSize)
@@ -333,6 +391,11 @@ namespace KR.Rebar.UI
                 sectionSize = RenderSize;
             }
             dc.DrawDrawing(sectionDrawing);
+            if(obsolete)
+            {
+                dc.Pop();
+                Text(dc,"Устаревшая схема",14,15,12,Active.Brush,0,true,true);
+            }
         }
 
         static Point PlanCentre(Rect bounds)
@@ -385,6 +448,11 @@ namespace KR.Rebar.UI
                     // For a vertical U both legs project onto the first segment.
                     Point a = paper.Plan(b.Points[0]), q = paper.Plan(b.Points[1]);
                     Rect stroke = new Rect(a, q);
+                    if(stroke.Width>1e-9 && stroke.Height>1e-9)
+                    {
+                        if(stroke.IntersectsWith(visibleArea))dc.DrawLine(Bold[i],a,q);
+                        continue;
+                    }
                     if (stroke.Width > stroke.Height) stroke.Inflate(0, weight * 0.5);
                     else stroke.Inflate(weight * 0.5, 0);
                     if (!stroke.IntersectsWith(viewBox)) continue;
@@ -424,14 +492,57 @@ namespace KR.Rebar.UI
             // The local origin is the lower left of the bounding rectangle.
             dc.DrawEllipse(Accent, null, plate.BottomLeft, 2.4, 2.4);
             Text(dc, "0", left - 6, plate.Bottom + 6, 10, Muted, -1);
+            DrawOrigins(dc,plate);
+            if(diagnosis!=null)
+            {
+                Emphasize(dc,diagnosis.First);
+                Emphasize(dc,diagnosis.Second);
+                int i=diagnosis.OutlineEdge;
+                if(i>=0 && i<slab.Outline.Count)
+                    dc.DrawLine(Active,paper.Plan(slab.Outline[i]),paper.Plan(slab.Outline[(i+1)%slab.Outline.Count]));
+                if(diagnosis.Location.HasValue)
+                    dc.DrawEllipse(null,Active,paper.Plan(diagnosis.Location.Value),11,11);
+            }
             dc.Pop();
 
-            Text(dc, "План, мм", 14, 15, 13, Ink, 0, true);
+            Text(dc, diagnosis!=null?"Диагностика":"План, мм",14,15,12,diagnosis==null?Ink:Active.Brush,0,true);
             var hole = FocusHole;
-            if (hole != null)
+            if(axisDistance.HasValue && box.Width>=430 && !obsolete)
+                Text(dc,axisLabel+"  ·  1-я ось  "+(transverseX?"X":"Y")+" = "+Mm(axisDistance.Value)+" мм",
+                    box.Width/2,15,11.5,Accent,1,true);
+            else if (hole != null && !obsolete)
                 Text(dc, "№"+(focusIndex+1)+"   " + Mm(hole.X1 - hole.X0) + " × " + Mm(hole.Y1 - hole.Y0),
                     box.Width / 2, 15, 12, Muted, 1);
             Text(dc, (100 * zoom).ToString("0", Culture) + " %", box.Right - 14, 15, 12, Accent, -1, true);
+        }
+
+        void Emphasize(DrawingContext dc,BarPath path)
+        {
+            if(path==null || !Visible(Layer(path)))return;
+            var a=paper.Plan(path.Points[0]);var b=paper.Plan(path.Points[1]);
+            dc.DrawLine(Halo,a,b);
+            dc.DrawLine(Active,a,b);
+        }
+
+        void DrawOrigins(DrawingContext dc,Rect plate)
+        {
+            Point origin=plate.BottomLeft;
+            var x=origin+new Vector(25,0);var y=origin+new Vector(0,-25);
+            dc.DrawLine(Axis,origin,x);dc.DrawLine(Axis,origin,y);
+            foreach(double sign in new[]{-1d,1d})
+            {
+                dc.DrawLine(Axis,x,x+new Vector(-5,3*sign));
+                dc.DrawLine(Axis,y,y+new Vector(3*sign,5));
+            }
+            Text(dc,"X",x.X+6,x.Y+6,10,Accent,1,true,true);
+            Text(dc,"Y",y.X-6,y.Y-6,10,Accent,1,true,true);
+            if(!axisDistance.HasValue)return;
+            double p=axisDistance.Value;
+            if(p>(transverseX?slab.Length:slab.Width))return;
+            var a=transverseX?paper.Map(p,0):paper.Map(0,p);
+            var b=transverseX?paper.Map(p,slab.Width):paper.Map(slab.Length,p);
+            dc.DrawLine(FirstAxis,a,b);
+            dc.DrawEllipse(Paper,Axis,a,3,3);
         }
 
         void DrawHole(DrawingContext dc, View v)
@@ -449,7 +560,9 @@ namespace KR.Rebar.UI
             foreach(var h in slab.Openings)
             {
                 var r = new Rect(v.Map(h.X0, h.Y1), v.Map(h.X1, h.Y0));
-                dc.DrawRectangle(Paper, error ? Active : i==focusIndex && slab.Openings.Count>1 ? Axis : Edge, r);
+                bool mark=diagnosis!=null && (diagnosis.Opening>=0 || diagnosis.Other>=0)?
+                    i==diagnosis.Opening || i==diagnosis.Other:error;
+                dc.DrawRectangle(Paper,mark ? Active : i==focusIndex && slab.Openings.Count>1 ? Axis : Edge, r);
                 dc.DrawLine(Thin, r.TopLeft, r.BottomRight);
                 dc.DrawLine(Thin, r.BottomLeft, r.TopRight);
                 if(r.Width>24 && r.Height>15 && slab.Openings.Count>1)
@@ -554,6 +667,11 @@ namespace KR.Rebar.UI
 
         static void DrawLongitudinal(DrawingContext dc, View v, Mark m, Pen ink)
         {
+            if(m.Web)
+            {
+                dc.DrawLine(ink,v.Map(m.A,m.Z),v.Map(m.B,m.ZEnd));
+                return;
+            }
             if (!m.Bent)
             {
                 dc.DrawLine(ink, v.Map(m.A, m.Z), v.Map(m.B, m.Z));
@@ -693,7 +811,7 @@ namespace KR.Rebar.UI
                     return;
                 }
             }
-            if (plan == null) return;
+            if (plan == null || obsolete) return;
             var hits = new List<BarPath>();
             double nearest = 6;
             if (paper.Bounds.Contains(p))
@@ -720,7 +838,7 @@ namespace KR.Rebar.UI
                     foreach (var m in marks[i])
                     {
                         if (!Visible(m.Layer)) continue;
-                        Point a = v.Map(m.A, m.Z), b = v.Map(m.B, m.Z);
+                        Point a = v.Map(m.A, m.Z), b = v.Map(m.B, m.Web?m.ZEnd:m.Z);
                         double distance = Distance(p, a, b);
                         if (m.Bent)
                         {

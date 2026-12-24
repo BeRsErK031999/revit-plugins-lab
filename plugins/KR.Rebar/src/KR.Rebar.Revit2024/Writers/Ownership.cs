@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using KR.Rebar.Core;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.ExtensibleStorage;
@@ -146,6 +147,18 @@ namespace KR.Rebar.Revit2024
                     return Blocked(floor, "Проверьте основание. Совмещение с системами армирования, сетками и контейнерами не поддерживается.");
 
                 IList<NativeBar> bars = data.GetRebarsInHost();
+#if !REVIT2022
+                try
+                {
+                    var independent = ReadOpeningBars(floor, bars, false);
+                    if (independent.Count != 0)
+                    {
+                        var exclude = new HashSet<ElementId>(independent.Values.Select(b => b.Id));
+                        bars = bars.Where(b => !exclude.Contains(b.Id)).ToList();
+                    }
+                }
+                catch (InvalidOperationException failure) { return Blocked(floor, failure.Message); }
+#endif
                 if (master == null || !master.IsValid())
                 {
                     if (bars.Count > 0)

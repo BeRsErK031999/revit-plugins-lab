@@ -20,6 +20,11 @@ namespace KR.Rebar.Slabs.IsoFields
 
         public static IReadOnlyList<IsoFace> Read(Stream input, CancellationToken token)
         {
+            return Scan(input,token,null);
+        }
+
+        internal static IReadOnlyList<IsoFace> Scan(Stream input, CancellationToken token,IsoWalls walls)
+        {
             if (input == null) throw new ArgumentNullException("input");
             token.ThrowIfCancellationRequested();
             var header = new byte[HeaderSize];
@@ -52,6 +57,11 @@ namespace KR.Rebar.Slabs.IsoFields
                     throw new InvalidDataException("Недопустимый или повторный индекс КЭ в ASP " + index + ".");
                 int id = index + 1;
 
+                if(walls!=null)
+                {
+                    walls.Add(record,id);
+                    continue;
+                }
                 IsoFace plate = ReadPlate(record, id);
                 if (plate == null) continue;
                 if (faces.Count == IsoSource.Limit)
@@ -59,7 +69,7 @@ namespace KR.Rebar.Slabs.IsoFields
                 faces.Add(plate);
             }
 
-            if (faces.Count == 0)
+            if (faces.Count == 0 && walls==null)
                 throw new InvalidDataException("В ASP нет горизонтальных пластин. Проверьте выгрузку из ЛИРА-САПР.");
             return faces.AsReadOnly();
         }
@@ -130,7 +140,7 @@ namespace KR.Rebar.Slabs.IsoFields
             return new IsoFace(id, z, x, y, topX, topY, bottomX, bottomY, false, aligned);
         }
 
-        private static double Millimetres(byte[] data, int offset, int id)
+        internal static double Millimetres(byte[] data, int offset, int id)
         {
             double mm = BitConverter.ToSingle(data, offset) * 1000.0;
             if (!(Math.Abs(mm) <= 1e10))

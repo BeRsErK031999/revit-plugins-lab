@@ -103,6 +103,7 @@ namespace KR.Rebar.UI
             };
             pause=false;
             ActivateFields();
+            UpdateDimensions();
             Refresh();
             first=false;
         }
@@ -111,6 +112,7 @@ namespace KR.Rebar.UI
         {
             if(!vm.CanWrite || busy || stale || comparison!=null || ApplyRequested==null)return;
             busy=true;
+            ReloadHost.IsEnabled=false;
             Inputs.IsEnabled=Profiles.IsEnabled=Dismiss.IsEnabled=ApplyButton.IsEnabled=false;
             Message("Ожидание Revit. Перед записью будут показаны изменения.",muted);
             try { ApplyRequested(vm.Current); }
@@ -137,16 +139,25 @@ namespace KR.Rebar.UI
         void DisplayPage()
         {
             ResetOffset();
+            if(MeshPage.IsChecked!=true)Surface.ShowAxis("","",null);
             MeshScroll.Visibility=MeshPage.IsChecked==true?Visibility.Visible:Visibility.Collapsed;
             HoleScroll.Visibility=HolePage.IsChecked==true?Visibility.Visible:Visibility.Collapsed;
             EdgeScroll.Visibility=EdgePage.IsChecked==true?Visibility.Visible:Visibility.Collapsed;
-            if(problem!=null)Jump.Content="Перейти к полю";
+            if(problem!=null && !HasSkewEdge)Jump.Content="Перейти к полю";
         }
+        bool HasSkewEdge { get {return vm.Current!=null && vm.Current.Diagnostic!=null && vm.Current.Diagnostic.OutlineEdge>=0; } }
         void JumpToField()
         {
             if(problem==null || busy || stale)return;
+            if(HasSkewEdge)
+            {
+                EdgePage.IsChecked=true;
+                ((CheckBox)fields["Edge"]).IsChecked=false;
+                return;
+            }
             if(sideEditor!=null && sideEditor.IsAncestorOf(problem))sideEditor.IsExpanded=true;
             if(comparePanel!=null && comparePanel.IsAncestorOf(problem))comparePanel.IsExpanded=true;
+            if(pierEditor!=null && pierEditor.IsAncestorOf(problem))pierEditor.IsExpanded=true;
             if(OpeningFields.IsAncestorOf(problem))HolePage.IsChecked=true;
             else if(EdgeFields.IsAncestorOf(problem))EdgePage.IsChecked=true;
             else MeshPage.IsChecked=true;
@@ -203,7 +214,11 @@ namespace KR.Rebar.UI
             for(int i=0;i<4;i++)
             {
                 string key="Frame.Side"+i;
-                sides[i]=new SideDimensions(OptionalValue(key+".Offset"), OptionalValue(key+".Extension"));
+                double rows=mode==FrameMode.Straight?(OptionalValue(key+".Rows")??1):1;
+                if(rows<1 || rows>128 || Math.Truncate(rows)!=rows)
+                    throw new FormatException("["+key+".Rows] "+SideLabels[i]+". Введите целое число рядов от 1 до 128.");
+                sides[i]=new SideDimensions(OptionalValue(key+".Offset"),OptionalValue(key+".Extension"),(int)rows,
+                    rows>1?OptionalValue(key+".Pitch"):null);
             }
             return new FrameSpec(mode,candidate??Bar("Frame.Type"),Num("Frame.Offset"),Num("Frame.Extension"),
                 mode==FrameMode.U || mode==FrameMode.Compensation ? Num("Frame.Step"):0,Num("Frame.ZInset"),sides);
@@ -211,7 +226,7 @@ namespace KR.Rebar.UI
         SlabSettings ReadSettings(BarTypeSpec candidate=null)
         {
             if(types.Count==0) throw new FormatException("В проекте нет подходящих типов арматуры. Загрузите их и выберите плиту заново.");
-            double top=Num("TopCover"), bottom=Num("BottomCover"), side=Num("SideCover"), end=Num("EndCover"), gap=Num("LayerGap");
+            double top=Num("TopCover"), bottom=Num("BottomCover"), side=SideSurface(), end=Num("EndCover"), gap=Num("LayerGap");
             CheckOuter("Top","верхней");
             var tx=MeshLine("TopX"); var ty=MeshLine("TopY");
             CheckOuter("Bottom","нижней");
@@ -242,9 +257,10 @@ namespace KR.Rebar.UI
                 }
             }
             var edge=On("Edge")?new FrameSpec(FrameMode.U,Bar("Edge.Type"),Num("Edge.Offset"),Num("Edge.Extension"),
-                On("Edge.FollowMesh")?0:Num("Edge.Step"),Num("Edge.ZInset"),followMesh:On("Edge.FollowMesh")):null;
+                On("Edge.FollowMesh")?0:Num("Edge.Step"),Num("Edge.ZInset"),null,On("Edge.FollowMesh"),
+                fields.ContainsKey("Edge.AllowSkew") && On("Edge.AllowSkew")):null;
             return new SlabSettings(tx,ty,bx,by,top,bottom,side,Index("TopOuter")==0,Index("BottomOuter")==0,
-                gap,openingCover,frame,end,edge,On("GroupBars"),assigned);
+                gap,openingCover,frame,end,edge,On("GroupBars"),assigned,PierRules());
         }
         void ShowCuts()
         {
@@ -263,6 +279,12 @@ namespace KR.Rebar.UI
             cutSummary.Text="Прервано стержней  /  площадь, см²\n"+
                 "Верх    X  "+values[0]+"      Y  "+values[1]+"\n"+
                 "Низ      X  "+values[2]+"      Y  "+values[3];
+            var applied=input.ForOpening(openingPicker.SelectedIndex);
+            if(applied.Mode==FrameMode.Straight)
+            {
+                int rows=applied.Sides.Sum(s=>Math.Max(1,s.Rows));
+                cutSummary.Text+="\nПрямые до объединения · верх "+rows+"  /  низ "+rows+" шт.";
+            }
             if(input.Frame.Mode==FrameMode.Compensation && !custom.ContainsKey(openingPicker.SelectedIndex) &&
                 input.ForOpening(openingPicker.SelectedIndex).Mode==FrameMode.None)
                 cutSummary.Text+="\nМеньше порога. Обрамление не назначено.";
@@ -282,10 +304,16 @@ namespace KR.Rebar.UI
                     map[pair.Key]=option==null?"":option.ProfileName;
                 }
             }
+            SaveDimensions(map);
             return map;
         }
 
         public void SetValues(IDictionary<string,string> map)
+        {
+            SetValues(map,false);
+        }
+
+        void SetValues(IDictionary<string,string> map,bool preserveAssigned)
         {
             if(stale || busy || closed)return;
             // Validate before the first change. A missing flag must never disable a row.
@@ -299,7 +327,7 @@ namespace KR.Rebar.UI
             var missing=new List<string>();
             try
             {
-                custom.Clear();
+                if(!preserveAssigned)custom.Clear();
                 if(candidateTypes!=null)candidateTypes.UnselectAll();
                 if(comparePanel!=null)comparePanel.IsExpanded=map.ContainsKey("Frame.SkipBelow") &&
                     !string.IsNullOrWhiteSpace(map["Frame.SkipBelow"]);
@@ -323,6 +351,7 @@ namespace KR.Rebar.UI
                         if(c.SelectedIndex<0 && !string.IsNullOrEmpty(value)) missing.Add(value);
                     }
                 }
+                RestoreDimensions(map);
             }
             finally { pause=false; Changed(true); }
             if(missing.Count>0) Message("Выберите заново отсутствующие или неоднозначные типы — "+string.Join(", ",missing.Distinct()),error);
@@ -335,13 +364,13 @@ namespace KR.Rebar.UI
             {
                 if(custom.Count>0 && MessageBox.Show(this,write?
                     "В профиль войдёт только общая схема. Закреплённые параметры отдельных проёмов останутся в этом окне. Продолжить?":
-                    "Загрузка общей схемы снимет индивидуальные назначения проёмов в этом окне. Продолжить?",
+                    "Общая схема изменится. Закреплённые назначения останутся для текущей плиты. Проверьте их совместимость с новой схемой. Продолжить?",
                     "Профиль плиты",MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK)return;
                 FileDialog dialog=write?(FileDialog)new SaveFileDialog { FileName="Сетка плиты.xml" }:new OpenFileDialog();
                 dialog.Filter="Профиль KR.Rebar (*.xml)|*.xml";
                 if(dialog.ShowDialog(this)!=true)return;
                 if(write) Profile.Save(dialog.FileName,Values());
-                else SetValues(Profile.Read(dialog.FileName));
+                else SetValues(Profile.Read(dialog.FileName),true);
             }
             catch(Exception e) { Report(e); Message("Не удалось обработать профиль. "+e.Message,error); }
         }
@@ -382,11 +411,13 @@ namespace KR.Rebar.UI
             if(pause || closed || busy || stale)return;
             ForgetCopy();
             if(structure)ActivateFields();
+            UpdateDimensions();
             Refresh(typing);
         }
         void ClearTotals()
         {
             Total.Text=LengthTotal.Text=TopTotal.Text=BottomTotal.Text=FrameTotal.Text="—";
+            Total.ToolTip=FrameTotal.ToolTip=null;
         }
         void ShowProgress(object sender,EventArgs args)
         {
@@ -401,6 +432,7 @@ namespace KR.Rebar.UI
             ClearOffset();
             CancelComparison();
             vm.Invalidate();
+            LocateIssue.Visibility=Visibility.Collapsed;
             CoverWarning=null;
             if(cutSummary!=null)cutSummary.Text="";
             ApplyButton.IsEnabled=false;
@@ -417,7 +449,7 @@ namespace KR.Rebar.UI
             {
                 progress.Stop();
                 Surface.Opacity=1;
-                Surface.ShowPlan(slab,null);
+                ShowDiagnostic(null);
                 ClearTotals();
                 Mark(e.Message,true);
             }
@@ -428,6 +460,7 @@ namespace KR.Rebar.UI
                 ApplyButton.IsEnabled=false;
                 Report(e);
                 ClearTotals();
+                ShowDiagnostic(null);
                 Message("Ошибка предпросмотра. Измените настройки или заново откройте плиту.",error);
             }
         }
@@ -453,17 +486,23 @@ namespace KR.Rebar.UI
         {
             progress.Stop();
             Surface.Opacity=1;
-            Surface.ShowPlan(slab,plan);
             ShowCuts();
             if(!plan.IsValid)
             {
+                ShowDiagnostic(plan);
                 ClearTotals();
-                Mark(plan.Errors.FirstOrDefault()??"Нет стержней для размещения.");
+                var reason=plan.Errors.FirstOrDefault()??"Нет стержней для размещения.";
+                Mark(reason);
+                if(plan.Diagnostic!=null && plan.Diagnostic.OutlineEdge>=0)
+                    Jump.Content="Отключить скобы";
                 OfferOffset(input,plan);
                 return;
             }
+            lastValid=plan;
+            LocateIssue.Visibility=Visibility.Collapsed;
+            Surface.ShowPlan(slab,plan);
             double length=0;
-            int tx=0,ty=0,bx=0,by=0,frame=0;
+            int tx=0,ty=0,bx=0,by=0,frame=0,edgeCount=0;
             foreach(var bar in plan.Bars)
             {
                 length+=bar.Length;
@@ -473,7 +512,7 @@ namespace KR.Rebar.UI
                     case "TopY":ty++;break;
                     case "BottomX":bx++;break;
                     case "BottomY":by++;break;
-                    case "Frame":frame++;break;
+                    case "Frame":frame++;if(bar.Key.StartsWith("Edge:",StringComparison.Ordinal))edgeCount++;break;
                 }
             }
             Total.Text=plan.Bars.Count.ToString("N0");
@@ -482,6 +521,7 @@ namespace KR.Rebar.UI
             TopTotal.Text="X "+tx+"   Y "+ty;
             BottomTotal.Text="X "+bx+"   Y "+by;
             FrameTotal.Text=frame.ToString("N0");
+            FrameTotal.ToolTip="Проёмы — "+(frame-edgeCount)+"  ·  торцевые скобы — "+edgeCount;
             ApplyButton.IsEnabled=vm.CanWrite && comparison==null;
             CoverWarning=CheckCover(input);
             if(!vm.CanWrite) Message(vm.Blocked,error);
@@ -498,8 +538,14 @@ namespace KR.Rebar.UI
             this.stale=stale;
             busy=false;
             Dismiss.IsEnabled=true;
+            ReloadHost.IsEnabled=true;
             Inputs.IsEnabled=Profiles.IsEnabled=!stale;
-            if(stale) vm.Invalidate();
+            if(stale)
+            {
+                vm.Invalidate();
+                ClearTotals();
+                ShowDiagnostic(null);
+            }
             ApplyButton.IsEnabled=vm.CanWrite;
             Message(text,stale?error:muted);
         }

@@ -9,7 +9,7 @@ using KR.Rebar.Slabs.Vertical;
 
 namespace KR.Rebar.UI.Vertical
 {
-    internal sealed class VerticalPreview : FrameworkElement
+    internal sealed partial class VerticalPreview : FrameworkElement
     {
         readonly VerticalSection shape;
         readonly bool cage;
@@ -41,6 +41,17 @@ namespace KR.Rebar.UI.Vertical
         Point start;
         bool moved;
         internal readonly HashSet<string> Marked = new HashSet<string>();
+        internal CageGap Gap;
+        internal bool GapFailure, SymbolicPins;
+        static readonly Pen GapWarn = Stroke("#BC303A", 2.5);
+        static readonly Pen GapNormal = Stroke("#08796D", 1.5);
+        static readonly Pen Symbol = MakeSymbol();
+        static Pen MakeSymbol()
+        {
+            var pen = new Pen(Pin.Brush, 1.6) { DashStyle = DashStyles.Dash };
+            pen.Freeze();
+            return pen;
+        }
         internal IReadOnlyDictionary<string, double> Changed;
         internal event Action SelectionChanged;
         internal event Action<int> ZoneSelected;
@@ -56,6 +67,7 @@ namespace KR.Rebar.UI.Vertical
             Cursor = Cursors.Hand;
             MouseWheel += delegate(object sender, MouseWheelEventArgs e)
             {
+                if (dragging != null) { e.Handled = true; return; }
                 Zoom(e.Delta > 0 ? 1.25 : 0.8, e.GetPosition(this));
                 e.Handled = true;
             };
@@ -64,12 +76,21 @@ namespace KR.Rebar.UI.Vertical
                 if (e.ClickCount == 2) { SelectView(view); return; }
                 start = anchor = e.GetPosition(this);
                 moved = false;
+                BeginZone(start);
                 CaptureMouse();
             };
             MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e)
             {
                 if (!IsMouseCaptured) return;
+                var resized = dragging;
+                dragging = null;
                 ReleaseMouseCapture();
+                if (resized != null)
+                {
+                    if (moved && ZoneResized != null) ZoneResized(ActiveZone, resized);
+                    InvalidateVisual();
+                    return;
+                }
                 if (moved) return;
                 Point p = e.GetPosition(this);
                 if (view == 0 || view == 2)
@@ -102,10 +123,12 @@ namespace KR.Rebar.UI.Vertical
                 Point p = e.GetPosition(this);
                 if (!moved && (p - start).Length < 4) return;
                 moved = true;
+                if (dragging != null) { DragZone(p); return; }
                 pan += p - anchor;
                 anchor = p;
                 InvalidateVisual();
             };
+            LostMouseCapture += delegate { if (dragging != null) { dragging = null; InvalidateVisual(); } };
         }
 
         internal void SelectView(int index)
@@ -124,12 +147,15 @@ namespace KR.Rebar.UI.Vertical
             yMax = shape.Depth;
             receivingDepth = slabDepth;
             top = shape.Height + slabDepth;
+            FitWall();
             rounded.Clear();
             if (bars != null)
             foreach (var bar in bars)
             {
                 var p = bar.Points[bar.Points.Count - 1];
                 top = Math.Max(top, p.Z);
+                if (bar.Points.Count == 4 && bar.Group == "Main")
+                    rounded.Add(bar, RoundShift(bar));
                 if (bar.Points.Count != 3) continue;
                 rounded.Add(bar, RoundCorner(bar));
                 xMin = Math.Min(xMin, p.X);
@@ -148,6 +174,23 @@ namespace KR.Rebar.UI.Vertical
             if (wall.PositiveY) yMax = Math.Max(yMax, shape.Depth + run);
             else yMin = Math.Min(yMin, -run);
             return run;
+        }
+
+        static PointMm[] RoundShift(BarPath bar)
+        {
+            var pts = bar.Points;
+            double r = (bar.Type.Diameter + bar.Type.BendDiameter) / 2;
+            double dx = pts[2].X - pts[1].X, dy = pts[2].Y - pts[1].Y, delta = Math.Sqrt(dx * dx + dy * dy);
+            double angle = Math.Atan2(delta, pts[2].Z - pts[1].Z), trim = r * Math.Tan(angle / 2);
+            var result = new PointMm[20];
+            result[0] = pts[0]; result[19] = pts[3];
+            for (int i = 0; i <= 8; ++i)
+            {
+                double f = angle * i / 8, run = r * (1 - Math.Cos(f)) / delta, rise = r * Math.Sin(f) - trim;
+                result[1 + i] = new PointMm(pts[1].X + run * dx, pts[1].Y + run * dy, pts[1].Z + rise);
+                result[18 - i] = new PointMm(pts[2].X - run * dx, pts[2].Y - run * dy, pts[2].Z - rise);
+            }
+            return result;
         }
 
         static PointMm[] RoundCorner(BarPath bar)
@@ -212,6 +255,7 @@ namespace KR.Rebar.UI.Vertical
         {
             targets.Clear();
             zoneTargets.Clear();
+            handles.Clear();
             double w = ActualWidth, h = ActualHeight;
             dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, w, h));
             if (w < 100 || h < 30) return;
@@ -238,18 +282,19 @@ namespace KR.Rebar.UI.Vertical
         {
             bool plan = projection == 1, end = projection == 3;
             double width = end ? yMax - yMin : xMax - xMin;
-            double height = plan ? yMax - yMin : top;
+            double height = plan ? yMax - yMin : top - below;
             bool compact = box.Height < 100;
             double scale = Math.Min((box.Width - 24) / width, (box.Height - (compact ? 8 : 54)) / height) * zoom;
             if (scale <= 0) return;
             double x0 = box.Left + box.Width / 2 + pan.X - (width / 2 + (end ? yMin : xMin)) * scale;
-            double z0 = box.Top + box.Height / 2 + pan.Y + (height / 2 + (plan ? yMin : 0)) * scale;
+            double z0 = box.Top + box.Height / 2 + pan.Y + (height / 2 + (plan ? yMin : below)) * scale;
             var clip = new Rect(box.Left, box.Top + (compact ? 3 : 20), box.Width, box.Height - (compact ? 6 : 42));
             dc.PushClip(new RectangleGeometry(clip));
             double body = (plan ? shape.Depth : shape.Height) * scale;
             dc.DrawRectangle(Concrete, Outline, new Rect(x0, z0 - body, (end ? shape.Depth : shape.Length) * scale, body));
             if (plan)
             {
+                DrawContacts(dc, x0, z0, scale);
                 if (leftRun > 0) DrawReturn(dc, x0, z0, scale, shape.StartReturn, leftRun);
                 if (rightRun > 0) DrawReturn(dc, x0 + (shape.Length - shape.EndReturn.Width) * scale,
                     z0, scale, shape.EndReturn, rightRun);
@@ -257,6 +302,13 @@ namespace KR.Rebar.UI.Vertical
             else if (receivingDepth > 0)
                 dc.DrawRectangle(Adjacent, Hint, new Rect(x0 + (end ? yMin : xMin) * scale,
                     z0 - body - receivingDepth * scale, width * scale, receivingDepth * scale));
+            if (!plan && !end && Field != null)
+            {
+                dc.PushTransform(new MatrixTransform(scale, 0, 0, -scale, x0, z0));
+                for (int band = 0; band < Field.Layers.Length; band++)
+                    dc.DrawGeometry(WallFieldReference.Colours[band], null, Field.Layers[band]);
+                dc.Pop();
+            }
             if (!plan && !end)
             foreach (var hole in shape.Openings)
                 dc.DrawRectangle(Brushes.White, Hint, new Rect(x0 + hole.X0 * scale, z0 - hole.Y1 * scale,
@@ -273,13 +325,16 @@ namespace KR.Rebar.UI.Vertical
             foreach (var bar in bars)
             {
                 bool joint = bar.Group == "JointStart" || bar.Group == "JointEnd";
-                if (hidden.Contains(joint ? "Joint" : bar.Group)) continue;
+                bool edge = bar.Group == "EdgeLeft" || bar.Group == "EdgeRight";
+                if (hidden.Contains(joint ? "Joint" : edge ? "Edge" : bar.Group)) continue;
                 Pen stroke = bar.Group == "Main" ? Vertical : bar.Group == "Border" ? Border :
-                    bar.Group == "Extra" ? Extra : bar.Group == "Pin" ? Pin : joint ? Joint : Horizontal;
+                    bar.Group == "Extra" ? Extra : bar.Group == "Pin" ? Pin : joint ? Joint : edge ? Edge : Horizontal;
                 if (bar.Group == "Main" && Changed != null && Changed.ContainsKey(VerticalLayout.PositionKey(bar.Points[0])))
                     stroke = Border;
                 Point a = new Point();
-                IReadOnlyList<PointMm> path = bar.Points.Count == 3 ? rounded[bar] : bar.Points;
+                if (bar.Group == "Pin" && SymbolicPins) stroke = Symbol;
+                IReadOnlyList<PointMm> path = bar.Points.Count == 3 || (bar.Points.Count == 4 && bar.Group == "Main")
+                    ? rounded[bar] : bar.Points;
                 for (int i = 0; i < path.Count; i++)
                 {
                     PointMm p = path[i];
@@ -297,12 +352,37 @@ namespace KR.Rebar.UI.Vertical
                     }
                     a = b;
                 }
+                if (plan && bar.Group == "Main" && bar.Points.Count > 2)
+                {
+                    var origin = targets[VerticalLayout.PositionKey(bar.Points[0])];
+                    Vector heading = a - origin;
+                    if (heading.Length > 8)
+                    {
+                        heading.Normalize();
+                        var normal = new Vector(-heading.Y, heading.X);
+                        dc.DrawLine(stroke, a, a - 7 * heading + 3 * normal);
+                        dc.DrawLine(stroke, a, a - 7 * heading - 3 * normal);
+                    }
+                }
             }
+            if (plan && Gap != null && !hidden.Contains("Main"))
+            {
+                Point from, to;
+                if (targets.TryGetValue(VerticalLayout.PositionKey(Gap.First.Points[0]), out from) &&
+                    targets.TryGetValue(VerticalLayout.PositionKey(Gap.Second.Points[0]), out to))
+                {
+                    var accent = GapFailure ? GapWarn : GapNormal;
+                    dc.DrawLine(accent, from, to);
+                    dc.DrawEllipse(null, accent, from, 7, 7);
+                    dc.DrawEllipse(null, accent, to, 7, 7);
+                }
+            }
+            if (!plan && !end && Frames != null && !hidden.Contains("Border")) DrawFrames(dc, x0, z0, scale);
             if (!plan && !end && Zones != null && !hidden.Contains("Extra"))
             {
                 for (int i = 0; i < Zones.Count; ++i)
                 {
-                    var a = Zones[i].Bounds;
+                    var a = i == ActiveZone && dragging != null ? dragging : Zones[i].Bounds;
                     if (a.X0 >= a.X1 || a.Y0 >= a.Y1 || a.X1 > shape.Length || a.Y1 > shape.Height) continue;
                     var area = new Rect(x0 + a.X0 * scale, z0 - a.Y1 * scale,
                         (a.X1 - a.X0) * scale, (a.Y1 - a.Y0) * scale);
@@ -310,6 +390,7 @@ namespace KR.Rebar.UI.Vertical
                     if (area.IsEmpty || area.Width < 1 || area.Height < 1) continue;
                     zoneTargets[i] = area;
                     dc.DrawRectangle(i == ActiveZone ? ZoneWash : null, i == ActiveZone ? Extra : ZoneEdge, area);
+                    if (i == ActiveZone) DrawHandles(dc, x0, z0, scale, a, clip);
                     if (area.Width >= 24 && area.Height >= 22)
                     {
                         var tag = new Rect(area.X + 1, area.Y + 1, 21, 18);

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <LangVersion>12</LangVersion>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\src\KR.Rebar.Revit2024\Area\AreaLayout.cs" Link="AreaLayout.cs" />

@@ -40,15 +40,16 @@ namespace KR.Rebar.Slabs
         public static LayoutPlan Build(SlabSnapshot slab, SlabSettings settings, CancellationToken token, long revision = 0)
         {
             token.ThrowIfCancellationRequested();
+            var builder=new Builder(slab,settings,token);
             try
             {
-                return new Builder(slab, settings, token).Calculate(revision);
+                return builder.Calculate(revision);
             }
             catch (LayoutError ex)
             {
                 // Частичный план после ошибки не должен выглядеть пригодным к размещению.
-                return new LayoutPlan(new BarPath[0],
-                    new[] { "[" + ex.Field + "] " + ex.Message }, new string[0], slab == null ? "" : slab.Key, revision);
+                return new LayoutPlan(slab == null ? "" : slab.Key,revision,
+                    "[" + ex.Field + "] " + ex.Message,builder.Diagnostic(ex));
             }
         }
 
@@ -71,6 +72,10 @@ namespace KR.Rebar.Slabs
             private readonly List<Direction> directions = new List<Direction>(4);
             private readonly List<string> warnings = new List<string>();
             private readonly List<BarPath> bars = new List<BarPath>();
+            internal SlabDiagnostic Diagnostic(LayoutError e)
+            {
+                return new SlabDiagnostic(bars,e.First,e.Second,e.Location,e.Opening,e.Other,e.OutlineEdge);
+            }
 
             internal Builder(SlabSnapshot slab, SlabSettings settings, CancellationToken token)
             {
@@ -88,7 +93,8 @@ namespace KR.Rebar.Slabs
                 SlabValidator.CheckDistance(settings.SideCover, "SideCover", "Боковой защитный слой", true);
                 SlabValidator.CheckDistance(settings.EndCover, "EndCover", "Отступ торца сетки", true);
                 SlabValidator.Require(settings.EndCover + SlabValidator.Epsilon >= settings.SideCover,
-                    "EndCover", "Отступ торца сетки меньше бокового защитного слоя плиты.");
+                    "EndCover", string.Format("До торца {0:0.######} мм. По текущему боковому слою нужно минимум {1:0.######} мм.",
+                    settings.EndCover,settings.SideCover));
                 SlabValidator.CheckDistance(settings.LayerGap, "LayerGap", "Зазор между направлениями", true);
 
                 if (slab.Opening != null)
@@ -114,12 +120,9 @@ namespace KR.Rebar.Slabs
                         (bottomDepth + topDepth).ToString("0.###") + " мм. Толщина плиты " +
                         slab.Thickness.ToString("0.###") + " мм.");
 
-                var frames = OpeningFraming.Prepare(slab, settings, token);
-                int framing = frames.Sum(f=>f.Count);
-                int estimated = framing;
+                int estimated = 0;
                 foreach (Direction d in directions) estimated += d.Count;
                 SlabValidator.CheckVolume(estimated);
-                SlabValidator.Require(estimated > 0, "Grids", "Включите направление сетки или обрамление.");
                 bars.Capacity = estimated;
                 GridCache cache = Cache.GetValue(slab, ignored => new GridCache());
                 CacheEntry previous = cache.Latest;
@@ -133,14 +136,19 @@ namespace KR.Rebar.Slabs
                     if(d.Skipped>0)warnings.Add(d.Label+". Участков без места для стержня после отступов — "+
                         d.Skipped+". Проверьте узкие места плиты.");
                 }
+                var frames = OpeningFraming.Prepare(slab, settings, token);
+                int framing = frames.Sum(f=>f.Count);
                 SlabValidator.CheckVolume(bars.Count + framing);
+                SlabValidator.Require(estimated + framing > 0, "Grids", "Включите направление сетки или обрамление.");
                 int gridCount=bars.Count;
-                var envelopes=new List<OpeningFraming.Envelope>();
+                PierDesign.Check(slab,settings,token);
                 foreach(var frame in frames)
                 {
-                    frame.VerifyNeighbours(envelopes,token);
-                    frame.Append(bars,gridCount,token);
+                    frame.VerifyNeighbours(token);
+                    frame.Append(bars,token);
                 }
+                if(settings.OpeningRules!=null && settings.OpeningRules.CombineStraight)
+                    PierDesign.Combine(settings,bars,gridCount,warnings,token);
                 if (Enumerable.Range(0,slab.Openings.Count).Any(i=>settings.ForOpening(i).Mode==FrameMode.Compensation))
                 {
                     SlabValidator.Require(gridCount>0,"Frame","Для компенсации включите хотя бы одну фоновую сетку.");
@@ -148,7 +156,7 @@ namespace KR.Rebar.Slabs
                 }
                 token.ThrowIfCancellationRequested();
                 // Plain rectangular grids are checked analytically by AddMesh.
-                if(framing>0 || !slab.IsRectangular)BarClearance.RequireClear(bars,token);
+                if(framing>0 || !slab.IsRectangular)BarClearance.RequireSlabClear(bars,settings,token);
                 var plan = new LayoutPlan(slab.Key, revision, bars, warnings,
                     settings.GroupBars ? BuildArrays(gridCount) : null);
                 // Публикуем только готовый набор. Параллельные расчёты читают один

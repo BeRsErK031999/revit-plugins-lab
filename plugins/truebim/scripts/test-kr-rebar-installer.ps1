@@ -6,6 +6,15 @@ param(
     [string] $PayloadRoot = "$PSScriptRoot\..\..\..\dist\revit"
 )
 $ErrorActionPreference = 'Stop'
+[xml] $krProperties = Get-Content -LiteralPath "$PSScriptRoot\..\..\KR.Rebar\Directory.Build.props" -Raw
+$krVersion = [version] "$($krProperties.Project.PropertyGroup.Version).0"
+foreach ($yearDir in Get-ChildItem -LiteralPath $PayloadRoot -Directory) {
+    if ($yearDir.Name -notmatch '^20\d\d$' -or $yearDir.Name -in '2022','2024') { continue }
+    if ((Test-Path -LiteralPath "$($yearDir.FullName)\Modules\KR.Rebar") -or
+        (Select-Xml -LiteralPath "$($yearDir.FullName)\TrueBIM.addin" -XPath '/RevitAddIns/AddIn[Name="KR.Rebar"]')) {
+        throw "Unexpected KR.Rebar payload or manifest for Revit $($yearDir.Name)."
+    }
+}
 $root = Join-Path ([IO.Path]::GetTempPath()) ("TrueBIM-KR-" + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($root) | Out-Null
 $include = (Resolve-Path "$PSScriptRoot\..\installer\KrRebar.iss").Path
@@ -53,12 +62,24 @@ function Test-Registration([bool] $Bundled) {
 }
 
 foreach ($year in '2022','2024') {
+    $module = Join-Path $PayloadRoot "$year\Modules\KR.Rebar"
+    $binaries = @('Core.dll','UI.dll','Slabs.dll',"Revit$year.dll",'Pdf.exe')
+    foreach ($suffix in $binaries) {
+        $file = Get-Item -LiteralPath "$module\KR.Rebar.$suffix"
+        $identity = [Reflection.AssemblyName]::GetAssemblyName($file.FullName)
+        if ($identity.Version -ne $krVersion -or $identity.Name -cne $file.BaseName) {
+            throw "Unexpected KR.Rebar assembly for Revit $year. Expected $($file.BaseName) $krVersion, found $identity."
+        }
+    }
+    if (!(Test-Path -LiteralPath "$module\third-party.md" -PathType Leaf)) {
+        throw "Missing KR.Rebar third-party notices for Revit $year."
+    }
     $dir = Join-Path $root "Проверка & тест\$year"
     foreach ($sub in 'user','machine','app\Modules\KR.Rebar') {
         [IO.Directory]::CreateDirectory("$dir\$sub") | Out-Null
     }
     Copy-Item -LiteralPath "$PayloadRoot\$year\TrueBIM.addin" -Destination "$dir\app"
-    Copy-Item -LiteralPath "$PayloadRoot\$year\Modules\KR.Rebar\KR.Rebar.Revit$year.dll" -Destination "$dir\app\Modules\KR.Rebar"
+    Copy-Item -Path "$module\*" -Destination "$dir\app\Modules\KR.Rebar"
     '<RevitAddIns><AddIn><Name>Other</Name></AddIn></RevitAddIns>' | Set-Content "$dir\user\Other.addin"
     Test-Registration $true
     Test-Registration $true
@@ -72,5 +93,5 @@ foreach ($year in '2022','2024') {
         Remove-Item -LiteralPath $path
     }
     Test-Registration $true
-    Write-Host "Revit $year registration passed. Test files in $dir"
+    Write-Host "Revit $year KR.Rebar $krVersion payload and registration passed. Test files in $dir"
 }

@@ -27,6 +27,7 @@ namespace KR.Rebar.Revit2024.Area
         internal AreaWindow(SlabSnapshot host, double[] covers, List<AreaChoice> systems,
             List<BarTypeSpec> bars, AreaRequest request, AreaLayout plan, string problem)
         {
+            WindowResources.EnsureLoaded();
             InitializeComponent();
             HelpMark.Describe(Systems, SystemLabel.Help);
             HelpMark.Describe(Major, MajorLabel.Help);

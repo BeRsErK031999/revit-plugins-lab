@@ -57,6 +57,9 @@ try {
     $output = Join-Path $PSScriptRoot 'src\KR.Rebar.Revit2024\bin\Release'
     if ($RevitYear -eq '2022') { $output = Join-Path $output 'Revit2022' }
     $bin = Join-Path $output 'net48'
+    if ($TestUI -and $RevitYear -eq '2024') {
+        & '.\tests\Integration\ColdWindowChecks.ps1' -Bin $bin -RevitDir $RevitDir
+    }
     $pdf = Join-Path $bin 'KR.Rebar.Pdf.exe'
     Copy-Item -LiteralPath 'src\KR.Rebar.Pdf\bin\Release\net48\KR.Rebar.Pdf.exe' -Destination $pdf -Force
     $check = Start-Process -FilePath $pdf -ArgumentList '--test' -PassThru -WindowStyle Hidden -Wait
@@ -81,8 +84,11 @@ try {
         'docs/vertical.md' = 'docs\vertical.md'
         'docs/area.md' = 'docs\area.md'
         'docs/isofields.md' = 'docs\isofields.md'
+        'docs/openings.md' = 'docs\openings.md'
         'examples/As-5400x3800.csv' = 'examples\As-5400x3800.csv'
         'examples/As-local-6000x4000.csv' = 'examples\As-local-6000x4000.csv'
+        'examples/As-demo.asp' = 'examples\As-demo.asp'
+        'examples/As-demo-report.csv' = 'examples\As-demo-report.csv'
         'docs/reference.md' = 'docs\reference.md'
         'docs/third-party.md' = 'docs\third-party.md'
         'payload/KR.Rebar.Pdf.exe' = $pdf

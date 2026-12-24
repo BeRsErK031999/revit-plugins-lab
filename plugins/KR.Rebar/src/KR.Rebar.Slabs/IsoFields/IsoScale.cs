@@ -9,8 +9,14 @@ namespace KR.Rebar.Slabs.IsoFields
         public const int RotatedColor=0x777D89;
         public static readonly int[] Colors={0x92CEFA,0x32ACCC,0x40B994,0xBDDA74,0xFFCA55,0xF47B41,0xC83755};
         public readonly double[] Limits;
-        public IsoScale(params double[] upperLimits)
+        public readonly int[] Palette;
+        public IsoScale(params double[] upperLimits):this(upperLimits,Colors) { }
+        public IsoScale(double[] upperLimits,int[] colors)
         {
+            if(colors==null || colors.Length!=7 || colors.Any(v=>v<0 || v>0xffffff || v==RotatedColor) ||
+               colors.Distinct().Count()!=7)
+                throw new InvalidDataException("Укажите семь разных цветов. Серый #777D89 зарезервирован для КЭ с повёрнутыми осями.");
+            Palette=(int[])colors.Clone();
             if(upperLimits==null || upperLimits.Length!=6)throw Invalid();
             Limits=(double[])upperLimits.Clone();
             for(int i=0;i<Limits.Length;i++)
@@ -31,6 +37,14 @@ namespace KR.Rebar.Slabs.IsoFields
         {
             for(int i=0;i<Limits.Length;i++)if(value<=Limits[i])return i;
             return Limits.Length;
+        }
+        public string Caption(int index,IFormatProvider culture)
+        {
+            // Never print two equal labels for different exact boundaries.
+            int digits=2;
+            while(digits<8 && (Math.Round(Limits[0],digits)==0 ||
+                Limits.Select(v=>Math.Round(v,digits)).Distinct().Count()!=Limits.Length))digits++;
+            return Limits[index].ToString(digits==8?"R":"0."+new string('#',digits),culture);
         }
     }
 }

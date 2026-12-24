@@ -51,7 +51,7 @@ namespace KR.Rebar.Revit2024.IsoFields
             }
         }
 
-        private sealed class Reader
+        internal sealed class Reader
         {
             readonly Floor floor;
             readonly SlabSnapshot slab;
@@ -71,6 +71,10 @@ namespace KR.Rebar.Revit2024.IsoFields
                         throw new InvalidOperationException("Обнаружены контейнеры, сварные сетки или системы по траектории. Для сравнения нужны стержни, массивы или системы по площади.");
                     foreach(var bar in data.GetRebarsInHost())
                     {
+#if !REVIT2022
+                        // Local detailing must never inflate the measured background.
+                        if(RebarWriter.IsOpening(bar)) continue;
+#endif
                         ReadPositions(bar,bar.NumberOfBarPositions,bar.DoesBarExistAtPosition,
                             i=>bar.GetTransformedCenterlineCurves(false,false,false,MultiplanarOption.IncludeAllMultiplanarCurves,i));
                     }

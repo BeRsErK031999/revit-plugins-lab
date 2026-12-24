@@ -63,7 +63,7 @@ namespace KR.Rebar.UI.IsoFields
                     g.LineTo(Pixel(r.X0,r.Y1),true,false);
                 }
             outline.Freeze();
-            var brush=(balance==null?IsoScale.Colors:new[]{0x6CACE8,0x52BA98,0xEC6B62,0x949DAA}).Select(Rgb).ToArray();
+            var brush=(balance==null?scale.Palette:new[]{0x6CACE8,0x52BA98,0xEC6B62,0x949DAA}).Select(Rgb).ToArray();
             var bins=new List<IsoPatch>[brush.Length+1];
             for(int i=0;i<bins.Length;i++)bins[i]=new List<IsoPatch>();
             foreach(var p in map.Patches)
@@ -142,7 +142,7 @@ namespace KR.Rebar.UI.IsoFields
             {
                 double x=size+step*i;
                 dc.DrawRectangle(brush[i],null,new Rect(x,top+size*1.95,step-1,size*.8));
-                var number=scale.Limits[Math.Min(i,scale.Limits.Length-1)].ToString("G5");
+                var number=scale.Caption(Math.Min(i,scale.Limits.Length-1),CultureInfo.GetCultureInfo("ru-RU"));
                 Write(dc,balance==null?(i==brush.Length-1?"> ":"≤ ")+number:captions[i],x+step/2,top+size*3.58,step*.94,size*.89,ink);
             }
         }

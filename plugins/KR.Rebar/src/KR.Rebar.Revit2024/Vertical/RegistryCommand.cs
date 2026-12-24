@@ -40,7 +40,8 @@ namespace KR.Rebar.Revit2024.Vertical
                 Guid focus = Guid.Empty;
                 while (true)
                 {
-                    var rows = register.Read().Select(s => Describe(doc, s)).ToList();
+                    var pins = new RebarWriter.PinIndex();
+                    var rows = register.Read().Select(s => DescribeWithPins(doc, s, pins)).ToList();
                     var window = new CageRegisterWindow(doc.Title, rows, focus, ui.Selection.GetElementIds().Count);
                     new WindowInteropHelper(window).Owner = app.MainWindowHandle;
                     if (window.ShowDialog() != true) return Result.Succeeded;
@@ -116,6 +117,11 @@ namespace KR.Rebar.Revit2024.Vertical
         // geometry validation before offering to change any physical element.
         internal static CageRow Describe(Document doc, CageSet item)
         {
+            return DescribeWithPins(doc, item, new RebarWriter.PinIndex());
+        }
+
+        static CageRow DescribeWithPins(Document doc, CageSet item, RebarWriter.PinIndex pins)
+        {
             var ids = new List<string>();
             var versions = new List<string>();
             int reinforced = 0;
@@ -131,6 +137,7 @@ namespace KR.Rebar.Revit2024.Vertical
                 }
                 ids.Add(e.Id.NumericValue().ToString());
                 versions.Add(e.UniqueId + ":" + e.VersionGuid);
+                if (!RebarWriter.AppendPinStamp(e, versions, pins)) unavailable = true;
                 using (var data = RebarHostData.GetRebarHostData(e))
                 {
                     if (data == null) { unavailable = true; continue; }

@@ -225,7 +225,7 @@ namespace KR.Rebar.Revit2024.Team
             {
                 Log.Error("team-open", ex);
                 if (current != null) current.Close();
-                TaskDialog.Show("KR.Rebar", "Не удалось открыть «Команду». " + ex.Message);
+                TaskDialog.Show("KR.Rebar", (log ? "Не удалось открыть «Журнал». " : "Не удалось открыть «Команду». ") + ex.Message);
                 return Result.Cancelled;
             }
         }

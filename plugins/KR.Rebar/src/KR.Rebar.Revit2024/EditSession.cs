@@ -13,22 +13,34 @@ namespace KR.Rebar.Revit2024
     internal sealed class EditSession : IExternalEventHandler
     {
         readonly Document document;
-        readonly SlabSnapshot slab;
-        readonly double?[] covers;
-        readonly WriteState state;
-        readonly SlabWindow window;
+        SlabSnapshot slab;
+        double?[] covers;
+        WriteState state;
+        SlabWindow window;
         readonly string op;
         ExternalEvent signal;
         LayoutPlan queued;
-        bool closed;
+        bool closed,reloading;
         internal EditSession(Document document,SlabSnapshot slab,double?[] covers,
                              WriteState state,SlabWindow window,string operation)
         {
             this.document=document; this.slab=slab; this.covers=covers;
             this.state=state; this.window=window; op=operation;
             signal=ExternalEvent.Create(this);
+            Attach();
+        }
+        void Attach()
+        {
             window.ApplyRequested+=Queue;
+            window.ReloadRequested+=Reload;
+            window.EnableReload();
             window.Closed+=Cleanup;
+        }
+        void Detach()
+        {
+            window.ApplyRequested-=Queue;
+            window.ReloadRequested-=Reload;
+            window.Closed-=Cleanup;
         }
 
         internal bool Owns(Document doc) {return document.IsValidObject && document.Equals(doc);}
@@ -50,11 +62,76 @@ namespace KR.Rebar.Revit2024
             if(closed)return;
             closed=true;
             queued=null;
-            window.ApplyRequested-=Queue; window.Closed-=Cleanup;
+            Detach();
             if(App.Active==this)App.Active=null;
             try {signal.Dispose();}
             catch(Exception ex){Log.Error(op,ex);}
         }
+        void Reload()
+        {
+            if(closed || reloading || queued!=null)return;
+            reloading=true;
+            try
+            {
+                if(signal.Raise()==ExternalEventRequest.Accepted)return;
+            }
+            catch(Exception ex){Log.Error(op,ex);}
+            reloading=false;
+            window.EndWrite("Завершите команду Revit и нажмите «Перечитать плиту».",true);
+        }
+
+        void ReadAgain(UIApplication app)
+        {
+            SlabWindow next=null;
+            try
+            {
+                if(app.ActiveUIDocument==null || !Owns(app.ActiveUIDocument.Document) || document.IsModifiable ||
+                    AtomicUpdate.IsPending)throw new InvalidOperationException("Вернитесь в исходный документ и завершите активную команду.");
+                var floor=document.GetElement(slab.Key) as Floor;
+                var fresh=SlabReader.Read(floor);
+                var protection=SlabReader.Covers(floor);
+                var catalog=SlabReader.Types(document);
+                var inspected=RebarWriter.Inspect(floor);
+                string reason=document.IsReadOnly?"Проект открыт только для чтения.":inspected.BlockReason;
+                next=new SlabWindow(fresh,catalog,protection,reason,inspected.OwnedCount,s=>Log.Write(op,s),floor.Id.NumericValue());
+                new System.Windows.Interop.WindowInteropHelper(next).Owner=app.MainWindowHandle;
+                string summary=next.RestoreFrom(window);
+                using(var dialog=new TaskDialog("KR.Rebar"))
+                {
+                    dialog.MainInstruction="Перечитать плиту ID "+floor.Id.NumericValue()+"?";
+                    dialog.MainContent=summary+"\nМодель не изменится.";
+                    dialog.CommonButtons=TaskDialogCommonButtons.Ok|TaskDialogCommonButtons.Cancel;
+                    dialog.DefaultButton=TaskDialogResult.Cancel;
+                    if(dialog.Show()!=TaskDialogResult.Ok)
+                    {
+                        window.EndWrite("Сохранена предыдущая схема. Перед размещением перечитайте плиту.",true);
+                        return;
+                    }
+                }
+                if(closed)return;
+                var old=window;
+                if(old.WindowState==WindowState.Normal)
+                {
+                    next.WindowStartupLocation=WindowStartupLocation.Manual;
+                    next.Left=old.Left;next.Top=old.Top;next.Width=old.Width;next.Height=old.Height;
+                }
+                next.Show();
+                Detach();
+                window=next;next=null;
+                slab=fresh;covers=protection;state=inspected;
+                Attach();
+                old.EndWrite("Плита перечитана.",true);
+                old.Close();
+                Focus();
+            }
+            catch(Exception ex)
+            {
+                Log.Error(op,ex);
+                if(!closed)window.EndWrite("Не удалось обновить плиту. "+ex.Message+" Повторите чтение.",true);
+            }
+            finally { if(next!=null)next.Close(); }
+        }
+
         void Queue(LayoutPlan plan)
         {
             if(closed || queued!=null) return;
@@ -80,7 +157,7 @@ namespace KR.Rebar.Revit2024
         static bool Same(RectMm a,RectMm b)
         {
             if(a==null || b==null)return a==b;
-            return Near(a.X0,b.X0)&&Near(a.Y0,b.Y0)&&Near(a.X1,b.X1)&&Near(a.Y1,b.Y1);
+            return a.SourceKey==b.SourceKey && Near(a.X0,b.X0)&&Near(a.Y0,b.Y0)&&Near(a.X1,b.X1)&&Near(a.Y1,b.Y1);
         }
 
         Floor Verify(UIApplication app,LayoutPlan plan)
@@ -107,6 +184,12 @@ namespace KR.Rebar.Revit2024
 
         public void Execute(UIApplication app)
         {
+            if(reloading)
+            {
+                reloading=false;
+                if(!closed)ReadAgain(app);
+                return;
+            }
             LayoutPlan plan=queued;
             queued=null;
             if(closed || plan==null) return;
@@ -139,7 +222,7 @@ namespace KR.Rebar.Revit2024
             {
                 Log.Error(op,ex);
                 if(!closed)window.EndWrite("Операция не подтверждена. "+ex.Message+
-                    " Закройте окно и выберите плиту заново. Код "+op,true);
+                    " Нажмите «Перечитать плиту». Код "+op,true);
                 return;
             }
             // Defer event disposal until the callback exits.

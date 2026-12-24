@@ -28,10 +28,12 @@ namespace KR.Rebar.Revit2024
                 host.CreateRibbonTab(TabName);
                 var bars=host.CreateRibbonPanel(TabName,"Армирование");
                 Add<SlabCommand>(bars,"Плиты","Сетки, проёмы и торцы. План и два сечения.",null);
+#if !REVIT2022
+                Add<OpeningReview.SlabOpeningsCommand>(bars,"Обрамление\nотверстий","Плита и направление буквенных осей. Обрамление отверстий и каркасы в перешейках с проверкой на плане.",
+                    "M3 9 H29 M3 22 H29 M9 3 V29 M22 3 V29 M12 12 H19 V19 H12 Z M4 6 H28 M4 25 H28 M6 4 V28 M25 4 V28");
+#endif
                 Add<IsoFields.IsoCommand>(bars,"Изополя\nЛИРА","Загрузить требуемую As из ЛИРА-САПР, наложить поле на план или подобрать сетки плиты.",
                     "M3 7 L12 4 21 7 29 4 V25 L21 28 12 25 3 28 Z M12 4 V25 M21 7 V28 M3 17 C10 6 18 28 29 14");
-                Add<Area.AreaCommand>(bars,"По площади","Создать систему армирования по площади на свободной плите.",
-                    "M5 5 H27 V27 H5 Z M5 13 L13 5 M5 21 L21 5 M7 27 L27 7 M15 27 L27 15 M23 27 L27 23");
                 Add<Vertical.WallCommand>(bars,"Стены","Сетки, проёмы и локальное усиление стен.",
                     "M5 5 H26 V27 H5 Z M10 5 V27 M16 5 V27 M22 5 V27 M5 10 H26 M5 16 H26 M5 22 H26");
                 Add<Vertical.CageCommand>(bars,"Колонны\nи пилоны","Продольные стержни, хомуты и групповая раскладка.",
@@ -61,6 +63,9 @@ namespace KR.Rebar.Revit2024
                     "M4 6 H28 V22 H15 L8 28 V22 H4 Z M9 12 H23 M9 17 H18");
                 Add<Team.LogCommand>(team,"Журнал","История действий и диагностика версии.",
                     "M8 6 H24 V28 H8 Z M13 4 H19 V8 H13 Z M11 13 H21 M11 18 H21 M11 23 H18");
+                var legacy=host.CreateRibbonPanel(TabName,"Дополнительно");
+                Add<Area.AreaCommand>(legacy,"По площади","Создать системное армирование Revit на свободной прямоугольной плите. Для отдельных стержней откройте «Плиты».",
+                    "M5 5 H27 V27 H5 Z M5 13 L13 5 M5 21 L21 5 M7 27 L27 7 M15 27 L27 15 M23 27 L27 23");
                 try { Team.TeamSession.Start(host); }
                 catch(Exception e) { Log.Error("team.start",e); }
                 host.ControlledApplication.DocumentClosing+=OnClosing;
@@ -189,7 +194,19 @@ namespace KR.Rebar.Revit2024
                 var floor=ui.Document.GetElement(id) as Floor;
                 if(floor==null)return Explain("Нужно выбрать перекрытие или фундаментную плиту текущего проекта.");
                 var sw=Stopwatch.StartNew();
-                var snapshot=SlabReader.Read(floor);
+                KR.Rebar.Core.SlabSnapshot snapshot;
+                try {snapshot=SlabReader.Read(floor);}
+                catch(InvalidOperationException failure)
+                {
+                    ui.Selection.SetElementIds(new[]{floor.Id});
+                    var invalid=failure as UnsupportedContour;
+                    if(invalid==null)return Explain(failure.Message);
+                    var detail=new SlabContourWindow(floor.Id.NumericValue(),invalid.Message,invalid.Loops,
+                        invalid.Loop,invalid.First,invalid.Last);
+                    new WindowInteropHelper(detail).Owner=app.MainWindowHandle;
+                    detail.ShowDialog();
+                    return Result.Cancelled;
+                }
                 var covers=SlabReader.Covers(floor);
                 var types=SlabReader.Types(ui.Document);
                 var state=RebarWriter.Inspect(floor);
@@ -219,7 +236,9 @@ namespace KR.Rebar.Revit2024
         static readonly object Gate=new object();
         internal static void Error(string op,Exception ex)
         {
-            Write(op,"error="+ex.GetType().FullName+" hr="+ex.HResult);
+            var cause=ex.GetBaseException();
+            Write(op,"error="+ex.GetType().FullName+" hr="+ex.HResult+
+                (cause==ex ? "" : " cause="+cause.GetType().FullName+" causeHr="+cause.HResult));
         }
         internal static void Write(string op,string entry)
         {

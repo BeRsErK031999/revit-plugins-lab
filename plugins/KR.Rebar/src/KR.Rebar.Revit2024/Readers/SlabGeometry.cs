@@ -5,6 +5,15 @@ using KR.Rebar.Core;
 
 namespace KR.Rebar.Revit2024
 {
+    internal sealed class UnsupportedContour : InvalidOperationException
+    {
+        internal readonly PointMm[][] Loops;
+        internal readonly int Loop,First,Last;
+        internal UnsupportedContour(string message,PointMm[][] loops,int loop,int first,int last)
+            :base(message)
+        {Loops=loops;Loop=loop;First=first;Last=last;}
+    }
+
     // Geometry boundary between Revit's extracted faces and the slab module.
     // Pure arithmetic, also compiled into the standalone geometry tests.
     internal static class SlabGeometry
@@ -55,10 +64,11 @@ namespace KR.Rebar.Revit2024
             double area = Math.Abs(SlabOutline.SignedArea(outline));
             Canonicalize(outline);
             var holes = new List<RectMm>();
-            var lowerHoles = bottom.Skip(1).Select(c=>Rectangle(c,origin,x,y)).ToList();
+            var lowerHoles = new List<RectMm>();
+            for(int i=1;i<bottom.Length;i++)lowerHoles.Add(Rectangle(bottom,i,origin,x,y));
             for (int i=1;i<top.Length;i++)
             {
-                var hole = Rectangle(top[i], origin, x, y);
+                var hole = Rectangle(top,i,origin,x,y);
                 var other = lowerHoles.FirstOrDefault(b=>Math.Abs(hole.X0-b.X0)<=Epsilon &&
                     Math.Abs(hole.Y0-b.Y0)<=Epsilon && Math.Abs(hole.X1-b.X1)<=Epsilon &&
                     Math.Abs(hole.Y1-b.Y1)<=Epsilon);
@@ -204,13 +214,31 @@ namespace KR.Rebar.Revit2024
             return new RectMm(minX,minY,maxX,maxY);
         }
 
-        static RectMm Rectangle(PointMm[] source, PointMm origin, PointMm x, PointMm y)
+        static RectMm Rectangle(PointMm[][] source, int index, PointMm origin, PointMm x, PointMm y)
         {
-            var pts = Project(source,origin,x,y);
+            var pts = Project(source[index],origin,x,y);
             var box = Bounds(pts);
             if (!IsBox(pts,box))
-                throw Invalid("Нужны прямоугольные сквозные проёмы с общими направлениями сторон вдоль локальных осей.");
+            {
+                string shape=pts.Length>4?"Сложный или ступенчатый проём":"Непрямоугольный или повёрнутый проём";
+                throw new UnsupportedContour(string.Format("{0} №{1}. X {2:0.##} – {3:0.##}, Y {4:0.##} – {5:0.##} мм. Нужен сквозной прямоугольник вдоль локальных осей.",
+                    shape,index,box.X0,box.X1,box.Y0,box.Y1),source.Select(c=>Project(c,origin,x,y)).ToArray(),index,0,pts.Length);
+            }
             return box;
+        }
+
+        internal static UnsupportedContour Curved(PointMm[][] source,int loop,int start,int end)
+        {
+            int outer=Enumerable.Range(0,source.Length).OrderByDescending(i=>Math.Abs(SlabOutline.SignedArea(source[i]))).First();
+            var ring=source[outer];
+            var x=ChooseAxis(ring);
+            var y=new PointMm(-x.Y,x.X,0);
+            var bounds=Bounds(Project(ring,ring[0],x,y));
+            var origin=new PointMm(ring[0].X+x.X*bounds.X0+y.X*bounds.Y0,ring[0].Y+x.Y*bounds.X0+y.Y*bounds.Y0,0);
+            var loops=source.Select(c=>Project(c,origin,x,y)).ToArray();
+            var point=loops[loop][start];
+            return new UnsupportedContour(string.Format("Дуга или кривая. {0}, начало участка X {1:0.##}, Y {2:0.##} мм. Допускаются только прямые рёбра. На схеме показана проекция для проверки.",
+                loop==outer?"Наружный контур":"Внутренний контур проёма",point.X,point.Y),loops,loop,start,end);
         }
 
         static bool IsBox(PointMm[] pts, RectMm box)

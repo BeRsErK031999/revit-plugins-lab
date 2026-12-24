@@ -31,7 +31,7 @@ namespace KR.Rebar.Slabs
                 var input = new SlabSettings(settings.TopX, settings.TopY, settings.BottomX, settings.BottomY,
                     settings.TopCover, settings.BottomCover, settings.SideCover, settings.TopXOuter,
                     settings.BottomXOuter, settings.LayerGap, settings.OpeningCover, frame, settings.EndCover,
-                    settings.Perimeter, false, fixedFrames);
+                    settings.Perimeter, false, fixedFrames,settings.OpeningRules);
                 var plan = SlabEngine.Build(slab, input, token);
                 if (!plan.IsValid) continue;
                 // All unchanged framing adds the same constant. The pi/4 factor cancels.
