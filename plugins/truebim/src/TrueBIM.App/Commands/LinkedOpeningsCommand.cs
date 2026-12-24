@@ -1,6 +1,5 @@
 #if REVIT2022_OR_GREATER
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Interop;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
@@ -10,8 +9,6 @@ using TrueBIM.App.Modules.Iszh;
 using TrueBIM.App.Modules.LinkedOpenings;
 using TrueBIM.App.Services;
 using TrueBIM.App.Services.Logging;
-using TrueBIM.App.UI;
-using TrueBIM.App.UI.DesignSystem;
 
 namespace TrueBIM.App.Commands;
 
@@ -68,6 +65,7 @@ public sealed class LinkedOpeningsCommand : IExternalCommand
         private readonly JsonSettingsStorage storage;
         private readonly string path;
         private readonly OpeningSettings settings;
+        private readonly OpeningHistory history;
         private readonly ExternalEvent externalEvent;
         private OpeningAction? pending;
         private bool closed;
@@ -82,7 +80,9 @@ public sealed class LinkedOpeningsCommand : IExternalCommand
             path = OpeningSettings.StoragePath((string.IsNullOrEmpty(doc.PathName) ? doc.Title : doc.PathName)
                 + "|" + doc.ProjectInformation.UniqueId);
             settings = storage.LoadOrDefault(path, () => new OpeningSettings());
+            history = OpeningHistory.ForProject(path);
             Window = new OpeningWindow(settings, Request);
+            Window.HistoryRequested += () => ShowResults();
             new WindowInteropHelper(Window).Owner = owner;
             externalEvent = ExternalEvent.Create(this);
             Window.Closed += (_, _) =>
@@ -169,6 +169,9 @@ public sealed class LinkedOpeningsCommand : IExternalCommand
 
             var options = new OpeningRequest(link, scope, selected.Categories.Select(RevitElementIds.Create).ToList(),
                 families, Window.Sizes!, selected.Section.Trim(), settings.Parameter.Trim());
+            string project = Document.Title;
+            string source = $"{link.GetLinkDocument().Title} (ID {link.Id})";
+            string area = $"{(scope is Level ? "Этаж" : "Вид")}: {scope.Name} (ID {scope.Id})";
             OpeningReport? report = null;
             if (!WorkProgress.Run(app.MainWindowHandle, Title,
                     progress => report = OpeningPlacement.Run(Document, options, progress)) || report == null)
@@ -176,41 +179,41 @@ public sealed class LinkedOpeningsCommand : IExternalCommand
                 Window.Status("Операция отменена.", false);
                 return;
             }
+            var result = new OpeningResult(DateTimeOffset.Now, project, source, area, report.Summary,
+                report.SearchTime.TotalSeconds, report.PlacementTime.TotalSeconds,
+                report.Created.Select(RevitElementIds.GetValue).ToArray(), report.Groups.ToArray(), report.Notes.ToArray());
+            var entry = history.Add(result, ex => logger.Error("Failed to save linked opening report.", ex));
             Window.UseLoadedFamilies(report);
             Window.Capture();
             Save();
             Window.Status($"Создано отверстий: {report.Created.Count}.", false);
-            reportWindow?.Close();
-            reportWindow = ShowReport(Window, report);
-            reportWindow.Closed += (_, _) => reportWindow = null;
+            ShowResults(entry, result);
         }
-    }
 
-    private static Window ShowReport(Window owner, OpeningReport report)
-    {
-        var window = new TrueBimWindow
+        private void ShowResults(OpeningEntry? newest = null, OpeningResult? result = null)
         {
-            Title = Title, Width = 650, Height = 410, MinHeight = 300, MinWidth = 480,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
-        window.Owner = owner;
-        var text = new System.Windows.Controls.TextBox
-        {
-            IsReadOnly = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Padding = TrueBimTheme.ControlPadding, BorderBrush = TrueBimBrushes.Border,
-            Text = $"Поиск пересечений — {report.SearchTime.TotalSeconds:0.00} с. " +
-                $"Создание отверстий — {report.PlacementTime.TotalSeconds:0.00} с.\n\n" +
-                (report.Created.Count == 0 ? "Нет новых отверстий. Проверьте область и выбранные категории."
-                : "ID отверстий: " + string.Join(", ", report.Created)) +
-                (report.Groups.Count == 0 ? "" : "\n\nОбщие отверстия для труб\n" + string.Join("\n", report.Groups)) +
-                (report.Notes.Count == 0 ? "" : "\n\nПропуски и замечания\n" + string.Join("\n", report.Notes))
-        };
-        var close = TrueBimUi.CreatePrimaryButton("Закрыть", TrueBimIcon.Check, (_, _) => window.Close());
-        window.Content = TrueBimUi.CreateWindowShell(TrueBimUi.CreateHeader("Результат", report.Summary,
-            report.Notes.Count == 0 ? TrueBimIcon.Info : TrueBimIcon.Warning), null, text, null,
-            TrueBimUi.CreateFooter(null, close));
-        window.Show();
-        return window;
+            bool failed = false;
+            var entries = history.List(ex =>
+            {
+                failed = true;
+                logger.Error("Failed to list linked opening reports.", ex);
+            });
+            if (newest != null)
+            {
+                entries.Remove(newest);
+                entries.Insert(0, newest);
+            }
+            if (failed) Window.Status("Не удалось прочитать историю с диска.");
+            if (entries.Count == 0)
+            {
+                if (!failed) Window.Status("В этом проекте ещё нет сохранённых отчётов.", false);
+                return;
+            }
+            reportWindow?.Close();
+            reportWindow = new OpeningResultWindow(Window, entries, result);
+            reportWindow.Closed += (_, _) => reportWindow = null;
+            reportWindow.Show();
+        }
     }
 }
 #endif
