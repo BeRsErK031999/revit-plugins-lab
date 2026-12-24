@@ -1,4 +1,3 @@
-#if REVIT2024_OR_GREATER && NET48
 using System.Windows.Interop;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
@@ -91,4 +90,3 @@ public sealed class SumParametersCommand : IExternalCommand
         }
     }
 }
-#endif
