@@ -7,6 +7,24 @@ namespace TrueBIM.App.Tests.Modules.SheetNumbering.Services;
 public sealed class DuplicateSheetNumberDetectorTests
 {
     [Fact]
+    public void Detect_BlocksUnchangedOwnerInPreviewAndUnselectedOwnerOutsideIt()
+    {
+        SheetNumberPreview[] preview =
+        [
+            Preview(1, "A", "B"), Preview(2, "B", "B"), Preview(3, "C", "D")
+        ];
+        SheetInfo[] existing = [Sheet(1, "A"), Sheet(2, "B"), Sheet(3, "C"), Sheet(4, "D")];
+
+        IReadOnlyList<DuplicateSheetNumberIssue> issues = new DuplicateSheetNumberDetector().Detect(preview, existing);
+
+        Assert.Equal(2, issues.Count);
+        Assert.Equal([1, 2], issues.Single(i => i.Kind == DuplicateSheetNumberIssueKind.Preview)
+            .Sheets.Select(s => s.ElementId));
+        Assert.Equal([3, 4], issues.Single(i => i.Kind == DuplicateSheetNumberIssueKind.ExistingDocument)
+            .Sheets.Select(s => s.ElementId));
+    }
+
+    [Fact]
     public void Detect_ReturnsNoIssuesWhenPreviewNumbersAreUnique()
     {
         DuplicateSheetNumberDetector detector = new();
