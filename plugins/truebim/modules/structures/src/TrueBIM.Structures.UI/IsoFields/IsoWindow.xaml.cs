@@ -16,7 +16,7 @@ using Microsoft.Win32;
 
 namespace TrueBIM.Structures.UI.IsoFields
 {
-    public enum IsoAction { None, Overlay, Remove, Reinforce }
+    public enum IsoAction { None, Overlay, Remove, Reinforce, Dxf, RemoveDxf }
 
     public partial class IsoWindow : Window
     {
@@ -141,9 +141,12 @@ namespace TrueBIM.Structures.UI.IsoFields
             ShowRotated.Visibility=HowAxes.Visibility=turned?Visibility.Visible:Visibility.Collapsed;
             if(turned)ShowRotated.Content="Показать "+Map.Rotated+" КЭ";
             VerifyNow.Visibility=verify?Visibility.Visible:Visibility.Collapsed;
+            DxfTool.IsEnabled=RemoveDxf.IsEnabled=idle;
+            UpdateInspection(available);
         }
         void ClearSteel(bool keepSurvey=false)
         {
+            ResetInspectionSource(keepSurvey);
             baseline=null;Baseline.Text="";estimate=null;
             if(!keepSurvey)SurveyDemand.Text="";
             Options.ItemsSource=null;ChoicePanel.Visibility=Visibility.Collapsed;
@@ -199,7 +202,7 @@ namespace TrueBIM.Structures.UI.IsoFields
                 var source=await Task.Run(()=>match?previous.CompareTable(file,token):IsoSource.Open(file,token),token);
                 if(!ready)return;
                 retryFile=null;
-                Map=null;ClearPicture();
+                Map=null;ResetRevision();ClearPicture();
                 DataFile=source;faces=source.Faces;
                 Empty.Visibility=Visibility.Collapsed;
                 if(!match)
@@ -392,7 +395,7 @@ namespace TrueBIM.Structures.UI.IsoFields
         async Task Refresh(bool geometry)
         {
             var cancel=Restart();building=false;
-            if(geometry){Map=null;ClearSteel();}
+            if(geometry){Map=null;ClearSteel();ResetRevision();}
             ClearPicture();
             if(!CommitScale())return;
             if(Level.SelectedIndex<0 || DataFile==null)return;
@@ -427,13 +430,21 @@ namespace TrueBIM.Structures.UI.IsoFields
                 var balance=compare && survey.Clash==null && map.BlockReason=="" ?
                     await Task.Run(()=>survey.Compare(map,layer,trim,cancel),cancel) : null;
                 cancel.ThrowIfCancellationRequested();
-                var frame=await Task.Run(()=>IsoRender.Create(map,layer,bands,alpha,labels,angle,viewScale,cancel,balance),cancel);
+                var frame=await RenderInspection(map,layer,bands,alpha,labels,compare,balance,cancel);
                 cancel.ThrowIfCancellationRequested();
                 Map=map;Raster=frame;scale=bands;Balance=balance;
                 if(survey!=null)Bars.IsEnabled=true;
                 Sheet.Width=frame.Image.PixelWidth;Sheet.Height=frame.Image.PixelHeight;
                 Picture.Source=frame.Image;
+                DisplayInspection();
                 DrawBars();FitSize();
+                if(frame.Revision!=null)
+                {
+                    PointInfo.Text="Наведите на КЭ для сравнения As. Щёлкните по легенде для фильтрации.";
+                    Status("ΔAs = сейчас − ранее    ·    сопоставлено КЭ "+frame.Revision.Matched+
+                        "    ·    "+timer.ElapsedMilliseconds+" мс    ·    для выгрузки доступен PNG");
+                    return;
+                }
                 if(survey!=null)
                 {
                     PointInfo.Text="Щёлкните по расчётной ячейке. Белые участки без КЭ не оценены.";
@@ -443,8 +454,9 @@ namespace TrueBIM.Structures.UI.IsoFields
                             balance.Partial?"    ·    Неполная проверка, есть пропуски или пересечения.":""));
                     return;
                 }
-                PointInfo.Text=whole?"Щёлкните по полю, чтобы узнать КЭ и As. DXF включает все отметки. PNG сохраняет этот этаж.":
-                    "Щёлкните внутри плиты, чтобы узнать номер КЭ и значение As. Кружок обозначает начало осей.";
+                PointInfo.Text=frame.Filtered?"Наведите на видимый КЭ для проверки As. С фильтром доступен только PNG.":
+                    whole?"Наведите на поле для проверки As. DXF включает все отметки. PNG сохраняет этот этаж.":
+                    "Наведите на плиту для проверки As и дефицита. Кружок обозначает начало осей.";
                 if(whole)
                 {
                     Status(string.Format("{0:N0} КЭ на отметке    ·    {1}    ·    максимум {2:0.###} см²/м    ·    {3} мс",
@@ -539,6 +551,7 @@ namespace TrueBIM.Structures.UI.IsoFields
             if(Raster==null)return;
             var p=e.GetPosition(Sheet);
             var q=Raster.Local(p.X,p.Y);
+            if(InspectAt(q.X,q.Y))return;
             var patch=Balance!=null?Balance.At(Map,q.X,q.Y):Map.At(q.X,q.Y,Component);
             if(patch!=null && Balance!=null){PointInfo.Text=Balance.Describe(patch);return;}
             PointInfo.Text=patch==null?"Здесь нет расчётного элемента.":!patch.AxisAligned?
@@ -558,16 +571,6 @@ namespace TrueBIM.Structures.UI.IsoFields
         void ZoomIn(object sender,RoutedEventArgs e){zoom=Math.Min(8,zoom*1.5);FitSize();}
         void ZoomOut(object sender,RoutedEventArgs e){zoom=Math.Max(1,zoom/1.5);FitSize();}
         void Fit(object sender,RoutedEventArgs e){zoom=1;FitSize();}
-
-        void CompareDxf(object sender,RoutedEventArgs e)
-        {
-            try
-            {
-                var viewer=new IsoDxfView(Raster==null?null:Map){Owner=this};
-                viewer.ShowDialog();
-            }
-            catch(Exception ex){Status(IsoInput.Explain(ex),true);}
-        }
 
         void OpenWalls(object sender,RoutedEventArgs e)
         {
@@ -595,11 +598,13 @@ namespace TrueBIM.Structures.UI.IsoFields
                 AddExtension=true,OverwritePrompt=false,FileName="As-"+new[]{"TopX","TopY","BottomX","BottomY"}[Component]};
             var balance=Balance;
             var current=Map;
+            var previous=RevisionSource;
             if(survey!=null)
             {
                 dialog.Filter="Карта с легендой (*.png)|*.png"+(balance!=null?"|Сверка по КЭ (*.csv)|*.csv":"");
                 dialog.FileName=(balance==null?"LIRA-":"Audit-")+dialog.FileName;
             }
+            if(previous!=null || Raster.Filtered)dialog.Filter="Карта с легендой (*.png)|*.png";
             if(dialog.ShowDialog(this)!=true)return;
             var dest=dialog.FileName;int kind=survey!=null && dialog.FilterIndex==2?3:dialog.FilterIndex;
             if(kind==4 && !whole)kind=5;
@@ -618,6 +623,8 @@ namespace TrueBIM.Structures.UI.IsoFields
                 {
                     using(file.LockUnchanged())
                     using(file.LockTable())
+                    using(previous==null?null:previous.LockUnchanged())
+                    using(previous==null?null:previous.LockTable())
                     {
                         if(File.Exists(dest))throw new IOException("Файл уже существует. Выберите новое имя.");
                         string temp=dest+"."+Guid.NewGuid().ToString("N")+".tmp";

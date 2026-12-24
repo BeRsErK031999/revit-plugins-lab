@@ -73,14 +73,19 @@ namespace TrueBIM.Structures.UI.IsoFields
                 var map=Map;var type=(BarTypeSpec)BarType.SelectedItem;
                 double nominal=type.NominalDiameter;
                 bool measured=sender==ObservedDemand || sender==DraftDemand;
-                if(measured)SurveyDemand.Text="";
+                ResetInspectionSource(false);
+                SurveyDemand.Text="";
                 Status("Проверяю потребность в четырёх направлениях…");
                 // Reading Revit positions stays on the command thread.
                 var source=measured?(sender==DraftDemand?preview:readObserved()):null;
                 if(measured && source==null)throw new InvalidOperationException("Источник для сравнения недоступен.");
                 double pitch=measured?0:IsoCsv.Number(Pitch.Text);
-                var demand=await Task.Run(()=>new IsoDemand(map,nominal,pitch,source,token),token);
+                var demand=await Task.Run(()=>new IsoDemand(map,nominal,pitch,source,token,true),token);
                 token.ThrowIfCancellationRequested();
+                inspectionLayers=demand.Layers;
+                inspectionName=sender==DraftDemand?"оси предпросмотра":"оси модели";
+                PointInfo.Text="Наведите на КЭ, чтобы увидеть потребность и дефицит. Фон — "+
+                    (measured?inspectionName:"ручной ввод")+".";
                 if(measured)
                 {
                     SurveyDemand.Text=Describe(demand,(sender==DraftDemand?"Предпросмотр плиты":"Модель")+

@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:TrueBIM.Structures.UI"
         Title="TrueBIM · КР    /    Изополя ЛИРА" Width="1190" Height="840" MinWidth="980" MinHeight="650"
-        WindowStartupLocation="CenterOwner" Background="#F3F6FA" FontFamily="Segoe UI" FontSize="13"
+        WindowStartupLocation="CenterOwner" Background="#F3F6FA" FontFamily="Segoe UI" FontSize="13" SizeChanged="WindowResized"
         Foreground="#182433" UseLayoutRounding="True" ShowInTaskbar="False" Language="ru-RU">
     <Window.Resources>
         <ResourceDictionary Source="/TrueBIM.Structures.UI;component/Controls.xaml"/>
@@ -67,8 +67,10 @@
                             <ComboBox Name="Level" SelectionChanged="RegistrationChanged"/>
                             <DockPanel HorizontalAlignment="Left" Margin="0,6,0,0">
                                 <ui:HelpMark DockPanel.Dock="Right" Title="Проверка геометрии" Text="Сравнить два текстовых DXF или наложить рёбра на контур текущей карты. Форматы LINE, LWPOLYLINE без дуг, SOLID, 3DFACE. Из цветов и подписей армирование не рассчитывается."/>
-                                <Button Content="Сравнить DXF…" Click="CompareDxf"/>
+                                <Button Name="DxfTool" Content="Сравнить DXF…" Click="CompareDxf" ToolTip="Открыть, привязать и сравнить чертежи. Для подложки выберите плиту на плане."/>
+                                <Button Name="RemoveDxf" Content="Снять DXF" Click="DetachDxf" Margin="6,0,0,0" Visibility="Collapsed" ToolTip="Удалить подложку DXF этой плиты с активного плана. Численная карта и арматура сохранятся."/>
                             </DockPanel>
+                            <TextBlock Name="DxfStatus" Visibility="Collapsed" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,5,0,2"/>
                             <StackPanel Name="Placement">
                             <TextBlock Text="Координаты отмеченного угла в ЛИРА, мм" Style="{StaticResource Caption}" Margin="0,10,0,4"/>
                             <DockPanel>
@@ -139,6 +141,21 @@
                                 <TextBox Name="Trim" Text="0" TextChanged="StyleChanged"/>
                                 <TextBlock Name="SurveyInfo" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap"/>
                                 <TextBlock Text="Сравнение по осям. Класс стали, анкеровка и несущая способность не проверяются." Margin="0,6,0,0" Foreground="{StaticResource Caution}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <StackPanel Name="InspectionOptions" Margin="0,9,0,0" Visibility="Collapsed">
+                                <DockPanel>
+                                    <Button Name="AllBands" Content="Показать все" DockPanel.Dock="Right" Padding="7,3" Click="RestoreBands"/>
+                                    <ui:HelpLabel Text="Диапазоны" Help="Щёлкните по цвету в легенде или снимите флажок. Скрытые КЭ не попадают в PNG и подложку. Для подбора и записи верните все диапазоны."/>
+                                </DockPanel>
+                                <UniformGrid Name="BandList" Columns="2" Margin="0,4,0,0"/>
+                                <StackPanel Name="RevisionPanel" Margin="0,8,0,0">
+                                    <DockPanel>
+                                        <ui:HelpMark DockPanel.Dock="Right" Title="Две ревизии расчёта" Text="Сначала откройте текущую карту, затем предыдущую. Сопоставляются контуры КЭ на одной отметке в общих осях ЛИРА. Красный означает рост требуемой As, синий — снижение. При смене сетки элементы без пары показаны отдельно. Значения из цветов DXF не извлекаются."/>
+                                        <Button DockPanel.Dock="Right" Name="RevisionReset" Content="Сброс" Visibility="Collapsed" Click="EndRevision" Margin="5,0,0,0" Padding="7,3"/>
+                                        <Button Name="RevisionOpen" Content="Сравнить с ревизией…" Padding="7,3" Click="OpenRevision"/>
+                                    </DockPanel>
+                                    <TextBlock Name="RevisionInfo" Margin="0,5,0,0" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
+                                </StackPanel>
                             </StackPanel>
                             <DockPanel Margin="0,10,0,0">
                                 <ui:HelpLabel Text="Насыщенность" Help="Уменьшите значение, чтобы лучше видеть линии плана под цветной заливкой. При 100 % заливка непрозрачна."/>
@@ -235,7 +252,7 @@
                         </StackPanel>
                     </DockPanel>
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
-                        <TextBlock Name="PointInfo" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
+                        <TextBlock Name="PointInfo" TextWrapping="Wrap" MinHeight="34" Style="{StaticResource Caption}"/>
                         <TextBlock Name="Issues" TextWrapping="Wrap" Foreground="{StaticResource Caution}" Margin="0,5,0,0"/>
                         <WrapPanel Name="IssueActions" Visibility="Collapsed" Margin="0,5,0,0">
                             <Button Name="ShowRotated" Click="RotatedClick" Margin="0,0,5,0"/>
@@ -249,19 +266,22 @@
                         <Border Name="Summary" Background="#F1F6FD" CornerRadius="6" Padding="12,9" Margin="0,6,0,0" Visibility="Collapsed">
                             <StackPanel>
                                 <TextBlock Name="Totals" FontWeight="SemiBold" Foreground="{StaticResource Primary}"/>
+                                <ScrollViewer Name="ReportPanel" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                 <Grid Name="Report" Margin="0,4,0,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition/><ColumnDefinition Width="1.25*"/><ColumnDefinition Width="1.25*"/>
                                         <ColumnDefinition Width="1.2*"/><ColumnDefinition/>
                                     </Grid.ColumnDefinitions>
                                 </Grid>
+                                </ScrollViewer>
                             </StackPanel>
                         </Border>
                     </StackPanel>
                     <Grid Background="#F6F8FB">
                         <ScrollViewer Name="Viewport" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" SizeChanged="Resize">
                             <Viewbox Name="FitView" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <Grid Name="Sheet" Background="Transparent" MouseLeftButtonDown="Pick" Cursor="Cross">
+                                <Grid Name="Sheet" Background="Transparent" MouseLeftButtonDown="Pick" Cursor="Cross"
+                                      MouseMove="HoverField" PreviewMouseLeftButtonDown="LegendClick">
                                     <Image Name="Picture" Stretch="Fill"/>
                                     <Path Name="Linework" Stroke="#102E50" StrokeThickness="3.5" Opacity=".86" IsHitTestVisible="False"/>
                                     <Path Name="Supplement" Stroke="#B40063" StrokeThickness="6" IsHitTestVisible="False"/>

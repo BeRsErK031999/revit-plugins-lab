@@ -35,6 +35,7 @@ namespace TrueBIM.Structures.Revit
             {
                 host.ControlledApplication.DocumentClosing += OnClosing;
                 Team.TeamSession.Start(host);
+                IsoFields.DxfRefresh.Start(host);
             }
             clients++;
         }
@@ -47,6 +48,8 @@ namespace TrueBIM.Structures.Revit
         public static void Stop(UIControlledApplication host)
         {
             if (clients == 0 || --clients > 0) return;
+            try { IsoFields.DxfRefresh.Stop(host); }
+            catch(Exception e){Log.Error("dxf.stop",e);}
             try { Team.TeamSession.Stop(host); }
             catch(Exception e){Log.Error("team.stop",e);}
             try { host.ControlledApplication.DocumentClosing-=OnClosing; if(Active!=null)Active.Stop(); }

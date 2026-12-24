@@ -399,6 +399,8 @@ static class WindowTests
             w.Close();
             IsoWindowTests.Run();
             IsoRomanUiTests.Run();
+            IsoDxfSetupUiTests.Run();
+            IsoInspectionUiTests.Run();
             OffsetTests.Run();
             SlabReviewWindowTests.Run();
             IsoWindowTests.Upgrade(folder,Save);

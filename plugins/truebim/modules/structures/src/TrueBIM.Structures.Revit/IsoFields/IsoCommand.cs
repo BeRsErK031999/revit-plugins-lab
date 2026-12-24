@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Interop;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
@@ -112,10 +113,54 @@ namespace TrueBIM.Structures.Revit.IsoFields
                 });
             if(owner!=null)dialog.Owner=owner;
             else new WindowInteropHelper(dialog).Owner=app.MainWindowHandle;
-            if(dialog.ShowDialog()!=true)return Result.Cancelled;
-            if(!floor.IsValidObject || floor.VersionGuid!=version || viewId!=doc.ActiveView.Id ||
-                !SlabReader.Covers(floor).SequenceEqual(covers) || !ui.Document.Equals(doc))
-                return Explain("Плита, защитные слои или вид изменились. Откройте команду заново.");
+            DxfPlan.Frame prepared = null;
+            string initialDxf = null;
+            if (unavailable == "")
+            {
+                try
+                {
+                    initialDxf = IsoOverlay.DxfField(floor, view);
+                    var saved = DxfPlan.Resolve(floor, view, snapshot, initialDxf);
+                    dialog.EnableDxf(saved, initialDxf != null, DxfRefresh.Warning(floor.UniqueId),
+                        async (settings, geometry, token) =>
+                        {
+                            var result = await Task.Run(() => DxfPlan.Prepare(snapshot, angle, settings, geometry, token), token);
+                            if (token.IsCancellationRequested) { result.Dispose(); return; }
+                            prepared = result;
+                        });
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("dxf.settings", ex);
+                    dialog.EnableDxf(null, false, "DXF. " + ex.Message, null);
+                }
+            }
+            try
+            {
+                if(dialog.ShowDialog()!=true)return Result.Cancelled;
+                if(!floor.IsValidObject || floor.VersionGuid!=version || viewId!=doc.ActiveView.Id ||
+                    !SlabReader.Covers(floor).SequenceEqual(covers) || !ui.Document.Equals(doc))
+                    return Explain("Плита, защитные слои или вид изменились. Откройте команду заново.");
+                if(dialog.Action==IsoAction.Dxf || dialog.Action==IsoAction.RemoveDxf)
+                {
+                    if(unavailable!="" || IsoOverlay.DxfField(floor,view)!=initialDxf)
+                        return Explain("План или подложка изменились. Проверьте DXF ещё раз.");
+                    if(dialog.Action==IsoAction.RemoveDxf)
+                    {
+                        if(!Confirm("Снять DXF этой плиты с активного плана?",
+                            "Численное изополе и арматура останутся на месте."))return Result.Cancelled;
+                        TaskDialog.Show(Title,DxfPlan.Remove(floor,view));
+                    }
+                    else
+                    {
+                        var message = DxfPlan.Write(floor, view, snapshot, prepared);
+                        prepared.Dispose();
+                        TaskDialog.Show(Title, message);
+                    }
+                    return Result.Succeeded;
+                }
+            }
+            finally { prepared?.Dispose(); }
             if(dialog.Action==IsoAction.Remove)
             {
                 if(!Confirm("Снять изополе этой плиты с активного плана?","Арматура останется на месте."))return Result.Cancelled;
@@ -126,8 +171,13 @@ namespace TrueBIM.Structures.Revit.IsoFields
             string info=string.Format("ЛИРА   Z = {0:0.###} мм, угол ({1:0.###}, {2:0.###}) мм, поворот {3}°.\n",
                 t.Z,t.X,t.Y,t.Turn*90);
             RebarWriter.Changes delta=null;
+            if (dialog.Raster == null || (dialog.Raster.Revision != null &&
+                (dialog.Raster.Revision.Unverified || dialog.RevisionSource == null)))
+                return Explain("Проверьте исходные данные и сверку ревизий перед записью.");
             if(dialog.Action==IsoAction.Reinforce)
             {
+                if (dialog.Raster.Filtered || dialog.RevisionSource != null)
+                    return Explain("Для армирования вернитесь к текущему расчёту и включите все диапазоны.");
                 if(map.Unverified!=0 || map.BlockReason!="" || dialog.Steel==null)
                     return Explain("Нужны сверенные расчётные поля и актуальная раскладка.");
                 var plan=dialog.Steel.Plan;
@@ -146,13 +196,17 @@ namespace TrueBIM.Structures.Revit.IsoFields
             string result;
             using(file.LockUnchanged())
             using(file.LockTable())
+            using(dialog.RevisionSource==null?null:dialog.RevisionSource.LockUnchanged())
+            using(dialog.RevisionSource==null?null:dialog.RevisionSource.LockTable())
             {
                 if(delta!=null)result=RebarWriter.Apply(floor,delta);
                 else
                 {
                     var frame=dialog.Raster;
                     result=IsoOverlay.Place(floor,view,snapshot,frame.Png,frame.WidthMm,frame.HeightMm,0,
-                        frame.OffsetUpMm,IsoFace.Labels[dialog.Component]+" "+file.Hash+" "+info.Trim());
+                        frame.OffsetUpMm,IsoFace.Labels[dialog.Component]+" "+file.Hash+
+                        (dialog.RevisionSource==null?"":" Δ "+dialog.RevisionSource.Hash)+
+                        (frame.Filtered?" · фильтр":"")+" "+(dialog.RevisionSource==null?info.Trim():"Z="+t.Z+" мм"));
                 }
             }
             Log.Write(operation,"iso="+dialog.Action+" sha256="+file.Hash+" cells="+map.Patches.Count);

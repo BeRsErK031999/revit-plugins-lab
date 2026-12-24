@@ -4,46 +4,134 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using TrueBIM.Structures.Core;
 using TrueBIM.Structures.Slabs.IsoFields;
 using Microsoft.Win32;
 
 namespace TrueBIM.Structures.UI.IsoFields
 {
-    // Geometry-only comparison, no surface values or write action by design.
+    // Geometry and view state only. The Revit adapter owns all document changes.
     public partial class IsoDxfView : Window
     {
+        sealed class Input
+        {
+            public IsoDxfGeometry Raw;
+            public IsoDxfSetup Setup;
+            public string[] Layers,LayerLabels,LevelLabels;
+            public double[] Levels;
+            public double? SingleLevel;
+            public bool[] Known;
+            public Input With(IsoDxfSetup setup)
+            {var copy=(Input)MemberwiseClone();copy.Setup=setup;return copy;}
+        }
         readonly CancellationTokenSource life=new CancellationTokenSource();
         readonly IsoDxfGeometry[] data=new IsoDxfGeometry[3];
+        readonly Input[] sources=new Input[2];
         CancellationTokenSource work;
-        bool active,dark;
+        bool active,dark,binding,canPlace,mustAlign;
         IsoEdgeComparison comparison;
+        IsoDxfSetup saved;
+        public IsoDxfSetup Placement {get;private set;}
+        public IsoDxfGeometry Geometry {get;private set;}
 
-        public IsoDxfView(IsoMap map)
+        public IsoDxfView(IsoMap map):this(map,null){}
+        public IsoDxfView(IsoMap map,SlabSnapshot host)
         {
             InitializeComponent();
+            Viewport.RenderTransform=transform;
+            Canvas.SizeChanged+=delegate{ShowMarkers();};
+            placeFields=new[]{From1,To1,From2,To2,From3,To3};
+            foreach(var input in placeFields)
+            {
+                input.ToolTip="X; Y; Z в миллиметрах. Z можно пропустить для одной отметки.";
+                input.TextChanged+=delegate{if(picking<0)HideMarkers();};
+            }
             Loaded+=async delegate
             {
-                if(map!=null)
+                if(life.IsCancellationRequested || active)return;
+                Busy(true);
+                if(map!=null || host!=null)
                 {
-                    First.IsEnabled=Second.IsEnabled=false;
                     var token=life.Token;
                     try
                     {
-                        data[2]=await Task.Run(()=>IsoDxfGeometry.Plan(map,token),token);
+                        var floor=host??map.Slab;
+                        data[2]=await Task.Run(()=>IsoDxfGeometry.Plan(map,floor,token),token);
                         token.ThrowIfCancellationRequested();
                         C.IsChecked=C.IsEnabled=true;
-                        Reference.Text=data[2].Name+". Расстояния до ближайших рёбер проверяются в XYZ для начала, конца X и конца Y габарита.";
+                        Reference.Text=data[2].Name;
+                        canPlace=canPlace && floor.Key!="LIRA:All";
                     }
                     catch(Exception ex){if(!token.IsCancellationRequested)Reference.Text=ex.Message;}
                     if(token.IsCancellationRequested)return;
-                    First.IsEnabled=Second.IsEnabled=true;
                 }
-                Controls.IsEnabled=active=true;await Refresh();
+                canPlace=canPlace && data[2]!=null;
+                Place.Visibility=ForPlan.Visibility=canPlace?Visibility.Visible:Visibility.Collapsed;
+                Busy(false);
+                if(saved!=null && canPlace)await ReadFile(saved.Path,0,saved.Units,saved);
+                else await Refresh();
             };
-            Closed+=delegate{active=false;life.Cancel();if(work!=null)work.Cancel();};
+            Closed+=delegate{active=false;life.Cancel();CancelPaint();};
+        }
+
+        public void EnablePlacement(IsoDxfSetup setup)
+        {canPlace=true;saved=setup==null?null:setup.Copy();}
+
+        void CancelPaint()
+        {
+            if(work==null)return;
+            work.Cancel();work.Dispose();work=null;
+        }
+        void Busy(bool busy)
+        {
+            if(busy)CancelPaint();
+            active=!busy;
+            First.IsEnabled=Second.IsEnabled=Controls.IsEnabled=Mode.IsEnabled=SwitchContrast.IsEnabled=active;
+            Availability();
+        }
+        void Confirm(object sender,RoutedEventArgs e){Availability();}
+        void Availability()
+        {
+            if(Place==null || Confirmed==null)return;
+            bool plan=active && canPlace && sources[0]!=null && picking<0 && displayed!=null;
+            bool need=mustAlign && sources[0]!=null && !sources[0].Setup.Aligned;
+            Confirmed.IsEnabled=!need;
+            Confirmed.ToolTip=need?"Единицы изменились. Привяжите DXF по точкам.":null;
+            Place.IsEnabled=plan && A.IsChecked==true && Mode.SelectedIndex==0 && OnlyDifferences.IsChecked!=true;
+            Place.Content=Confirmed.IsChecked==true?"Первый DXF на план":"На план…";
+            Place.ToolTip="План XY с первым DXF. Снимите флажок «Только различия DXF».";
+        }
+        void SendToPlan(object sender,RoutedEventArgs e)
+        {
+            if(!Place.IsEnabled || data[0]==null || !canPlace)return;
+            if(!Confirmed.IsEnabled)
+            {
+                SourceFile.SelectedIndex=0;
+                Registration.IsExpanded=true;
+                Pick.BringIntoView();
+                Status.Text="Единицы изменились. Заново привяжите первый DXF по точкам.";
+                return;
+            }
+            if(Confirmed.IsChecked!=true)
+            {
+                if(SourceFile.SelectedIndex!=0)SourceFile.SelectedIndex=0;
+                Scroll.ScrollToEnd();Confirmed.Focus();
+                Status.Text="Проверьте положение первого DXF относительно плиты и подтвердите привязку внизу слева.";
+                return;
+            }
+            if(sources[0].Levels.Length>1 && !sources[0].Setup.Level.HasValue)
+            {
+                SourceFile.SelectedIndex=0;FloorLevel.BringIntoView();
+                Status.Text="В первом DXF несколько отметок. Для плана выберите одну.";
+                return;
+            }
+            Placement=sources[0].Setup.Copy();Geometry=data[0];
+            if(!Placement.Level.HasValue)Placement.Level=sources[0].SingleLevel;
+            Placement.Opacity=(int)Math.Round(Alpha.Value);
+            Placement.AutoRefresh=Watch.IsChecked==true;
+            DialogResult=true;
         }
 
         async void Open(object sender,RoutedEventArgs e)
@@ -51,73 +139,134 @@ namespace TrueBIM.Structures.UI.IsoFields
             var dialog=new OpenFileDialog{Filter="Текстовый DXF (*.dxf)|*.dxf",CheckFileExists=true};
             if(dialog.ShowDialog(this)==true)await LoadFile(dialog.FileName,sender==Second);
         }
-        public async Task LoadFile(string path,bool second,int confirmedUnits=0)
+        public Task LoadFile(string path,bool second,int confirmedUnits=0)
+        {return ReadFile(path,second?1:0,confirmedUnits,null);}
+
+        async void ReadAgain(object sender,RoutedEventArgs e)
+        {
+            int k=SourceFile.SelectedIndex;
+            if(k<0 || sources[k]==null)return;
+            var config=sources[k].Setup.Copy();
+            if(k==0)config.AutoRefresh=Watch.IsChecked==true;
+            await ReadFile(config.Path,k,config.Units,config);
+        }
+
+        async Task ReadFile(string path,int k,int units,IsoDxfSetup prior)
         {
             if(!active)return;
-            if(work!=null)work.Cancel();
-            active=false;Controls.IsEnabled=First.IsEnabled=Second.IsEnabled=false;
+            var previous=sources[k]!=null?sources[k].Setup:k==0?saved:null;
+            Busy(true);
             Status.Text="Читаю контуры DXF…";
             var token=life.Token;
+            string failure=null;
             try
             {
-                var file=await Task.Run(()=>IsoDxfGeometry.Read(path,token),token);
+                var raw=await Task.Run(()=>IsoDxfGeometry.Read(path,token),token);
                 token.ThrowIfCancellationRequested();
-                if(file.Units==0)
+                bool assumed=raw.Units==0;
+                if(prior!=null && (assumed?!prior.AssumedUnits:raw.Units!=prior.Units))
+                    throw new InvalidDataException("Единицы DXF изменились или не указаны. Откройте файл заново и проверьте привязку.");
+                if(assumed)
                 {
-                    if(confirmedUnits==0)
+                    if(units==0)
                     {
-                        var answer=MessageBox.Show(this,"В файле "+file.Name+" единицы не указаны. Координаты в метрах?\n\n"+
+                        var answer=MessageBox.Show(this,"В файле "+raw.Name+" единицы не указаны. Координаты в метрах?\n\n"+
                             "Да — метры (× 1000).\nНет — миллиметры.\nОтмена — оставить прежнюю геометрию.",
                             "Единицы DXF",MessageBoxButton.YesNoCancel,MessageBoxImage.Question,MessageBoxResult.Cancel);
                         if(answer!=MessageBoxResult.Yes && answer!=MessageBoxResult.No)
-                        {Status.Text="Загрузка отменена. Сохранены предыдущие данные.";return;}
-                        confirmedUnits=answer==MessageBoxResult.Yes?6:4;
+                        throw new OperationCanceledException("Загрузка отменена.");
+                        units=answer==MessageBoxResult.Yes?6:4;
                     }
-                    file=await Task.Run(()=>file.WithUnits(confirmedUnits,token),token);
-                    token.ThrowIfCancellationRequested();
+                    raw=await Task.Run(()=>raw.WithUnits(units,token),token);
                 }
-                var reference=data[2];
-                string distances="";
-                if(reference!=null)
+                var setup=prior==null?new IsoDxfSetup():prior.Copy();
+                setup.Path=Path.GetFullPath(path);setup.Units=raw.Units;setup.AssumedUnits=assumed;
+                var entry=await Task.Run(()=>
                 {
-                    var values=await Task.Run(()=>reference.Anchors.Select(p=>file.Distance(p,token)).ToArray(),token);
-                    token.ThrowIfCancellationRequested();
-                    distances=string.Format("\nДо рёбер, мм    O {0:0.##}  X {1:0.##}  Y {2:0.##}",values[0],values[1],values[2]);
-                    var contour=await Task.Run(()=>new IsoEdgeComparison(reference,file,token),token);
-                    token.ThrowIfCancellationRequested();
-                    distances+="\nРёбра карты в DXF  "+contour.Common+" / "+reference.Edges.Count;
+                    var layers=raw.Layers.OrderBy(name=>name,StringComparer.OrdinalIgnoreCase).ToArray();
+                    var known=new bool[4];
+                    foreach(string name in layers)
+                    {
+                        int layer=IsoDxfSetup.LayerDirection(name);
+                        if(layer>=0)known[layer]=true;
+                    }
+                    var levels=raw.Elevations(token);
+                    return new Input{Setup=setup,Raw=raw,Layers=layers,Levels=levels,Known=known,
+                        SingleLevel=levels.Length==1?raw.SingleElevation(token):null,
+                        LayerLabels=new[]{"Все слои"}.Concat(layers).ToArray(),
+                        LevelLabels=new[]{"Все отметки"}.Concat(levels.Select(z=>z.ToString("0.###"))).ToArray()};
+                },token);
+                await Install(k,entry,token);
+                if(k==0)
+                {
+                    if(previous!=null && previous.Units!=setup.Units)mustAlign=true;
+                    Alpha.Value=setup.Opacity;Watch.IsChecked=setup.AutoRefresh;
                 }
-                var other=data[second?0:1];
-                var pair=other==null?null:await Task.Run(()=>new IsoEdgeComparison(second?other:file,second?file:other,token),token);
-                token.ThrowIfCancellationRequested();
-                comparison=pair;
-                OnlyDifferences.IsEnabled=pair!=null;
-                DifferenceInfo.Text=pair==null?"Загрузите второй DXF для сравнения.":
-                    string.Format("Совпало {0:N0}, из них {3:N0} с допуском 0,1 мм по обоим концам в XYZ · только в первом {1:N0} · только во втором {2:N0}. Деление отрезка меняет результат.",
-                        pair.Common,pair.FirstOnly,pair.SecondOnly,pair.WithinTolerance);
-                data[second?1:0]=file;
-                var box=second?B:A;var label=second?InfoB:InfoA;
-                box.IsEnabled=true;box.IsChecked=true;
-                label.Text=string.Format("{0}  ·  {1}\nРёбер {2:N0}, дублей и нулевых {3:N0}, пропущено объектов {4:N0}.",
-                    file.Name,(file.UnitsConfirmed?"вручную ":"")+(file.Units==6?"м → мм":"мм"),file.Edges.Count,file.Duplicates,file.Skipped)+distances;
+                if(prior==null)ClearInputs();
             }
             catch(Exception ex)
             {
-                if(!token.IsCancellationRequested)Status.Text=IsoInput.Explain(ex)+" Предыдущие данные сохранены.";
-                return;
+                if(token.IsCancellationRequested)return;
+                failure=(ex is OperationCanceledException?ex.Message:IsoInput.Explain(ex))+
+                    (sources[k]!=null?" Предыдущие данные сохранены.":"");
             }
-            finally{if(!token.IsCancellationRequested)Controls.IsEnabled=First.IsEnabled=Second.IsEnabled=active=true;}
-            await Refresh();
+            finally{if(!token.IsCancellationRequested)Busy(false);}
+            if(failure==null || displayed==null)await Refresh();
+            if(failure!=null && !token.IsCancellationRequested)Status.Text=failure;
         }
-        async void Changed(object sender,RoutedEventArgs e){if(active)await Refresh();}
+
+        // Calculate the complete candidate first. No partial state is installed
+        // if the replacement file is corrupt or its saved layer has disappeared.
+        async Task Install(int k,Input entry,CancellationToken token)
+        {
+            var reference=data[2];var other=data[1-k];
+            var file=await Task.Run(()=>entry.Setup.Apply(entry.Raw,token),token);
+            string distances="";
+            if(reference!=null)
+            {
+                var values=await Task.Run(()=>reference.Anchors.Select(p=>file.Distance(p,token)).ToArray(),token);
+                distances=string.Format("\nДо рёбер, мм    O {0:0.##}  X {1:0.##}  Y {2:0.##}",values[0],values[1],values[2]);
+                var contour=await Task.Run(()=>new IsoEdgeComparison(reference,file,token),token);
+                distances+="\nЦеликом совпало рёбер "+contour.Common+" из "+reference.Edges.Count;
+            }
+            var pair=other==null?null:await Task.Run(()=>new IsoEdgeComparison(k==1?other:file,k==1?file:other,token),token);
+            token.ThrowIfCancellationRequested();
+            comparison=pair;
+            OnlyDifferences.IsEnabled=pair!=null;
+            DifferenceInfo.Text=pair==null?"Загрузите второй DXF для сравнения.":
+                string.Format("Совпало {0:N0}, из них {3:N0} с допуском 0,1 мм · только в первом {1:N0} · только во втором {2:N0}.",
+                    pair.Common,pair.FirstOnly,pair.SecondOnly,pair.WithinTolerance);
+            data[k]=file;sources[k]=entry;
+            var box=k==1?B:A;var label=k==1?InfoB:InfoA;
+            box.IsEnabled=true;box.IsChecked=true;
+            label.Text=string.Format("{0}  ·  {1}\nРёбер {2:N0} из {3:N0}, пропущено объектов {4:N0}.",
+                file.Name,(file.UnitsConfirmed?"вручную ":"")+(file.Units==6?"м → мм":"мм"),
+                file.Edges.Count,entry.Raw.Edges.Count,file.Skipped)+distances;
+            label.ToolTip=entry.Setup.Path+"\nДублей и нулевых рёбер "+entry.Raw.Duplicates+
+                "\nРазбиение ребра на части меняет число совпадений.";
+            if(k==0)Confirmed.IsChecked=false;
+            EndPick();
+            Settings.Visibility=Visibility.Visible;
+            for(int i=0;i<2;i++)((ComboBoxItem)SourceFile.Items[i]).IsEnabled=sources[i]!=null;
+            SourceFile.SelectedIndex=k;
+            ShowFilters();
+        }
+
+        async void Changed(object sender,RoutedEventArgs e)
+        {
+            if(active){EndPick();Availability();await Refresh();}
+        }
         async void Contrast(object sender,RoutedEventArgs e)
         {
             dark=!dark;Canvas.Background=new SolidColorBrush(dark?Color.FromRgb(24,36,51):Color.FromRgb(244,247,250));
-            if(active)await Refresh();
+            if(active)await Refresh(false);
         }
-        async Task Refresh()
+        async void AlphaChanged(object sender,RoutedPropertyChangedEventArgs<double> e)
+        {if(active && canPlace && sources[0]!=null){sources[0].Setup.Opacity=(int)Alpha.Value;await Refresh(false);}}
+
+        async Task Refresh(bool fit=true)
         {
-            if(work!=null){work.Cancel();work.Dispose();}
+            CancelPaint();
             work=CancellationTokenSource.CreateLinkedTokenSource(life.Token);
             var token=work.Token;
             var files=new[]{A.IsChecked==true?data[0]:null,B.IsChecked==true?data[1]:null,C.IsChecked==true?data[2]:null};
@@ -125,76 +274,31 @@ namespace TrueBIM.Structures.UI.IsoFields
             bool night=dark;
             var changes=OnlyDifferences.IsChecked==true?comparison:null;
             bool crop=Crop.IsChecked==true && files[2]!=null;
-            Scene.Source=null;Empty.Visibility=files.All(x=>x==null)?Visibility.Visible:Visibility.Collapsed;
-            if(Empty.Visibility==Visibility.Visible){Status.Text="Принимаются LINE, LWPOLYLINE без дуг, SOLID и 3DFACE в пространстве модели.";return;}
+            double alpha=canPlace?Alpha.Value/100:1;
+            if(picking>=0)
+            {
+                int selected=PickSource();
+                for(int i=0;i<3;i++)files[i]=i==selected?data[i]:null;
+                mode=0;changes=null;crop=false;alpha=1;
+            }
+            if(fit)transform.Matrix=Matrix.Identity;
+            if(Scene.Source!=null)Prior.Source=Scene.Source;
+            Scene.Source=null;displayed=null;ShowMarkers();Availability();
+            Empty.Visibility=files.All(x=>x==null)?Visibility.Visible:Visibility.Collapsed;
+            if(Empty.Visibility==Visibility.Visible){Prior.Source=null;Status.Text="Принимаются LINE, LWPOLYLINE без дуг, SOLID и 3DFACE в пространстве модели.";return;}
             Status.Text="Строю проекцию…";
             try
             {
                 await Task.Delay(60,token);
-                var frame=await Task.Run(()=>Draw(files,mode,night,crop,changes,token),token);
-                token.ThrowIfCancellationRequested();Scene.Source=frame;
-                Status.Text=changes!=null && changes.FirstOnly+changes.SecondOnly==0?
+                var frame=await Task.Run(()=>Draw(files,mode,night,crop,changes,alpha,token),token);
+                token.ThrowIfCancellationRequested();displayed=frame;Scene.Source=frame.Image;Prior.Source=null;ShowMarkers();Availability();
+                Status.Text=picking>=0?MouseHint.Text:
+                    canPlace && !Confirmed.IsEnabled?"Единицы изменились. Заново привяжите первый DXF по точкам.":
+                    changes!=null && changes.FirstOnly+changes.SecondOnly==0?
                     "Различий в отрезках не обнаружено. Проверьте пропущенные объекты, цвета и легенды отдельно.":
-                    "Общее начало и масштаб, мм. Совпадение рёбер не подтверждает расчёт. Проверьте ориентацию, проёмы и отметки.";
+                    "Размеры в мм. Проверьте ориентацию, проёмы и отметки. Совпадение рёбер не подтверждает расчёт.";
             }
-            catch(Exception ex){if(!token.IsCancellationRequested)Status.Text=ex.Message;}
-        }
-        static Point Project(PointMm p,int mode)
-        {
-            switch(mode)
-            {
-                case 0:return new Point(p.X,-p.Y);
-                case 1:return new Point(p.X,-p.Z);
-                case 2:return new Point(p.Y,-p.Z);
-                default:return new Point(.8*p.X+.6*p.Y,.24*p.X-.32*p.Y-.916515139*p.Z);
-            }
-        }
-        static BitmapSource Draw(IsoDxfGeometry[] files,int mode,bool dark,bool crop,IsoEdgeComparison changes,CancellationToken cancel)
-        {
-            var box=Rect.Empty;
-            for(int i=0;i<files.Length;i++)
-            {
-                if(files[i]==null || (crop && i!=2))continue;
-                foreach(var edge in files[i].Edges)
-                {
-                    cancel.ThrowIfCancellationRequested();
-                    box.Union(Project(edge.A,mode));box.Union(Project(edge.B,mode));
-                }
-            }
-            double scale=Math.Min(1180/Math.Max(.1,box.Width),860/Math.Max(.1,box.Height));
-            Point center=new Point(box.X+box.Width/2,box.Y+box.Height/2);
-            Func<PointMm,Point> screen=p=>new Point(640,480)+scale*(Project(p,mode)-center);
-            var visual=new DrawingVisual();
-            var colors=dark?new[]{Colors.DeepSkyBlue,Colors.Orange,Colors.SpringGreen}:
-                new[]{Color.FromRgb(14,100,168),Color.FromRgb(195,68,16),Color.FromRgb(0,131,82)};
-            using(var dc=visual.RenderOpen())
-                for(int i=0;i<files.Length;i++)
-                {
-                    if(files[i]==null)continue;
-                    var pen=new Pen(new SolidColorBrush(colors[i]),i==0?4:i==1?2.75:1.75);
-                    if(i==2)pen.DashStyle=DashStyles.Dash;
-                    var list=files[i].Edges;
-                    for(int start=0;start<list.Count;start+=2048)
-                    {
-                        cancel.ThrowIfCancellationRequested();
-                        var geo=new StreamGeometry();
-                        using(var g=geo.Open())
-                            for(int j=start;j<Math.Min(list.Count,start+2048);j++)
-                            {
-                                if(i<2 && changes!=null && changes.Matched(i,j))continue;
-                                Point a=screen(list[j].A),b=screen(list[j].B);
-                                if(Math.Max(a.X,b.X)<0 || Math.Min(a.X,b.X)>1280 ||
-                                   Math.Max(a.Y,b.Y)<0 || Math.Min(a.Y,b.Y)>960)continue;
-                                if(Math.Abs(a.X)>1e6 || Math.Abs(b.X)>1e6 || Math.Abs(a.Y)>1e6 || Math.Abs(b.Y)>1e6)
-                                    throw new InvalidDataException("Проверьте единицы DXF или снимите ограничение по карте.");
-                                g.BeginFigure(a,false,false);g.LineTo(b,true,false);
-                            }
-                        geo.Freeze();dc.DrawGeometry(null,pen,geo);
-                    }
-                }
-            cancel.ThrowIfCancellationRequested();
-            var bitmap=new RenderTargetBitmap(1280,960,96,96,PixelFormats.Pbgra32);
-            bitmap.Render(visual);bitmap.Freeze();return bitmap;
+            catch(Exception ex){if(!token.IsCancellationRequested){Prior.Source=null;Status.Text=ex.Message;}}
         }
     }
 }

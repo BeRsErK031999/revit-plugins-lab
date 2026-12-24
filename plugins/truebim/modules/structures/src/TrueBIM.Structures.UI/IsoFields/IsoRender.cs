@@ -19,6 +19,12 @@ namespace TrueBIM.Structures.UI.IsoFields
         public readonly BitmapSource Image;
         public readonly byte[] Png;
         public readonly Geometry LineClip;
+        public readonly IsoPointIndex Points;
+        public readonly IsoRevision Revision;
+        public readonly int Hidden;
+        public bool Filtered { get {return Hidden!=0;} }
+        internal readonly int[] Colors,Counts;
+        internal readonly string[] Captions;
         readonly double cos,sin,ppm,centerX,centerY;
         readonly SlabSnapshot slab;
         readonly Typeface font=new Typeface("Segoe UI Semibold");
@@ -28,7 +34,19 @@ namespace TrueBIM.Structures.UI.IsoFields
         {return new SolidColorBrush(Color.FromRgb((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb));}
         public static IsoRender Create(IsoMap map,int layer,IsoScale scale,int opacity,bool labels,
             double angle,int viewScale,CancellationToken cancel,IsoBalance balance=null)
-        {return new IsoRender(map,layer,scale,opacity,labels,angle,viewScale,cancel,balance);}
+        {return new IsoRender(map,layer,scale,opacity,labels,angle,viewScale,cancel,balance,null,0,false);}
+        internal static IsoRender Interactive(IsoMap map,int layer,IsoScale scale,int opacity,bool labels,
+            double angle,int viewScale,CancellationToken cancel,IsoBalance balance,IsoRevision revision,int hidden)
+        {
+            return new IsoRender(revision==null?map:revision.Current,layer,scale,opacity,labels,
+                angle,viewScale,cancel,balance,revision,hidden,true);
+        }
+        internal int LegendHit(Point pixel)
+        {
+            double top=Image.PixelHeight-4.9*size;
+            if(pixel.Y<top+1.75*size || pixel.Y>top+4.4*size || pixel.X<size || pixel.X>=Image.PixelWidth-size)return -1;
+            return (int)((pixel.X-size)*Colors.Length/(Image.PixelWidth-2*size));
+        }
         public Point Pixel(double x,double y)
         {
             x-=slab.Length/2;y-=slab.Width/2;
@@ -40,9 +58,11 @@ namespace TrueBIM.Structures.UI.IsoFields
             return new Point(slab.Length/2+cos*x+sin*y,slab.Width/2-sin*x+cos*y);
         }
         private IsoRender(IsoMap map,int layer,IsoScale scale,int opacity,bool labels,double angle,int viewScale,
-            CancellationToken cancel,IsoBalance balance)
+            CancellationToken cancel,IsoBalance balance,IsoRevision revision,int hidden,bool inspect)
         {
             slab=map.Slab;cos=Math.Cos(angle);sin=Math.Sin(angle);
+            Hidden=hidden;Revision=revision;
+            if(inspect)Points=new IsoPointIndex(slab,layer,balance);
             double w=Math.Abs(cos)*slab.Length+Math.Abs(sin)*slab.Width,
                    h=Math.Abs(sin)*slab.Length+Math.Abs(cos)*slab.Width;
             double fontMm=Math.Max(Math.Max(w,h)/35,Math.Min(3.2*viewScale,Math.Max(w,h)/25));
@@ -63,11 +83,26 @@ namespace TrueBIM.Structures.UI.IsoFields
                     g.LineTo(Pixel(r.X0,r.Y1),true,false);
                 }
             outline.Freeze();
-            var brush=(balance==null?scale.Palette:new[]{0x6CACE8,0x52BA98,0xEC6B62,0x949DAA}).Select(Rgb).ToArray();
+            Colors=revision!=null?new[]{0xD6E0E7,0x2479BF,0xD94B3F,0x966DAF,0xE9A421}:
+                balance==null?scale.Palette:new[]{0x6CACE8,0x52BA98,0xEC6B62,0x949DAA};
+            Captions=revision!=null?new[]{"Без изменений","Снижение","Рост","Только ранее","Только сейчас"}:
+                balance!=null?new[]{"Запас >10 %","Запас 0–10 %","Дефицит","Проверить"}:
+                Enumerable.Range(0,7).Select(i=>(i==6?"> ":"≤ ")+scale.Caption(Math.Min(i,5),CultureInfo.GetCultureInfo("ru-RU"))).ToArray();
+            var brush=Colors.Select(Rgb).ToArray();
+            Counts=new int[brush.Length+1];
             var bins=new List<IsoPatch>[brush.Length+1];
             for(int i=0;i<bins.Length;i++)bins[i]=new List<IsoPatch>();
-            foreach(var p in map.Patches)
-                bins[balance!=null?balance.Bin(p):p.AxisAligned?scale.Bin(p.Cell.Value(layer)):brush.Length].Add(p);
+            var all=revision==null?map.Patches:map.Patches.Concat(revision.Removed);
+            foreach(var p in all)
+            {
+                cancel.ThrowIfCancellationRequested();
+                int i=revision!=null?revision.Bin(p,layer):balance!=null?balance.Bin(p):
+                    p.AxisAligned?scale.Bin(p.Cell.Value(layer)):brush.Length;
+                Counts[i]++;
+                if((hidden&(1<<i))!=0)continue;
+                bins[i].Add(p);
+                if(Points!=null)Points.Add(p,i);
+            }
             var field=new DrawingGroup();
             RenderOptions.SetEdgeMode(field,EdgeMode.Aliased);
             using(var d=field.Open())
@@ -97,7 +132,7 @@ namespace TrueBIM.Structures.UI.IsoFields
                 dc.Pop();
                 var clip=new GeometryGroup { FillRule=FillRule.EvenOdd };
                 clip.Children.Add(outline);
-                if(labels)DrawLabels(dc,map,layer,cancel,clip);
+                if(labels)DrawLabels(dc,map,layer,cancel,clip,bins);
                 clip.Freeze();LineClip=clip;
                 dc.Pop();
                 // In file mode the bounds only define the clipping rectangle.
@@ -108,10 +143,22 @@ namespace TrueBIM.Structures.UI.IsoFields
             }
             cancel.ThrowIfCancellationRequested();
             var bitmap=new RenderTargetBitmap(nx,ny,96,96,PixelFormats.Pbgra32);
-            bitmap.Render(visual);bitmap.Freeze();Image=bitmap;
+            bitmap.Render(visual);
+            // Even a completely filtered field has an opaque legend. On a
+            // disconnected desktop WPF may silently return all transparent pixels.
+            VerifyRendered(bitmap,nx/2,(int)(ny-2.5*size));
+            bitmap.Freeze();Image=bitmap;
             var enc=new PngBitmapEncoder();
             enc.Frames.Add(BitmapFrame.Create(bitmap));
             using(var stream=new MemoryStream()){enc.Save(stream);Png=stream.ToArray();}
+        }
+
+        internal static void VerifyRendered(BitmapSource bitmap,int x,int y)
+        {
+            var pixel=new byte[4];
+            bitmap.CopyPixels(new Int32Rect(x,y,1,1),pixel,4,0);
+            if(pixel[3]==0)throw new InvalidOperationException(
+                "Не удалось отрисовать карту. Проверьте подключение экрана и повторите просмотр.");
         }
 
         FormattedText Text(string value,double height,Brush color)
@@ -136,19 +183,24 @@ namespace TrueBIM.Structures.UI.IsoFields
                 IsoFace.Labels[layer],map.Registration.Z,map.Peaks[layer],warning);
             if(balance!=null)title=string.Format("{0} · Z {1:0.##} мм · исключено с концов {2:0.#} мм · As треб., см²/м{3}",
                 IsoFace.Labels[layer],map.Registration.Z,balance.Trim,balance.Partial?" · НЕПОЛНАЯ ПРОВЕРКА":"");
-            Write(dc,title,nx/2.0,top+size,nx-2*size,size,map.Unverified==map.Rotated && (balance==null || !balance.Partial)?ink:Rgb(0xA52638));
-            string[] captions={"Запас >10 %","Запас 0–10 %","Дефицит","Проверить"};
+            if(Revision!=null)title=string.Format("ΔAs · сейчас − ранее · {0} · см²/м · Z {1:0.###} мм{2}{3}",
+                IsoFace.Labels[layer],map.Registration.Z,Revision.Unverified?" · БЕЗ СВЕРКИ":"",
+                Counts[Colors.Length]>0?" · серый — иные оси":"");
+            if(Filtered)title+=" · ФИЛЬТР";
+            bool caution=Filtered || (Revision!=null && Revision.Unverified) || map.Unverified>map.Rotated || (balance!=null && balance.Partial);
+            Write(dc,title,nx/2.0,top+size,nx-2*size,size,caution?Rgb(0xA52638):ink);
             for(int i=0;i<brush.Length;i++)
             {
                 double x=size+step*i;
-                dc.DrawRectangle(brush[i],null,new Rect(x,top+size*1.95,step-1,size*.8));
-                var number=scale.Caption(Math.Min(i,scale.Limits.Length-1),CultureInfo.GetCultureInfo("ru-RU"));
-                Write(dc,balance==null?(i==brush.Length-1?"> ":"≤ ")+number:captions[i],x+step/2,top+size*3.58,step*.94,size*.89,ink);
+                bool off=(Hidden&(1<<i))!=0;
+                dc.DrawRectangle(off?Rgb(0xE4E8EB):brush[i],null,new Rect(x,top+size*1.95,step-1,size*.8));
+                if(off)dc.DrawLine(new Pen(ink,.05*size),new Point(x,top+size*2.75),new Point(x+step-1,top+size*1.95));
+                Write(dc,Captions[i],x+step/2,top+size*3.58,step*.94,size*.89,ink);
             }
         }
         struct LabelPoint
         {
-            public double X,Y,Value;
+            public double X,Y,Value,Signed;
         }
 
         bool InOpening(double x,double y)
@@ -188,15 +240,17 @@ namespace TrueBIM.Structures.UI.IsoFields
             }
         }
 
-        void DrawLabels(DrawingContext dc,IsoMap map,int layer,CancellationToken cancel,GeometryGroup clip)
+        void DrawLabels(DrawingContext dc,IsoMap map,int layer,CancellationToken cancel,GeometryGroup clip,List<IsoPatch>[] bins)
         {
             var peaks=new Dictionary<int,LabelPoint>();
             double dx=4.6*size,dy=2.15*size;
-            foreach(var p in map.Patches)
+            foreach(var bin in bins)
+            foreach(var p in bin)
             {
                 cancel.ThrowIfCancellationRequested();
-                double value=p.Cell.Value(layer);
-                if(!p.AxisAligned || value==0)continue;
+                double signed=Revision==null?p.Cell.Value(layer):Revision.Delta(p,layer);
+                double value=Math.Abs(signed);
+                if(!p.AxisAligned || double.IsNaN(value) || value<1e-9)continue;
                 double x=0,y=0;
                 foreach(var v in p.Vertices){x+=v.X;y+=v.Y;}
                 x/=p.Vertices.Length;y/=p.Vertices.Length;
@@ -205,10 +259,10 @@ namespace TrueBIM.Structures.UI.IsoFields
                 int key=(int)(pt.Y/dy)*1000+(int)(pt.X/dx);
                 LabelPoint old;
                 if(!peaks.TryGetValue(key,out old)||old.Value<value)
-                    peaks[key]=new LabelPoint{X=x,Y=y,Value=value};
+                    peaks[key]=new LabelPoint{X=x,Y=y,Value=value,Signed=signed};
             }
             var points=peaks.Values.OrderBy(p=>p.X).ToArray();
-            HideCovered(points,map,layer,cancel);
+            if(Revision==null && !Filtered)HideCovered(points,map,layer,cancel);
             var boxes=new List<Rect>();
             var repeats=new Dictionary<string,int>();
             bool dense=map.Patches.Count>400;
@@ -218,7 +272,8 @@ namespace TrueBIM.Structures.UI.IsoFields
                 cancel.ThrowIfCancellationRequested();
                 if(p.Value==0)break;
                 var pt=Pixel(p.X,p.Y);
-                string text=p.Value.ToString("0.##");
+                string text=Revision==null?p.Value.ToString("0.##"):
+                    p.Value<.001?(p.Signed>0?"+<0,001":"−<0,001"):p.Signed.ToString("+0.###;-0.###;0");
                 int count;
                 repeats.TryGetValue(text,out count);
                 if(dense && count>=3)continue;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -54,12 +55,17 @@ namespace TrueBIM.Structures.Slabs.IsoFields
         public readonly double[] ExtraPerMetre=new double[4];
         public readonly double[] PeakDeficit=new double[4],AreaM2=new double[4];
         public readonly double[] Required;
+        // Optional per-element snapshots reuse the four comparisons already
+        // performed for the summary. Only the interactive view retains them.
+        public readonly IReadOnlyList<IsoBalance> Layers;
         public IsoDemand(IsoMap map,double nominal,double pitch,CancellationToken cancel)
             : this(map,nominal,pitch,null,cancel) {}
 
         // With a survey, the selected diameter is used only to express the
         // shortage in equivalent additional bars per metre at the worst bay.
         public IsoDemand(IsoMap map,double nominal,double pitch,IsoSurvey observed,CancellationToken cancel)
+            : this(map,nominal,pitch,observed,cancel,false) {}
+        public IsoDemand(IsoMap map,double nominal,double pitch,IsoSurvey observed,CancellationToken cancel,bool inspect)
         {
             cancel.ThrowIfCancellationRequested();
             if(map==null || map.Slab.Key=="LIRA:All")
@@ -73,12 +79,15 @@ namespace TrueBIM.Structures.Slabs.IsoFields
             SlabValidator.CheckSlab(slab);
             var coverage=new IsoSteelMap(slab,map.Cells,cancel);
             var mask=observed==null?null:new bool[map.Patches.Count];
+            var layers=inspect && observed!=null?new IsoBalance[4]:null;
+            if(layers!=null)Layers=Array.AsReadOnly(layers);
             for(int k=0;k<4;k++)
             {
                 if(observed==null)PeakDeficit[k]=Math.Max(0,Required[k]-Background);
                 else
                 {
                     var values=observed.CompareLayer(map,k,0,cancel,true);
+                    if(layers!=null)layers[k]=values;
                     Unknown[k]=values.Unknown;
                     for(int i=0;i<map.Patches.Count;i++)
                     {

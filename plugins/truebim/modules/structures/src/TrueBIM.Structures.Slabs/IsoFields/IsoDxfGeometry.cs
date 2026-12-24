@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text;
 using System.Globalization;
 using System.Threading;
 using TrueBIM.Structures.Core;
@@ -9,7 +11,7 @@ namespace TrueBIM.Structures.Slabs.IsoFields
 {
     // Bounded geometry-only preview of model space. Never resolve an INSERT,
     // a reference, a path or text. Do not interpret RGB values as demand.
-    public sealed class IsoDxfGeometry
+    public sealed partial class IsoDxfGeometry
     {
         public struct Edge : IEquatable<Edge>
         {
@@ -26,7 +28,12 @@ namespace TrueBIM.Structures.Slabs.IsoFields
             public override int GetHashCode(){unchecked{return Hash(A)*397^Hash(B);}}
         }
         const int Limit=300000;
-        HashSet<Edge> seen=new HashSet<Edge>();
+        Dictionary<Edge,int> seen=new Dictionary<Edge,int>();
+        // The global edge set stays unique. Coincident edges in different layers
+        // must still be addressable when the user hides all but one layer.
+        Dictionary<string,List<int>> byLayer=new Dictionary<string,List<int>>(StringComparer.OrdinalIgnoreCase);
+        public string Hash {get;private set;}
+        public IEnumerable<string> Layers {get{return byLayer.Keys;}}
         readonly List<Edge> edges=new List<Edge>();
         public readonly IReadOnlyList<Edge> Edges;
         public int Skipped {get;private set;}
@@ -38,12 +45,22 @@ namespace TrueBIM.Structures.Slabs.IsoFields
         public readonly PointMm[] Anchors=new PointMm[3];
         int count;
         IsoDxfGeometry(){Edges=edges.AsReadOnly();}
-        void Add(PointMm a,PointMm b)
+        void Add(PointMm a,PointMm b,string layer=null)
         {
             if(++count>1200000 || edges.Count>=Limit)throw new InvalidDataException("Слишком много рёбер. Выгрузите DXF одного этажа.");
             var edge=new Edge(a,b);
-            if((a.X==b.X && a.Y==b.Y && a.Z==b.Z) || !seen.Add(edge)){Duplicates++;return;}
-            edges.Add(edge);
+            if(a.X==b.X && a.Y==b.Y && a.Z==b.Z){Duplicates++;return;}
+            int index;
+            if(seen.TryGetValue(edge,out index))Duplicates++;
+            else {index=edges.Count;seen.Add(edge,index);edges.Add(edge);}
+            if(layer==null)return;
+            List<int> indices;
+            if(!byLayer.TryGetValue(layer,out indices))
+            {
+                if(byLayer.Count>=16384)throw new InvalidDataException("Слишком много слоёв DXF. Выгрузите один этаж.");
+                byLayer.Add(layer,indices=new List<int>());
+            }
+            indices.Add(index);
         }
         public static IsoDxfGeometry Read(string path,CancellationToken cancel)
         {
@@ -52,11 +69,20 @@ namespace TrueBIM.Structures.Slabs.IsoFields
             using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
             {
                 if(file.Length==0 || file.Length>64L*1024*1024)throw new InvalidDataException("Нужен текстовый DXF до 64 МБ.");
-                using(var reader=new StreamReader(file))
+                cancel.ThrowIfCancellationRequested();
+                string hash=IsoSource.Digest(file,cancel);
+                // Classic Russian DXF uses ANSI-1251. Do not silently collapse
+                // distinct names into the same replacement-character sequence.
+                for(int attempt=0;;attempt++)
                 {
-                    var item=new IsoDxfGeometry{Name=Path.GetFileName(path)};
-                    item.Parse(reader,cancel);
-                    return item;
+                    file.Position=0;
+                    var encoding=attempt==0?new UTF8Encoding(false,true):Encoding.GetEncoding(1251);
+                    using(var reader=new StreamReader(file,encoding,true,16384,true))
+                    {
+                        var item=new IsoDxfGeometry{Name=Path.GetFileName(path),Hash=hash};
+                        try {item.Parse(reader,cancel);return item;}
+                        catch(DecoderFallbackException){if(attempt!=0)throw;}
+                    }
                 }
             }
         }
@@ -67,7 +93,7 @@ namespace TrueBIM.Structures.Slabs.IsoFields
             if(Units!=0 || (units!=4 && units!=6))
                 throw new InvalidDataException("Проверьте единицы DXF. Повторный пересчёт запрещён.");
             var value=new IsoDxfGeometry{Name=Name,Units=units,UnitsConfirmed=true,Entities=Entities,
-                Skipped=Skipped,Duplicates=Duplicates};
+                Skipped=Skipped,Duplicates=Duplicates,Hash=Hash,byLayer=byLayer};
             for(int i=0;i<edges.Count;i++)
             {
                 if((i&1023)==0)cancel.ThrowIfCancellationRequested();
@@ -88,13 +114,25 @@ namespace TrueBIM.Structures.Slabs.IsoFields
         // The distances below are diagnostics, never an engineering tolerance.
         public static IsoDxfGeometry Plan(IsoMap map,CancellationToken cancel)
         {
-            var slab=map.Slab;
+            return Plan(map, map.Slab, cancel);
+        }
+        public static IsoDxfGeometry Plan(IsoMap map,SlabSnapshot slab,CancellationToken cancel)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(slab==null || (slab.Key=="LIRA:All" && map==null))
+                throw new InvalidDataException("Нет опорного контура для привязки DXF.");
             var result=new IsoDxfGeometry{Units=4,Name=slab.Key=="LIRA:All"?"Сетка этажа ЛИРА":"Контур плиты Revit"};
             Func<double,double,PointMm> world=(x,y)=>slab.ToWorld(new PointMm(x,y,slab.Thickness));
             result.Anchors[0]=world(0,0);result.Anchors[1]=world(slab.Length,0);result.Anchors[2]=world(0,slab.Width);
             if(slab.Key!="LIRA:All")
             {
-                foreach(var r in slab.Contours)
+                var previous=slab.Outline[slab.Outline.Count-1];
+                foreach(var current in slab.Outline)
+                {
+                    result.Add(world(previous.X,previous.Y),world(current.X,current.Y));
+                    previous=current;
+                }
+                foreach(var r in slab.Openings)
                 {
                     var a=world(r.X0,r.Y0);var b=world(r.X1,r.Y0);var c=world(r.X1,r.Y1);var d=world(r.X0,r.Y1);
                     result.Add(a,b);result.Add(b,c);result.Add(c,d);result.Add(d,a);
@@ -155,7 +193,7 @@ namespace TrueBIM.Structures.Slabs.IsoFields
         }
         sealed class Record
         {
-            internal string Kind;
+            internal string Kind,Layer="0";
             internal readonly double[,] Points=new double[4,3];
             internal readonly bool[,] Present=new bool[4,3];
             internal readonly List<double> X=new List<double>(),Y=new List<double>();
@@ -202,6 +240,12 @@ namespace TrueBIM.Structures.Slabs.IsoFields
                     continue;
                 }
                 if(item==null)continue;
+                if(code==8)
+                {
+                    if(s.Length>255 || s.Any(char.IsControl))throw new InvalidDataException("Некорректное имя слоя DXF.");
+                    item.Layer=s.Length==0?"0":s;
+                    continue;
+                }
                 if(code==67 && s!="0" || code==60 && s!="0"){item.Exclude=true;continue;}
                 if(code==70 && item.Kind=="LWPOLYLINE"){item.Closed=(Number(s)&1)!=0;continue;}
                 if(code==90 && item.Kind=="LWPOLYLINE"){item.Expected=Number(s);continue;}
@@ -239,9 +283,9 @@ namespace TrueBIM.Structures.Slabs.IsoFields
                 var first=new PointMm(r.X[0],r.Y[0],r.Elevation);var last=first;
                 for(int i=1;i<r.X.Count;i++)
                 {
-                    var next=new PointMm(r.X[i],r.Y[i],r.Elevation);Add(last,next);last=next;
+                    var next=new PointMm(r.X[i],r.Y[i],r.Elevation);Add(last,next,r.Layer);last=next;
                 }
-                if(r.Closed)Add(last,first);return;
+                if(r.Closed)Add(last,first,r.Layer);return;
             }
             int n=r.Kind=="LINE"?2:!r.Present[3,0] && !r.Present[3,1]?3:4;
             var p=new PointMm[n];
@@ -251,8 +295,8 @@ namespace TrueBIM.Structures.Slabs.IsoFields
                 p[i]=new PointMm(r.Points[i,0],r.Points[i,1],r.Points[i,2]);
             }
             if(n==4 && r.Kind=="SOLID"){var q=p[3];p[3]=p[2];p[2]=q;}
-            for(int i=1;i<n;i++)Add(p[i-1],p[i]);
-            if(n>2)Add(p[n-1],p[0]);
+            for(int i=1;i<n;i++)Add(p[i-1],p[i],r.Layer);
+            if(n>2)Add(p[n-1],p[0],r.Layer);
         }
     }
 }
