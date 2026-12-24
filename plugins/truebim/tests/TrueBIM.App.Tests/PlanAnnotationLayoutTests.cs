@@ -1411,6 +1411,59 @@ public sealed class PlanAnnotationLayoutTests
         Assert.Equal(expected, PlanLayout.SpanRecessedCorners(bottom, left / 304.8, right / 304.8, 0,
             firstBay / 304.8, lastBay / 304.8));
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FacadeNumbersFitBetweenGridAndWitnessWithoutMovingTicks(bool horizontal)
+    {
+        var layout = new PlanLayout(1);
+        var lane = new DimensionLane(horizontal, -21.65, 1);
+        double[] ticks = [-6.65, 3.3, 4.5, 31.5, 40.5, 67.5, 78.65];
+        Assert.True(lane.Fit(layout, ticks, lane.Axis, [5.4, 5.4, 7.05, 5.4, 7.05, 7.05], 4.15, false));
+        var thickness = lane.Labels[1];
+        var line = lane.Lines[0];
+        lane.ClearPierText(layout, ticks, [0, 36, 72]);
+        Assert.Equal(lane.Point(-3.325, lane.Axis), lane.Labels[0].Anchor);
+        Assert.Equal(thickness, lane.Labels[1]);
+        Assert.Equal(lane.Point(38.25, lane.Axis), lane.Labels[3].Anchor);
+        Assert.Equal(lane.Point(75.325, lane.Axis), lane.Labels[5].Anchor);
+        Assert.Equal(line, lane.Lines[0]);
+    }
+
+    [Fact]
+    public void RecessedPierShelfClearsItsOwnWitnessAndReservesTheNewLeader()
+    {
+        var layout = new PlanLayout(1);
+        var lane = new DimensionLane(true, -20.15, 1);
+        double[] ticks = [-5, 33.45, 38.55, 69.45];
+        layout.Grid(new(35.92, -30, 36.08, 10));
+        Assert.True(lane.Fit(layout, ticks, lane.Axis, [7.05, 5.4, 7.05], 4.15, false));
+        var before = lane.Labels[1];
+        var outer = lane.Labels[0];
+        Assert.True(before.Bounds.Right > ticks[1]);
+        lane.ClearPierText(layout, ticks, [0, 36]);
+        var after = lane.Labels[1];
+        Assert.Equal(ticks[1] - 1, after.Bounds.Right, 6);
+        Assert.Equal(before.Anchor.Y, after.Anchor.Y);
+        Assert.Equal(outer, lane.Labels[0]);
+        Assert.Equal(PlanBox.Span(new(36, lane.Axis), after.Anchor).Expand(0.18), lane.Lines[1]);
+    }
+
+    [Fact]
+    public void PierTextStaysPutWhenThereIsNoFreeHalf()
+    {
+        var layout = new PlanLayout(1);
+        var lane = new DimensionLane(true, 0, 1);
+        double[] ticks = [0, 9];
+        Assert.True(lane.Fit(layout, ticks, lane.Axis, [5.4], 4.15, false));
+        var before = lane.Labels.Single();
+        lane.ClearPierText(layout, ticks, [3, 6]);
+        Assert.Equal(before, lane.Labels.Single());
+        layout.Reserve(new(7, 0, 9, 3));
+        lane.ClearPierText(layout, ticks, [4.5]);
+        Assert.Equal(before, lane.Labels.Single());
+    }
+
     [Fact]
     public void CutPiersCanReplaceInsetSillsOnlyWithBothEndReturnsAndCompleteBays()
     {

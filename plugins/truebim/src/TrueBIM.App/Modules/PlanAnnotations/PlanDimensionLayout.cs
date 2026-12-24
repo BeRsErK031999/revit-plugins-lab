@@ -59,7 +59,7 @@ internal static class PlanDimensionLayout
 
     public static DimensionLane Arrange(PlanContext plan, Dimension dim, IReadOnlyList<double> stations,
         bool horizontal, double axis, double? wallAxis, bool keepSide, IReadOnlyList<double>? sections,
-        bool corridor, bool fixedSection = false)
+        bool corridor, bool fixedSection, bool clearPiers)
     {
         double paper = plan.Paper;
         var size = TextSize(plan, dim);
@@ -131,6 +131,14 @@ internal static class PlanDimensionLayout
             if (cost < 1) break;
         }
         if (best == null) throw new InvalidOperationException("Нет свободного ряда для всех чисел размера.");
+        if (clearPiers)
+        {
+            var direction = horizontal ? plan.View.UpDirection : plan.View.RightDirection;
+            var grids = plan.Visible.OfType<Grid>().Select(g => g.Curve).OfType<Line>()
+                .Where(l => Math.Abs(l.Direction.DotProduct(direction)) > 0.999999)
+                .Select(l => Along(plan.Project(l.GetEndPoint(0)))).ToList();
+            best.ClearPierText(plan.Layout, stations, grids);
+        }
         if (wallAxis == axis && !corridor && widths.Count == 2 && sections != null &&
             Math.Min(stations[1] - stations[0], stations[2] - stations[1]) <= paper)
             best.ClearTieGrid(plan.Layout, stations);

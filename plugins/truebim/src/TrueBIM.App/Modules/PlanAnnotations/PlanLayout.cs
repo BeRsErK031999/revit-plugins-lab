@@ -1059,6 +1059,56 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
         }
     }
 
+    // At a pier the grid continues through the facade dimension to the
+    // outer grid chain. Centre inline text in the wider clear half. With
+    // equal halves the positive side avoids the rising slash on the first tick.
+    public void ClearPierText(PlanLayout layout, IReadOnlyList<double> stations, IReadOnlyList<double> grids)
+    {
+        for (int i = 0; i < Labels.Count; i++)
+        {
+            var label = Labels[i];
+            var along = horizontal ? label.Anchor.X : label.Anchor.Y;
+            var across = horizontal ? label.Anchor.Y : label.Anchor.X;
+            var start = stations[i];
+            var end = stations[i + 1];
+            var origin = Point((start + end) / 2, axis);
+            bool leader = Math.Abs(across - axis) > 0.01 * paper;
+            double target;
+            if (leader)
+            {
+                // A short label on a shelf may still straddle its own witness.
+                if (along >= start && along <= end) continue;
+                if (Math.Min(Math.Abs(start - along), Math.Abs(end - along)) > label.Width / 2) continue;
+                var room = label.Width / 2 + paper;
+                target = along < (start + end) / 2 ? start - room : end + room;
+                if (grids.Any(g => Math.Abs(g - target) < room)) continue;
+            }
+            else
+            {
+                var cuts = grids.Where(g => g > start && g < end).ToList();
+                if (cuts.Count != 1 || Math.Abs(cuts[0] - along) > label.Width / 2) continue;
+                var grid = cuts[0];
+                var left = grid - start;
+                var right = end - grid;
+                // The reserved box includes padding. Only the glyphs have
+                // to fit between a grid and a tick on the same line.
+                if (Math.Max(left, right) < 0.82 * label.Width) continue;
+                target = right + 1e-8 >= left ? grid + right / 2 : grid - left / 2;
+            }
+            var moved = label with { Anchor = Point(target, across) };
+            var box = moved.Bounds.Expand(0.2 * paper);
+            if (!layout.Free(box) || Labels.Where((_, j) => i != j).Any(l => box.Intersects(l.Bounds))) continue;
+            if (leader)
+            {
+                var oldLine = PlanBox.Span(origin, label.Anchor).Expand(0.18 * paper);
+                var index = Lines.IndexOf(oldLine);
+                if (index < 1 || !layout.LeaderFits(origin, moved.Anchor)) continue;
+                Lines[index] = PlanBox.Span(origin, moved.Anchor).Expand(0.18 * paper);
+            }
+            Labels[i] = moved;
+        }
+    }
+
     // Outer labels can sit beyond the last tick. Only group interior ones.
     public static int ShortRunEnd(IReadOnlyList<double> stations, IReadOnlyList<double> widths,
         int first, double paper)

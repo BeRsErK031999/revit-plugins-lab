@@ -4,8 +4,10 @@ namespace TrueBIM.App.Modules.PlanAnnotations;
 
 internal sealed partial class PlanDimensions
 {
-    private List<Station>? ProjectingPiers(IReadOnlyList<Station> row, Run sample, double boundary, int sign, bool sills)
+    private List<Station>? ProjectingPiers(IReadOnlyList<Station> row, Run sample, double boundary, int sign,
+        bool sills, out bool clearPiers)
     {
+        clearPiers = sills;
         var first = row[0];
         var last = row[row.Count - 1];
         var returns = runs.Where(r => r.Horizontal != sample.Horizontal && Included(r.Wall) &&
@@ -83,6 +85,7 @@ internal sealed partial class PlanDimensions
         {
             stations.RemoveAt(stations.Count - 2);
             stations.RemoveAt(1);
+            clearPiers = true;
         }
         return stations;
     }

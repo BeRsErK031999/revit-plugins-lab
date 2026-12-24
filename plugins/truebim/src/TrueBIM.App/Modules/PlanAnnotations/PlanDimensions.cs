@@ -355,8 +355,9 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             bool sills = ordered.Count > 5 && sign < 0 && !faces.Any(f =>
                 f.Horizontal == horizontal && ids.Contains(f.Wall) && OnFace(f, axis));
             if ((ordered.Count <= 5 || sills) &&
-                ProjectingPiers(ordered, sample, boundary, sign, sills) is { } piers &&
-                Create(piers, horizontal, boundary + sign * FacadeOffset, $"Выступы фасада · {row.First().Wall.Name}"))
+                ProjectingPiers(ordered, sample, boundary, sign, sills, out var clearPiers) is { } piers &&
+                Create(piers, horizontal, boundary + sign * FacadeOffset, $"Выступы фасада · {sample.Wall.Name}",
+                    clearPiers: clearPiers))
                 return true;
             if (Create(ordered, horizontal, boundary + sign * FacadeOffset, $"Фасад · {row.First().Wall.Name}")) return true;
         }
@@ -393,7 +394,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
 
     private bool Create(IEnumerable<Station> input, bool horizontal, double axis, string label, double? wallAxis = null,
         bool keepSide = false, IReadOnlyList<double>? sections = null, bool corridor = false,
-        bool fixedSection = false)
+        bool fixedSection = false, bool clearPiers = false)
     {
         var ordered = PlanLayout.DistinctStations(input, s => s.Value);
         if (ordered.Count < 2) return false;
@@ -414,11 +415,11 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         return Write(ordered);
 
         bool Write(List<Station> points) => WriteDimension(points, horizontal, axis, label, wallAxis,
-            keepSide, sections, corridor, fixedSection);
+            keepSide, sections, corridor, fixedSection, clearPiers);
     }
 
     private bool WriteDimension(List<Station> ordered, bool horizontal, double axis, string label,
-        double? wallAxis, bool keepSide, IReadOnlyList<double>? sections, bool corridor, bool fixedSection)
+        double? wallAxis, bool keepSide, IReadOnlyList<double>? sections, bool corridor, bool fixedSection, bool clearPiers)
     {
         var key = Key(ordered.Select(s => s.Reference));
         if (existing.Contains(key))
@@ -481,7 +482,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                 Math.Abs(Along(plan.Project(dim.Origin), horizontal) - (ordered[0].Value + ordered[1].Value) / 2) > Tolerance)
                 throw new InvalidOperationException("Опорная плоскость не совпала с гранью отверстия.");
             lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis,
-                wallAxis, keepSide, sections, corridor, fixedSection);
+                wallAxis, keepSide, sections, corridor, fixedSection, clearPiers);
             if (checkShelves && dim.DimensionType.get_Parameter(BuiltInParameter.DIM_WITNS_LINE_CNTRL)?.AsInteger() == 0)
                 witnessGap = dim.DimensionType.get_Parameter(BuiltInParameter.WITNS_LINE_GAP_TO_ELT)?.AsDouble() * View.Scale;
         })) return false;
