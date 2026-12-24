@@ -24,9 +24,6 @@ namespace TrueBIM.App.Modules.BimTools.ClashReport.UI;
 
 public sealed class ClashReportWindow : TrueBimWindow
 {
-    private static readonly IReadOnlyList<ClashStatus> StatusOptions =
-        Enum.GetValues(typeof(ClashStatus)).Cast<ClashStatus>().ToList();
-
     private readonly RevitUIDocument uiDocument;
     private readonly RevitDocument document;
     private readonly ClashReportFileImportService importService;
@@ -1021,7 +1018,7 @@ public sealed class ClashReportWindow : TrueBimWindow
         {
             Header = "Статус",
             SortMemberPath = nameof(ClashItem.Status),
-            ItemsSource = StatusOptions.Select(status => new { Value = status, Label = ClashStatuses.RussianName(status) }).ToList(),
+            ItemsSource = ClashStatuses.Options.Select(status => new { Value = status, Label = ClashStatuses.RussianName(status) }).ToList(),
             DisplayMemberPath = "Label",
             SelectedValuePath = "Value",
             SelectedValueBinding = new WpfBinding(nameof(ClashItem.Status))
@@ -1029,7 +1026,7 @@ public sealed class ClashReportWindow : TrueBimWindow
                 Mode = BindingMode.TwoWay,
                 UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged
             },
-            Width = new DataGridLength(120)
+            Width = new DataGridLength(175)
         };
     }
 
