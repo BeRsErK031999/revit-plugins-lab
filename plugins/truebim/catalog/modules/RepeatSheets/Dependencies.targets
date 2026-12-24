@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup>
+    <Compile Include="$(AppSource)/Commands/RebarDetailingCommand.cs;$(AppSource)/Modules/RebarDetailing/**/*.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,11 @@
+{
+  "id": "IszhPipeDimensions",
+  "text": "Размеры на плане",
+  "icon": "DatumExtents",
+  "module": "Iszh",
+  "command": "IszhPipeDimensionsCommand",
+  "guid": "62AF6B4F-FE9A-42D2-B143-76B1C03D8B8B",
+  "revitYears": [
+    "2024"
+  ]
+}

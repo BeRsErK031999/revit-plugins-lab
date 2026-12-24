@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Page Include="$(AppSource)/Modules/$(ModulePath)/*.xaml" Link="Modules/$(ModulePath)/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

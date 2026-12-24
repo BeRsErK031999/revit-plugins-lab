@@ -1,0 +1,13 @@
+{
+  "id": "SumParameters",
+  "text": "Сумма параметров",
+  "icon": "Parameter",
+  "module": "SumParameters",
+  "command": "SumParametersCommand",
+  "guid": "7465D9F5-3C7B-41B5-B345-ECAA3CDDBCA4",
+  "revitYears": [
+    "2024"
+  ],
+  "application": "TrueBIM.Catalog.SumParametersApplication",
+  "applicationGuid": "00471955-13A9-44AA-BC6C-A3C120FC00BB"
+}

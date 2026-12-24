@@ -1,0 +1,11 @@
+{
+  "id": "IszhCropView",
+  "text": "Обрезка вида",
+  "icon": "SelectionBox",
+  "module": "Iszh",
+  "command": "IszhCropViewCommand",
+  "guid": "F427FDEF-09D5-4582-A028-2F39CE78FF1E",
+  "revitYears": [
+    "2024"
+  ]
+}

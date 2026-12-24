@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup>
+    <Compile Include="$(AppSource)/Modules/BimTools/AutoTags/Models/**/*.cs;$(AppSource)/Modules/BimTools/AutoTags/Services/**/*.cs" />
+    <Compile Include="$(AppSource)/Modules/BimTools/Common/Services/Export/CsvExportService.cs;$(AppSource)/Modules/BimTools/Common/Services/Storage/JsonSettingsStorage.cs" />
+  </ItemGroup>
+</Project>

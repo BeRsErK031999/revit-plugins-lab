@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <LangVersion>12</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\TrueBIM.Structures.Revit\Area\AreaLayout.cs" Link="AreaLayout.cs" />
+    <Compile Include="..\..\src\TrueBIM.Structures.Revit\Sheets\SheetRules.cs" Link="SheetRules.cs" />
+    <Compile Include="..\..\src\TrueBIM.Structures.Revit\Team\TeamData.cs" Link="TeamData.cs" />
+    <ProjectReference Include="..\..\src\TrueBIM.Structures.Core\TrueBIM.Structures.Core.csproj" />
+    <ProjectReference Include="..\..\src\TrueBIM.Structures.Slabs\TrueBIM.Structures.Slabs.csproj" />
+    <Compile Include="..\Performance\*.cs" Link="Performance\%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,224 @@
+<Window x:Class="TrueBIM.Structures.Revit.Sheets.IssueWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:ui="clr-namespace:TrueBIM.Structures.UI;assembly=TrueBIM.Structures.UI"
+ Title="TrueBIM · КР" Width="1080" Height="706" MinWidth="850" MinHeight="525"
+ WindowStartupLocation="CenterOwner" ShowInTaskbar="False" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13"
+ Foreground="#182433" Background="#F5F7FA" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/TrueBIM.Structures.UI;component/Controls.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="Hint" TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                <Setter Property="Margin" Value="0,10,0,4"/>
+                <Setter Property="TextWrapping" Value="Wrap"/>
+            </Style>
+            <Style TargetType="DataGridColumnHeader">
+                <Setter Property="Background" Value="#EEF3FB"/>
+                <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                <Setter Property="Padding" Value="8,8"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+            </Style>
+            <Style TargetType="DataGridCell">
+                <Setter Property="BorderThickness" Value="0"/>
+                <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+                <Setter Property="Background" Value="Transparent"/>
+            </Style>
+            <Style x:Key="Value" TargetType="TextBlock">
+                <Setter Property="Margin" Value="8,0"/>
+                <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+            </Style>
+            <Style x:Key="After" TargetType="TextBlock" BasedOn="{StaticResource Value}">
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="Foreground" Value="{StaticResource Primary}"/>
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
+    <Grid Background="#F5F7FA">
+    <Grid Margin="18,16">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,14">
+            <Border Width="44" Height="44" CornerRadius="11" Background="{StaticResource BlueWash}" Margin="0,0,12,0">
+                <Path HorizontalAlignment="Center" VerticalAlignment="Center" Stroke="{StaticResource Primary}" StrokeThickness="1.7" StrokeLineJoin="Round"
+                      Data="M0 5 H18 V25 H0 Z M5 5 V0 H23 V20 H18 M4 11 H14 M4 15 H14 M4 19 H10"/>
+            </Border>
+            <StackPanel>
+                <TextBlock Name="Heading" FontWeight="SemiBold" FontSize="22"/>
+                <TextBlock Name="Project" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+        </DockPanel>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="290"/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource Card}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="16,14">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                          <TextBlock Text="Действие" Style="{StaticResource Heading}" VerticalAlignment="Center"/>
+                          <ui:HelpMark Title="Действие" Text="Выберите операцию для текущего проекта. При смене действия список и параметры обновятся."/>
+                        </StackPanel>
+                        <ComboBox Name="ActionChoice"/>
+                        <StackPanel x:Name="SourceBlock">
+                            <ui:HelpLabel Text="Лист с видами" Margin="0,8,0,3" Help="Выберите лист, на котором уже размещены нужные виды. Отметьте их в таблице справа."/>
+                            <ComboBox x:Name="Source"/>
+                        </StackPanel>
+                        <StackPanel x:Name="NumberBlock">
+                            <ui:HelpLabel Text="Начать с номера" Margin="0,8,0,3" Help="Номер первой отмеченной строки. Для нумерации из трёх цифр введите 001. Следующие строки получат 002, 003 и далее."/>
+                            <TextBox Name="Start" Text="01" MaxLength="9"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <StackPanel><ui:HelpLabel Text="Префикс" Margin="0,8,0,3" Help="Текст перед каждым номером. С префиксом «КР-» номер 01 станет «КР-01»."/><TextBox Name="Prefix" MaxLength="40"/></StackPanel>
+                                <StackPanel Grid.Column="2"><ui:HelpLabel Text="Суффикс" Margin="0,8,0,3" Help="Текст после каждого номера. С суффиксом «а» номер 01 станет «01а»."/><TextBox Name="Suffix" MaxLength="40"/></StackPanel>
+                            </Grid>
+                        </StackPanel>
+                        <StackPanel x:Name="CopyBlock">
+                            <ui:HelpLabel Text="Лист назначения" Margin="0,8,0,3" Help="Копии появятся на этом листе в тех же местах, что и на исходном. Проверьте, достаточно ли свободного места."/>
+                            <ComboBox Name="Target"/>
+                            <ui:HelpLabel Text="Тип копии" Margin="0,8,0,3" Help="Можно скопировать вид с детализацией, без неё или создать зависимый вид. Легенды и спецификации используются повторно."/>
+                            <ComboBox Name="CopyType" SelectedIndex="0">
+                                <ComboBoxItem Content="С детализацией"/>
+                                <ComboBoxItem Content="Зависимый вид"/>
+                                <ComboBoxItem Content="Без детализации"/>
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel x:Name="TitleBlock">
+                            <ui:HelpLabel Text="Название текущей строки" Margin="0,8,0,3" Help="Исправьте название выделенного листа. Плагин отметит его и покажет новый текст в столбце «Результат»."/>
+                            <TextBox Name="NewTitle" TextWrapping="Wrap" Height="106" Language="ru-RU" VerticalContentAlignment="Top"
+                                     VerticalScrollBarVisibility="Auto" MaxLength="255" IsUndoEnabled="True"/>
+                            <TextBlock Style="{StaticResource Hint}" Text="Выберите строку и исправьте название. Проверка орфографии зависит от словарей Windows. Изменённые листы отмечаются автоматически."/>
+                        </StackPanel>
+                        <StackPanel x:Name="ExportBlock">
+                            <ui:HelpLabel Text="Папка для выпуска" Margin="0,8,0,3" Help="Укажите папку кнопкой ниже. Для этого выпуска плагин создаст внутри неё отдельную подпапку."/>
+                            <TextBox Name="DirectoryBox" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" IsReadOnly="True"/>
+                            <Button Name="Browse" Content="Выбрать папку…" Margin="0,7,0,0"/>
+                            <StackPanel x:Name="PdfBlock">
+                                <ui:HelpLabel Text="Имя общего PDF без расширения" Margin="0,8,0,3" Help="Укажите одно имя для всего комплекта. Например, из «КР-01» получится файл «КР-01.pdf»."/>
+                                <TextBox Name="PdfName" Text="Комплект" MaxLength="90"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <StackPanel x:Name="DetailBlock">
+                            <Button Name="Holes" Content="Только выноски отверстий" Margin="0,10,0,0"
+                                    ToolTip="Отметить все распознанные сквозные отверстия выделенных плит и снять выбор с остальных действий"/>
+                            <ui:HelpLabel Text="Отступ на листе, мм" Margin="0,8,0,3" Help="Укажите расстояние на бумаге от 1 до 100 мм. При размещении размеров и выносок плагин учтёт масштаб вида."/>
+                            <TextBox Name="Distance" Text="10" MaxLength="6"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,6">
+                              <CheckBox Name="Opposite" Content="Размеры снизу и справа" VerticalAlignment="Center"/>
+                              <ui:HelpMark Title="Сторона размеров" Text="Включите, чтобы ставить горизонтальные размеры снизу, а вертикальные справа. По умолчанию они располагаются сверху и слева."/>
+                            </StackPanel>
+                            <ui:HelpLabel Text="Обозначения осей" Margin="0,8,0,3" Help="Выберите, на каких концах осей показывать марки. Можно скрыть марки с обеих сторон."/>
+                            <ComboBox Name="Ends" SelectedIndex="0">
+                                <ComboBoxItem Content="С обеих сторон"/>
+                                <ComboBoxItem Content="Слева и снизу"/>
+                                <ComboBoxItem Content="Справа и сверху"/>
+                                <ComboBoxItem Content="Скрыть с двух сторон"/>
+                            </ComboBox>
+                        </StackPanel>
+                        <Border Margin="0,16,0,0" CornerRadius="6" Background="#F0F5FC" Padding="12">
+                            <TextBlock Name="Help" Style="{StaticResource Caption}" Foreground="#244879" TextWrapping="Wrap"/>
+                        </Border>
+                        <StackPanel x:Name="FilterBlock">
+                            <ui:HelpLabel Text="Том или комплект" Margin="0,8,0,3" Help="Показывает листы одного тома или комплекта. Если отмеченный лист скрыт фильтром, он всё равно войдёт в обработку."/>
+                            <ComboBox Name="Volume"/>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="14">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <TextBlock Text="Предпросмотр" Style="{StaticResource Heading}" Margin="0,0,12,0"/>
+                        <ui:HelpLabel Text="Поиск" Margin="4,0,8,0" Help="Введите часть номера или названия. Поиск скрывает остальные строки и сохраняет их отметки."/>
+                        <TextBox Name="SearchBox" AutomationProperties.Name="Поиск по номеру или названию"/>
+                    </DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <StackPanel DockPanel.Dock="Right" Name="Reorder" Orientation="Horizontal">
+                            <Button Name="Up" Content="↑" ToolTip="Переместить текущую строку выше" Style="{StaticResource Square}"/>
+                            <Button Name="Down" Content="↓" ToolTip="Переместить текущую строку ниже" Style="{StaticResource Square}"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Name="Mark" Content="Все видимые"/>
+                            <Button Name="Unmark" Content="Снять все" Margin="6,0"/>
+                            <CheckBox Name="MarkedOnly" Content="Отмеченные"/>
+                            <ui:HelpMark Title="Только отмеченные" Text="Скрывает строки без галочки. Снимите флажок, чтобы вернуть их в список."/>
+                        </StackPanel>
+                    </DockPanel>
+                    <TextBlock Name="DetailInfo" DockPanel.Dock="Bottom" Margin="0,9,0,0" MaxHeight="88" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
+                    <Border Name="Diagram" DockPanel.Dock="Bottom" Background="#F5F8FC" Margin="0,10,0,0" CornerRadius="5">
+                        <Canvas Name="Plot" Height="128" ClipToBounds="True"/>
+                    </Border>
+                    <DataGrid Name="Rows" CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="False"
+                              IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#E8EDF4"
+                              RowHeight="36" AutoGenerateColumns="False" CanUserSortColumns="False" SelectionMode="Single"
+                              EnableRowVirtualization="True" VirtualizingStackPanel.VirtualizationMode="Recycling"
+                              Background="White" BorderBrush="{StaticResource Line}" BorderThickness="1" SelectionUnit="FullRow">
+                        <DataGrid.RowStyle>
+                            <Style TargetType="DataGridRow">
+                                <Setter Property="Background" Value="White"/>
+                                <Style.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#F3F7FD"/></Trigger>
+                                    <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{StaticResource BlueWash}"/></Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGrid.RowStyle>
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn Width="54" MinWidth="54" Header="✓">
+                              <DataGridTemplateColumn.HeaderTemplate>
+                                <DataTemplate>
+                                  <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+                                    <ui:HelpMark Title="Включить в обработку" Text="Галочка включает строку в обработку. Нажмите пробел, чтобы переключить отметку выделенной строки."/>
+                                  </StackPanel>
+                                </DataTemplate>
+                              </DataGridTemplateColumn.HeaderTemplate>
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate><CheckBox IsChecked="{Binding Selected,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" HorizontalAlignment="Center" AutomationProperties.Name="{Binding Title}"/></DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Сейчас" Width="96" MinWidth="90" Binding="{Binding Number}" ElementStyle="{StaticResource Value}">
+                              <DataGridTextColumn.HeaderTemplate>
+                                <DataTemplate>
+                                  <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+                                    <ui:HelpMark Title="Номер или объект" Text="Текущий номер листа или вида. При оформлении здесь показан тип объекта."/>
+                                  </StackPanel>
+                                </DataTemplate>
+                              </DataGridTextColumn.HeaderTemplate>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Название" Width="*" MinWidth="135" Binding="{Binding Title}" ElementStyle="{StaticResource Value}">
+                              <DataGridTextColumn.HeaderTemplate>
+                                <DataTemplate>
+                                  <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+                                    <ui:HelpMark Title="Название" Text="Исходное название или описание объекта. Наведите указатель на ячейку, чтобы прочитать её целиком."/>
+                                  </StackPanel>
+                                </DataTemplate>
+                              </DataGridTextColumn.HeaderTemplate>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Результат" Width="1.1*" MinWidth="135" Binding="{Binding Preview}" ElementStyle="{StaticResource After}">
+                              <DataGridTextColumn.HeaderTemplate>
+                                <DataTemplate>
+                                  <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+                                    <ui:HelpMark Title="Результат" Text="Показывает, что изменится после подтверждения. В обработку войдут только отмеченные строки."/>
+                                  </StackPanel>
+                                </DataTemplate>
+                              </DataGridTextColumn.HeaderTemplate>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </Border>
+        </Grid>
+        <DockPanel Grid.Row="2" Margin="0,14,0,0">
+            <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Name="ApplyPlan" Padding="20,7" Margin="8,0,0,0"/>
+            <Button DockPanel.Dock="Right" Content="Отмена" IsCancel="True"/>
+            <StackPanel Margin="0,0,12,0">
+                <TextBlock Name="CountLabel" FontWeight="SemiBold"/>
+                <TextBlock Name="Status" Style="{StaticResource Caption}" TextWrapping="Wrap" MaxHeight="56" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+    </Grid>
+</Window>
