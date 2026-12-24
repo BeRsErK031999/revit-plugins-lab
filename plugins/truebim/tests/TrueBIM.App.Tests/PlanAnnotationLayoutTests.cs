@@ -6,6 +6,20 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Theory]
+    [InlineData(-2175, -5680, 18799)]
+    [InlineData(19325, -5680, 18799)]
+    public void ShortenedJointCannotPutItsFirstNumberInTheNextBay(double axis, double bottom, double top)
+    {
+        var layout = new PlanLayout(100);
+        layout.Grid(new(-8, bottom, 8, top));
+        var lane = new DimensionLane(true, axis, 100);
+        Assert.True(lane.RefitJoint(layout, [280, 840, 2760], 0, [540, 705], 415,
+            [new(420, axis), new(1800, axis)]));
+        Assert.Equal(-390, lane.Labels[0].Anchor.X);
+        Assert.Equal(1800, lane.Labels[1].Anchor.X);
+    }
+
+    [Theory]
     [InlineData(-470, 705, 420)]
     [InlineData(280, 540, -390)]
     public void RebindingTheFirstWitnessPreservesExistingLabelsAboveTagControls(

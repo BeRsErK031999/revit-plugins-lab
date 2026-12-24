@@ -1157,7 +1157,7 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
     public bool RefitJoint(PlanLayout layout, IReadOnlyList<double> stations, double grid,
         IReadOnlyList<double> widths, double height, IReadOnlyList<PlanPoint> anchors)
     {
-        if (!Fit(layout, [stations[0], stations[1]], axis, [widths[0]], height, false)) return false;
+        if (!Fit(layout, [stations[0], stations[1]], axis, [widths[0]], height, false, continues: true)) return false;
         ClearPierText(layout, stations, [grid], grid);
         Lines[0] = PlanBox.Span(Point(stations[0], axis), Point(stations.Last(), axis)).Expand(0.18 * paper);
         for (int i = 1; i < widths.Count; i++)
@@ -1184,7 +1184,7 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
 
     public bool Fit(PlanLayout layout, IReadOnlyList<double> stations, double wallAxis,
         IReadOnlyList<double> widths, double height, bool witnesses, bool through = false, bool corridor = false,
-        bool fixedSection = false)
+        bool fixedSection = false, bool continues = false)
     {
         AddLine(Point(stations[0], axis), Point(stations[stations.Count - 1], axis));
         if (witnesses && Math.Abs(axis - wallAxis) > 1e-8)
@@ -1286,7 +1286,8 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
                 foreach (var step in new[] { 1.0, 0.4, 1.5, 2.0, 3.0, 4.0 })
                 {
                     if (i == 0 && Place(from - width / 2 - step * paper, 0, avoidGrid)) return true;
-                    if (i == widths.Count - 1 && Place(to + width / 2 + step * paper, 0, avoidGrid)) return true;
+                    if (!continues && i == widths.Count - 1 && Place(to + width / 2 + step * paper, 0, avoidGrid))
+                        return true;
                 }
                 // A perpendicular witness may end exactly at the outside
                 // edge of a short tie. Try half a millimetre beyond it.
