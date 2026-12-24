@@ -50,6 +50,8 @@ internal static class OpeningPlacement
                     if (choice.File != null)
                         report.Loaded[passage.Slot] = new FamilyChoice($"{symbol.FamilyName} — {symbol.Name}", symbol.UniqueId);
                     report.Created.Add(id);
+                    if (passage.GroupSources != null)
+                        report.Groups.Add($"{passage.Ids} → отверстие ID {id}, {passage.WidthMm:0.###} × {passage.HeightMm:0.###} мм.");
                 }
                 catch (Exception ex) when (ex is not Autodesk.Revit.Exceptions.RegenerationFailedException)
                 {

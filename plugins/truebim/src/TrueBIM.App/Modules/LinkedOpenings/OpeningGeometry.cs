@@ -136,7 +136,41 @@ internal static class OpeningGeometry
             catch (Exception ex) { result.Notes.Add($"Связь ID {id} — {ex.Message}"); }
         }
         result.Passages = found.Count;
-        return found;
+        return CombinePipes(found, request.Sizes);
+    }
+
+    private static List<Passage> CombinePipes(List<Passage> passages, OpeningSizes sizes)
+    {
+        // Keep the original creation order and replace each connected group at its first member.
+        // Do this before the first transaction so a failed group cannot leave partial circular cuts.
+        var replacements = new Dictionary<int, Passage?>();
+        var byHost = passages.Select((passage, index) => (passage, index))
+            .Where(item => item.passage.Pipe != null)
+            .GroupBy(item => item.passage.Host.Id);
+        foreach (var group in byHost)
+        {
+            var members = group.ToArray();
+            if (members.Length < 2) continue;
+            var outlines = members.Select(item => item.passage.Pipe!).ToArray();
+            foreach (var cut in PipeGrouping.Plan(outlines, sizes))
+            {
+                if (cut.Members.Length < 2) continue;
+                var first = members[cut.Members[0]];
+                var p = first.passage;
+                var origin = outlines[cut.Members[0]];
+                var center = p.Center + p.X * ((cut.X - origin.X) / Mm) + p.Y * ((cut.Y - origin.Y) / Mm);
+                foreach (int i in cut.Members) replacements[members[i].index] = null;
+                replacements[first.index] = p with
+                {
+                    Slot = p.Host is Wall ? Slot.WallRect : Slot.FloorRect,
+                    Center = center, WidthMm = cut.Width, HeightMm = cut.Height, Pipe = null,
+                    GroupSources = cut.Members.Select(i => members[i].passage.Source).ToArray()
+                };
+            }
+        }
+        if (replacements.Count == 0) return passages;
+        return passages.Select((p, i) => replacements.TryGetValue(i, out var item) ? item : p)
+            .OfType<Passage>().ToList();
     }
 
     private static Outline? HostBounds(Document doc, List<ElementId> hosts, Transform inverse)
@@ -224,9 +258,21 @@ internal static class OpeningGeometry
             var halfRun = (far - near) / (2 * Math.Abs(dot));
             if (distance + Epsilon < halfRun || distance + halfRun > curve.Length + Epsilon) return null;
             var center = start + direction * distance;
-            var span = OpeningRules.RoundSpan((diameter + 2 * insulation) * Mm, (far - near) * Mm, Math.Abs(dot));
-            double size = sizes.Size(span);
-            return new Passage(host, source.Id, center, x, y, wall ? Slot.WallRound : Slot.FloorRound, size, size);
+            double outside = (diameter + 2 * insulation) * Mm;
+            double depth = (far - near) * Mm;
+            double size = sizes.Size(OpeningRules.RoundSpan(outside, depth, Math.Abs(dot)));
+            var passage = new Passage(host, source.Id, center, x, y, wall ? Slot.WallRound : Slot.FloorRound, size, size);
+            if ((BuiltInCategory)RevitElementIds.GetValue(source.Category.Id) is not
+                (BuiltInCategory.OST_PipeCurves or BuiltInCategory.OST_FlexPipeCurves)) return passage;
+
+            // Unlike an individual circular cut, a common rectangle needs independent projections
+            // along both axes. Apply the clearance and rounding once to the whole envelope.
+            return passage with
+            {
+                Pipe = new PipeOutline(center.DotProduct(x) * Mm, center.DotProduct(y) * Mm,
+                    PipeGrouping.ProjectedSpan(outside, depth, dot, direction.DotProduct(x)),
+                    PipeGrouping.ProjectedSpan(outside, depth, dot, direction.DotProduct(y)), size)
+            };
         }
         if (!wall && source is MEPCurve mep)
         {
