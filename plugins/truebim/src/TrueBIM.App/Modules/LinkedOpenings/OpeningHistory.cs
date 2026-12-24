@@ -10,6 +10,7 @@ namespace TrueBIM.App.Modules.LinkedOpenings;
 internal sealed record OpeningResult(DateTimeOffset Completed, string Project, string Link, string Scope,
     string Summary, double SearchSeconds, double PlacementSeconds, long[] Created, string[] Groups, string[] Notes)
 {
+    public string[] Details { get; init; } = Array.Empty<string>();
     public string ClipboardIds() => string.Join("; ", Created);
 
     public string Format()
@@ -26,6 +27,7 @@ internal sealed record OpeningResult(DateTimeOffset Completed, string Project, s
             .AppendLine(Created.Length == 0 ? "Нет новых отверстий. Проверьте область и выбранные категории."
                 : "ID отверстий: " + string.Join(", ", Created));
         if (Groups.Length != 0) text.AppendLine().AppendLine("Общие отверстия для труб").AppendLine(string.Join("\n", Groups));
+        if (Details.Length != 0) text.AppendLine().AppendLine("Проходы в месте стыка и системные проёмы").AppendLine(string.Join("\n", Details));
         if (Notes.Length != 0) text.AppendLine().AppendLine("Пропуски и замечания").AppendLine(string.Join("\n", Notes));
         return text.ToString().Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
     }

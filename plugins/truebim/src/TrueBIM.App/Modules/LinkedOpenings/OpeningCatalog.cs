@@ -19,6 +19,7 @@ internal sealed class OpeningCatalog
     // Keep only the most recent catalog. Geometry is always read again when creating openings.
     private static (Document Source, LinkContents Contents)? lastLink;
     public List<OpeningItem> Links { get; } = new();
+    public List<OpeningCategory> Hosts { get; } = new();
     public List<OpeningItem> Scopes { get; } = new();
     public string? ActiveView { get; }
     public List<string> Parameters { get; }
@@ -32,6 +33,16 @@ internal sealed class OpeningCatalog
             if (link.GetLinkDocument() is Document linked)
                 Links.Add(new OpeningItem(link.UniqueId, $"{linked.Title}  (ID {link.Id})"));
         if (Links.Count == 0) throw new InvalidOperationException("В проекте нет загруженных связей Revit.");
+
+        var names = new Dictionary<long, string>();
+        foreach (HostObject host in new FilteredElementCollector(doc).OfClass(typeof(HostObject)).WhereElementIsNotElementType())
+        {
+            if (!OpeningHosts.Supports(host) || host.Category is not Category c || c.CategoryType != CategoryType.Model) continue;
+            var id = RevitElementIds.GetValue(c.Id);
+            if (!names.ContainsKey(id)) names[id] = c.Name;
+        }
+        foreach (var item in names.OrderBy(n => n.Value))
+            Hosts.Add(new OpeningCategory(item.Key, item.Value, !OpeningHosts.Native(item.Key)));
 
         ActiveView = doc.ActiveView?.UniqueId;
         foreach (var level in new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().OrderBy(l => l.ProjectElevation))
