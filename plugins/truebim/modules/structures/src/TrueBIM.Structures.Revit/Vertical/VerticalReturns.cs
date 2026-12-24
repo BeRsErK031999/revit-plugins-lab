@@ -161,6 +161,12 @@ namespace TrueBIM.Structures.Revit.Vertical
             bool left = false, right = false, detail = false;
             foreach (var bar in paths)
             {
+                if (bar.Group == "TeeU")
+                {
+                    if (contacts == null)
+                        throw new InvalidOperationException("Для Т-стыка повторно выберите одну примыкающую стену.");
+                    detail = true;
+                }
                 if (bar.Group == "JointStart") left = true;
                 if (bar.Group == "JointEnd") right = true;
                 if (bar.Group == "Border" || bar.Group == "EdgeLeft" || bar.Group == "EdgeRight") detail = true;

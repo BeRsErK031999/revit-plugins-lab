@@ -17,6 +17,8 @@ internal sealed record OpeningLayer(double Diameter, double Depth);
 internal sealed record OpeningSettings(double A, double B, double Cover, double Rs, double Rbt, OpeningLayer[] Layers)
 {
     internal FamilySymbol? FrameType { get; init; }
+    internal double MinExtension { get; init; }
+    internal double GroupGap { get; init; } = 150;
 }
 internal sealed record OpeningResult(OpeningPreview View, string Signature);
 
@@ -271,7 +273,8 @@ internal static class SlabOpeningService
                 : "Изменений нет. " + (kept != 0 ? $"Сохранено стержней — {kept}." :
                     groups.Count != 0 ? "Ни один ряд не помещается. Проверьте замечания." : "Новые стержни не требуются."));
             preview.Summary = string.Join(" ", labels);
-            signature = RebarWriter.OpeningKey(floor.UniqueId + "|" + baseStamp + "|" + o.FrameType?.UniqueId + "|" + preview.Summary +
+            signature = RebarWriter.OpeningKey(floor.UniqueId + "|" + baseStamp + "|" + o.FrameType?.UniqueId + "|" +
+                FormattableString.Invariant($"{o.GroupGap:R}/{o.MinExtension:R}|") + preview.Summary +
                 "|" + string.Join("\n", requested.Keys.OrderBy(k => k, StringComparer.Ordinal)) +
                 "|" + string.Join("\n", frameKeys.OrderBy(k => k, StringComparer.Ordinal)) +
                 "|" + string.Join("\n", warnings.OrderBy(k => k, StringComparer.Ordinal)) +

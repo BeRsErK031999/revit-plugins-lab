@@ -15,6 +15,8 @@ namespace TrueBIM.Structures.UI.OpeningReview
         public double A, B, Cover, Rs, Rbt;
         public LayerInput[] Layers = new LayerInput[0];
         public string FrameKey;
+        public double GroupGap = 150;
+        public double MinExtension;
     }
 
     public enum PathKind { Concrete, Hole, Pier, Top, Bottom, Bend, Frame }

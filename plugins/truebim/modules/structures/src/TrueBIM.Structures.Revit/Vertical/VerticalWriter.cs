@@ -48,7 +48,10 @@ namespace TrueBIM.Structures.Revit
                      bar.Quantity != 1 || bar.NumberOfBarPositions != 1 || !bar.DoesBarExistAtPosition(0)) return false;
             return bar != null && bar.GetHostId() == host.Id && bar.IsRebarShapeDriven() &&
                    bar.GetCouplerId(0) == ElementId.InvalidElementId && bar.GetCouplerId(1) == ElementId.InvalidElementId &&
-                   bar.GetHookTypeId(0) == ElementId.InvalidElementId && bar.GetHookTypeId(1) == ElementId.InvalidElementId;
+                   ((bar.GetHookTypeId(0) == ElementId.InvalidElementId && bar.GetHookTypeId(1) == ElementId.InvalidElementId) ||
+                    (positions == 1 && bar.GetHookTypeId(0) != ElementId.InvalidElementId &&
+                     bar.GetHookTypeId(0) == bar.GetHookTypeId(1) &&
+                     (bar.Document.GetElement(bar.GetShapeId()) as RebarShape)?.RebarStyle == RebarStyle.StirrupTie));
         }
 
         internal static WriteState InspectVertical(Element host)
@@ -120,6 +123,7 @@ namespace TrueBIM.Structures.Revit
             internal readonly Dictionary<string, string> Kept = new Dictionary<string, string>();
             internal readonly List<string> Remove = new List<string>();
             internal readonly PinSchedule Schedule;
+            internal readonly RebarHookType TieHook;
             internal int Added { get { return Paths.Count + (Schedule == null ? 0 : 1) - Kept.Count; } }
 
             internal VerticalChange(VerticalHost host, WriteState original, IReadOnlyList<BarPath> bars)
@@ -129,7 +133,17 @@ namespace TrueBIM.Structures.Revit
                 : this(host, original, bars, groupRows, null) { }
 
             internal VerticalChange(VerticalHost host, WriteState original, IReadOnlyList<BarPath> bars, bool groupRows, string symbolId)
+                : this(host, original, bars, groupRows, symbolId, null) { }
+
+            internal VerticalChange(VerticalHost host, WriteState original, IReadOnlyList<BarPath> bars, bool groupRows, string symbolId, string hookId)
             {
+                if (hookId != null)
+                {
+                    TieHook = host.Element.Document.GetElement(hookId) as RebarHookType;
+                    if (!host.Cage || TieHook == null || TieHook.Style != RebarStyle.StirrupTie ||
+                        !bars.Any(p => p.Points.Count == 5))
+                        throw new InvalidOperationException("Проверьте тип крюка и замкнутую форму хомута.");
+                }
                 Host = host;
                 Original = original;
                 Individual = bars;
@@ -143,6 +157,7 @@ namespace TrueBIM.Structures.Revit
                 {
                     if (bar.Group == "Pin" && Schedule != null) continue;
                     var value = new StringBuilder("v1:").Append(bar.Type.Key).Append('|').Append(bar.Group);
+                    if (TieHook != null && bar.Points.Count == 5) value.Append("|hooks|").Append(TieHook.UniqueId).Append('|');
                     foreach (var point in bar.Points) AppendPoint(value, host.World(point));
                     if (bar.Positions > 1)
                     {
@@ -161,25 +176,28 @@ namespace TrueBIM.Structures.Revit
             }
         }
 
-        static NativeBar MakeVertical(VerticalHost h, BarPath path, RebarBarType type, RebarShape prepared)
+        static NativeBar MakeVertical(VerticalHost h, BarPath path, RebarBarType type, RebarShape prepared, RebarHookType hook)
         {
             var host = h.Element;
             var doc = host.Document;
             XYZ[] points = path.Points.Select(h.World).ToArray();
             XYZ normal = points.Length > 2 ? XYZ.BasisZ :
                 (Math.Abs(points[0].Z - points[1].Z) > 1e-8 ? XYZ.BasisX : XYZ.BasisZ);
-            if (points.Length == 3 || (points.Length == 4 && path.Group == "Main")) normal = JointNormal(points);
+            if (points.Length == 3 || (points.Length == 4 && (path.Group == "Main" || path.Group == "LintelU"))) normal = JointNormal(points);
             if (path.Positions > 1)
                 normal = (h.World(WallRows.Position(path, 0, 1)) - points[0]).Normalize();
             var curves = new List<Curve>();
             try
             {
                 VerticalLines(doc, points, curves);
+                var start = hook == null ? RebarHookOrientation.Left : InnerHookSide(points, normal);
                 var bar = prepared != null
-                    ? NativeBar.CreateFromCurvesAndShape(doc, prepared, type, null, null, host, normal, curves,
-                        RebarHookOrientation.Left, RebarHookOrientation.Right)
+                    ? NativeBar.CreateFromCurvesAndShape(doc, prepared, type, hook, hook, host, normal, curves,
+                        start, hook == null ? RebarHookOrientation.Right : start)
                     : NativeBar.CreateFromCurves(doc, RebarStyle.Standard, type, null, null, host, normal, curves,
                         RebarHookOrientation.Left, RebarHookOrientation.Right, true, false);
+                if (bar == null && hook != null)
+                    throw new InvalidOperationException("Revit не создал хомут. Проверьте форму и выбранный тип крюка «" + hook.Name + "».");
                 if (bar == null)
                     throw new InvalidOperationException("Загрузите в проект подходящую форму без крюков для " +
                         (points.Length == 5 ? "прямоугольного хомута." : points.Length == 4 ? "П-скобы." :
@@ -192,17 +210,20 @@ namespace TrueBIM.Structures.Revit
             finally { foreach (Curve c in curves) c.Dispose(); }
         }
 
-        static bool VerifyVertical(NativeBar bar, VerticalHost host, BarPath path)
+        static bool VerifyVertical(NativeBar bar, VerticalHost host, BarPath path, RebarHookType hook)
         {
             if (!ManagedVertical(bar, host.Element, path.Positions) || bar.Document.GetElement(bar.GetTypeId()).UniqueId != path.Type.Key)
                 return false;
             var points = path.Points.Select(host.World).ToArray();
+            var hookId = hook == null ? ElementId.InvalidElementId : hook.Id;
+            if (bar.GetHookTypeId(0) != hookId || bar.GetHookTypeId(1) != hookId) return false;
             var shape = bar.Document.GetElement(bar.GetShapeId()) as RebarShape;
             if (shape == null || shape.RebarStyle != (points.Length == 5 ? RebarStyle.StirrupTie : RebarStyle.Standard))
                 return false;
             if (points.Length > 2)
             {
-                var physical = Centreline(bar, false);
+                if (hook != null && !VerifyTieEnds(bar, points, hook)) return false;
+                var physical = hook == null ? Centreline(bar, false) : TieOutline(bar, false);
                 try
                 {
                     if ((points.Length == 3 || points.Length == 4) &&
@@ -224,7 +245,7 @@ namespace TrueBIM.Structures.Revit
                 }
                 finally { foreach (var c in physical) c.Dispose(); }
             }
-            var curves = Centreline(bar, true);
+            var curves = hook == null ? Centreline(bar, true) : TieOutline(bar, true);
             try
             {
                 if (Matches(curves, points, false) || Matches(curves, points, true)) return true;
@@ -303,7 +324,8 @@ namespace TrueBIM.Structures.Revit
                     foreach (var pair in c.Paths)
                         if (!c.Kept.ContainsKey(pair.Key))
                             final[c].Add(pair.Key, MakeVertical(c.Host, pair.Value, types[pair.Value.Type.Key],
-                                pair.Value.Points.Count >= 3 ? prepared[c][pair.Key] : null).UniqueId);
+                                pair.Value.Points.Count >= 3 ? prepared[c][pair.Key] : null,
+                                pair.Value.Points.Count == 5 ? c.TieHook : null).UniqueId);
                 }
             }, delegate
             {
@@ -342,7 +364,7 @@ namespace TrueBIM.Structures.Revit
                     foreach (var pair in c.Paths)
                     {
                         var bar = doc.GetElement(final[c][pair.Key]) as NativeBar;
-                        if (!VerifyVertical(bar, c.Host, pair.Value))
+                        if (!VerifyVertical(bar, c.Host, pair.Value, pair.Value.Points.Count == 5 ? c.TieHook : null))
                         {
                             if (bar != null && pair.Value.Points.Count == 2)
                             {

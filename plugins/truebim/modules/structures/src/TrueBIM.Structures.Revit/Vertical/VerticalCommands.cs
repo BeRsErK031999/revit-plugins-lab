@@ -8,6 +8,7 @@ using Autodesk.Revit.DB.Structure;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Selection;
 using TrueBIM.Structures.UI.Vertical;
+using TrueBIM.Structures.UI.IsoFields;
 using TrueBIM.Structures.Slabs.Vertical;
 
 namespace TrueBIM.Structures.Revit.Vertical
@@ -56,6 +57,16 @@ namespace TrueBIM.Structures.Revit.Vertical
 
         internal static Result Run(UIApplication app, bool cage, CageSet item = null, CageRegister register = null)
         {
+            return RunCore(app, cage, item, register, null, null);
+        }
+
+        internal static Result RunWithField(UIApplication app, ElementId id, IsoWallField field)
+        {
+            return RunCore(app, false, null, null, id, field);
+        }
+
+        static Result RunCore(UIApplication app, bool cage, CageSet item, CageRegister register, ElementId fieldHost, IsoWallField field)
+        {
             string operation = Guid.NewGuid().ToString("N").Substring(0, 12);
             try
             {
@@ -64,7 +75,7 @@ namespace TrueBIM.Structures.Revit.Vertical
                     return Explain("Откройте проект с несущими железобетонными конструкциями.");
                 if (AtomicUpdate.IsPending) return Explain("Дождитесь завершения операции Revit.");
                 Document doc = ui.Document;
-                var ids = item == null ? ui.Selection.GetElementIds().ToList() :
+                var ids = field != null ? new List<ElementId> { fieldHost } : item == null ? ui.Selection.GetElementIds().ToList() :
                     item.Hosts.Select(id => doc.GetElement(id)).Where(e => e != null).Select(e => e.Id).ToList();
                 if (item != null && item.Hosts.Count != ids.Count)
                     return Explain("Один или несколько элементов ТЗА отсутствуют. Уточните состав в реестре.");
@@ -93,8 +104,8 @@ namespace TrueBIM.Structures.Revit.Vertical
                     states.Select(s => s.BlockReason).FirstOrDefault(reason => !string.IsNullOrEmpty(reason));
                 if (!doc.IsReadOnly && !string.IsNullOrEmpty(blocked))
                 {
-                    var decision = ReviewConflict(ui, group, states.Select(s => s.BlockReason).ToArray(), item == null);
-                    if (decision == TaskDialogResult.CommandLink3 && item == null) { ids.Clear(); goto PickHost; }
+                    var decision = ReviewConflict(ui, group, states.Select(s => s.BlockReason).ToArray(), item == null && field == null);
+                    if (decision == TaskDialogResult.CommandLink3 && item == null && field == null) { ids.Clear(); goto PickHost; }
                     if (decision != TaskDialogResult.CommandLink1) return Result.Cancelled;
                 }
                 var types = SlabReader.Types(doc);
@@ -114,7 +125,16 @@ namespace TrueBIM.Structures.Revit.Vertical
                     types, bends, covers.Count == 1 ? covers[0] : null, states.Sum(s => s.OwnedCount), blocked,
                     item == null ? null : item.Name);
                 new WindowInteropHelper(window).Owner = app.MainWindowHandle;
-                if (cage) window.SetPinSymbols(pinSymbols);
+                if (cage)
+                {
+                    window.SetPinSymbols(pinSymbols);
+                    using (var hooks = new FilteredElementCollector(doc))
+                        window.SetTieHooks(hooks.OfClass(typeof(RebarHookType)).Cast<RebarHookType>()
+                            .Where(h => h.Style == RebarStyle.StirrupTie)
+                            .ToDictionary(h => h.UniqueId, h => h.Name + " · " +
+                                (h.HookAngle * 180 / Math.PI).ToString("0.#") + "°"));
+                }
+                if (field != null) window.SetIsoWallField(field);
                 if (!string.IsNullOrEmpty(draft)) window.ImportProfile(draft);
                 if (window.ShowDialog() != true || window.Current == null)
                     return Result.Cancelled;
@@ -127,7 +147,7 @@ namespace TrueBIM.Structures.Revit.Vertical
                 }
                 if (!string.IsNullOrEmpty(blocked)) return Result.Cancelled;
                 var changes = group.Select((h, i) => new RebarWriter.VerticalChange(h, states[i], window.Current,
-                    !cage && window.GroupWallRows, window.PinSymbolKey)).ToArray();
+                    !cage && window.GroupWallRows, window.PinSymbolKey, window.TieHookKey)).ToArray();
                 int added = changes.Sum(c => c.Added), removed = changes.Sum(c => c.Remove.Count),
                     kept = changes.Sum(c => c.Kept.Count);
                 if (added + removed == 0)
@@ -163,11 +183,13 @@ namespace TrueBIM.Structures.Revit.Vertical
                         string.Format("Оснований {0}. Элементов Revit создать {1}, удалить {2}, сохранить {3}.\n\n",
                         changes.Length, added, removed, kept) +
                         "Проверьте проектные параметры. Расчёт несущей способности не выполняется." +
+                        (field == null ? "" : "\nИзополе служит ориентиром. Проверьте вручную зоны и обеспеченную площадь на обеих гранях.") +
                         (window.Current.Any(b => b.Group == "Main" && b.Points.Count == 3)
                             ? "\nСверьте Г-выпуски с фактической плитой, проёмами и арматурой перекрытия." : "") +
                         (window.Current.Any(b => b.Group == "JointStart" || b.Group == "JointEnd")
                             ? "\nПолки Г-узлов заходят в смежную стену. Владельцем остаётся выбранная стена." : "") +
-                        (cage ? " Хомуты и скобы без крюков." : "") + shapeCheck +
+                        (window.TieHookKey != null ? "\nКрюк с обеих сторон — " + doc.GetElement(window.TieHookKey).Name +
+                            ". Сверьте положение концов и коллизии с продольными стержнями." : "") + shapeCheck +
                         (window.Current.Any(b => b.Group == "Main" && b.Points.Count == 4)
                             ? "\nСверьте смещения осей с вышележащим каркасом. Он не включён в проверку." : "") +
                         "\n\nID элементов — " + string.Join(", ", ids.Select(id => id.NumericValue().ToString()));
