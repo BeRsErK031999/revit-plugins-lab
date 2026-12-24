@@ -34,6 +34,7 @@ internal sealed class OpeningWindow : TrueBimWindow
     private readonly Action<OpeningAction> request;
     private string? loadedLink;
     private bool updating;
+    public event Action? HistoryRequested;
     public string? LinkId => (links.SelectedItem as OpeningItem)?.Id;
     public OpeningSizes? Sizes { get; private set; }
 
@@ -93,6 +94,8 @@ internal sealed class OpeningWindow : TrueBimWindow
             search.Clear();
             request(OpeningAction.Link);
         };
+        var history = TrueBimUi.CreateSecondaryButton("История", TrueBimIcon.Logs, (_, _) => HistoryRequested?.Invoke());
+        history.ToolTip = "Открыть отчёты об отверстиях для этого проекта на этом компьютере.";
         var refresh = TrueBimUi.CreateSecondaryButton("Обновить списки", TrueBimIcon.Refresh, (_, _) =>
         {
             Capture();
@@ -104,7 +107,7 @@ internal sealed class OpeningWindow : TrueBimWindow
         ApplyTrueBimShell(TrueBimUi.CreateHeader("Отверстия по связи ИОС",
             "Можно работать в модели, оставив окно открытым. Создание отверстий отменяется в Revit за один шаг.", TrueBimIcon.Cut),
             null, new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = grid },
-            null, TrueBimUi.CreateFooter(message, refresh, cancel, apply));
+            null, TrueBimUi.CreateFooter(message, history, refresh, cancel, apply));
     }
 
     private static ComboBox Combo() => new() { Style = TrueBimStyles.CreateComboBoxStyle(), MinWidth = 0, MaxDropDownHeight = 340 };
