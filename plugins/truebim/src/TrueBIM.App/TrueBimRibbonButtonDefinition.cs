@@ -77,7 +77,7 @@ public static class TrueBimRibbon
             "Сохраняет отображаемые строки спецификации Revit в книге XLSX."),
         new(IszhPanelName, "TrueBIM_IszhPipeClashes", "Просмотр коллизий",
             $"{CommandNamespace}.{nameof(IszhPipeClashesCommand)}", TrueBimIcon.ClashReport,
-            "Проверяет пересечения выделенных труб в текущей модели или открывает отчёт XML."),
+            "Находит пересечения выделенных труб в модели и связях АР и КР, показывает выбранную пару в 3D или открывает отчёт XML."),
         new(IszhPanelName, "TrueBIM_IszhSheetExport", "Экспорт листов",
             $"{CommandNamespace}.{nameof(IszhSheetExportCommand)}", TrueBimIcon.Print,
             "Открывает печать и экспорт листов или разделяет PDF активного листа по рамкам."),
