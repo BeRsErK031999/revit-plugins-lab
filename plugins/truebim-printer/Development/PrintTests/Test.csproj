@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+  <ItemGroup><Compile Include="../../Setup/Scope.cs" Link="Scope.cs"/><Compile Include="../../Data/PrintImageStore.cs" Link="PrintImageStore.cs" /><Compile Include="../../Data/PrintJobRules.cs" Link="PrintJobRules.cs" /><Compile Include="../../Data/PrintPdfStore.cs" Link="PrintPdfStore.cs" /><PackageReference Include="PDFsharp" Version="[6.2.4]" /></ItemGroup>
+</Project>

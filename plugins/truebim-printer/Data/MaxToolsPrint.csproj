@@ -1,0 +1,51 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <OutputType>Library</OutputType>
+    <RevitYear Condition="'$(RevitYear)' == ''">2022</RevitYear>
+    <UseNuGetRevitApi Condition="'$(UseNuGetRevitApi)' == ''">true</UseNuGetRevitApi>
+    <RevitApiPackageVersion Condition="'$(RevitYear)' == '2024'">[2024.3.60]</RevitApiPackageVersion>
+    <RevitApiPackageVersion Condition="'$(RevitYear)' == '2022'">[2022.1.80]</RevitApiPackageVersion>
+    <RootNamespace>MaxToolsPrint.Revit</RootNamespace>
+    <LangVersion>7.3</LangVersion>
+    <DefineConstants Condition="'$(RevitYear)' == '2024'">$(DefineConstants);REVIT2024</DefineConstants>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Version>0.9.355</Version>
+    <AssemblyName>MaxToolsPrint$(RevitYear)</AssemblyName>
+    <FileVersion>0.9.355.0</FileVersion>
+    <AssemblyVersion>0.9.355.0</AssemblyVersion>
+    <Nullable>disable</Nullable>
+    <PlatformTarget>x64</PlatformTarget>
+    <RevitInstallDir Condition="'$(RevitInstallDir)' == ''">C:\Program Files\Autodesk\Revit $(RevitYear)</RevitInstallDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="System.Printing" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseNuGetRevitApi)' != 'true'">
+    <Reference Include="RevitAPI">
+      <HintPath>$(RevitInstallDir)\RevitAPI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="RevitAPIUI">
+      <HintPath>$(RevitInstallDir)\RevitAPIUI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseNuGetRevitApi)' == 'true'">
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="$(RevitApiPackageVersion)" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="$(RevitApiPackageVersion)" ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PDFsharp" Version="[6.2.4]" />
+  </ItemGroup>
+
+</Project>

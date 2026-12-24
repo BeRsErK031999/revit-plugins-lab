@@ -1,0 +1,1 @@
+PDFsharp 6.2.4 (empira), MIT, https://www.nuget.org/packages/PDFsharp/6.2.4 — импорт, объединение и замена страниц. Зависимости NuGet включаются в комплект сборки. Лицензия: https://github.com/empira/PDFsharp/blob/v6.2.4/LICENSE
