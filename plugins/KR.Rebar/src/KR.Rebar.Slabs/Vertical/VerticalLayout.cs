@@ -14,13 +14,15 @@ namespace KR.Rebar.Slabs.Vertical
         public readonly IReadOnlyList<RectMm> Openings;
         public readonly WallReturn StartReturn, EndReturn;
         public readonly IReadOnlyList<WallLeg> Incoming;
+        public readonly WallContacts Contacts;
 
         public VerticalSection(double length, double depth, double height, IEnumerable<RectMm> openings)
             : this(length, depth, height, openings, null, null) { }
 
         public VerticalSection(double length, double depth, double height, IEnumerable<RectMm> openings,
-            WallReturn start, WallReturn end, IEnumerable<WallLeg> incoming = null)
+            WallReturn start, WallReturn end, IEnumerable<WallLeg> incoming = null, WallContacts contacts = null)
         {
+            Contacts = contacts;
             StartReturn = start;
             EndReturn = end;
             Incoming = Array.AsReadOnly(incoming == null ? new WallLeg[0] : incoming.OrderBy(b => b.Z).ToArray());
@@ -50,12 +52,27 @@ namespace KR.Rebar.Slabs.Vertical
         public readonly RectMm Bounds;
         public readonly double Pitch;
         public readonly bool Horizontal;
+        public readonly BarTypeSpec Type;
+        public readonly double Before, After;
 
-        public WallZone(RectMm bounds, double pitch, bool horizontal = false)
+        public WallZone(RectMm bounds, double pitch, bool horizontal = false, BarTypeSpec type = null,
+            double before = 0, double after = 0)
         {
+            Type = type;
+            Before = before;
+            After = after;
             Bounds = bounds;
             Pitch = pitch;
             Horizontal = horizontal;
+        }
+
+        public RectMm Extents
+        {
+            get
+            {
+                return Horizontal ? new RectMm(Bounds.X0 - Before, Bounds.Y0, Bounds.X1 + After, Bounds.Y1) :
+                    new RectMm(Bounds.X0, Bounds.Y0 - Before, Bounds.X1, Bounds.Y1 + After);
+            }
         }
     }
 
@@ -68,16 +85,23 @@ namespace KR.Rebar.Slabs.Vertical
         public double BottomZone, TopZone, DenseStep, TieBend, Lap;
         public bool Cage, Paired, Border;
         public double BorderTail;
+        public BarTypeSpec BorderVertical, BorderHorizontal, WallPin, WallCorner, EdgeBar;
+        public bool EdgeLeft, EdgeRight;
+        public double EdgeStep, EdgeLeg;
+        public BorderMode BorderMode;
+        public double RequiredTail;
         public RectMm Extra;
         public double ExtraStep;
         public IReadOnlyList<WallZone> Zones;
         public IReadOnlyDictionary<string, double> Releases;
         public IReadOnlyDictionary<string, ReleaseTurn> ReleaseTurns;
+        public IReadOnlyDictionary<string, AxisShift> AxisShifts;
         public ReleaseTurn Turn;
         public double ReleaseLeg, ReceivingDepth, ReceivingCover;
         public bool JointStart, JointEnd;
         public double JointAlong, JointInto;
         public bool Pins;
+        public BarTypeSpec CagePin;
         public int PinEvery, PinRows;
         public double PinTail;
     }
@@ -108,7 +132,8 @@ namespace KR.Rebar.Slabs.Vertical
             {
                 Check(p.PinEvery >= 1 && p.PinEvery <= 10 && p.PinRows >= 1 && p.PinRows <= 10,
                     "Для связей укажите целое число от 1 до 10.");
-                Check(Size(p.Cross.BendDiameter) && p.Cross.BendDiameter >= p.Cross.Diameter &&
+                var link = (p.Cage ? p.CagePin : p.WallPin) ?? p.Cross;
+                Check(Size(link.Diameter) && Size(link.BendDiameter) && link.BendDiameter >= link.Diameter &&
                       Size(p.PinTail), "Проверьте диаметр загиба и длину полки П-связи.");
             }
             var bars = new List<BarPath>();
@@ -121,6 +146,7 @@ namespace KR.Rebar.Slabs.Vertical
             else Wall(s, p, bars);
             Check(bars.Count > 0, "В этих границах нет стержней.");
             ApplyReleases(bars, p, s);
+            if (p.AxisShifts != null && p.AxisShifts.Count != 0) ShiftReleases(s, p, bars);
             if (p.Turn != ReleaseTurn.Straight) BendReleases(s, p, bars);
             else Check(p.ReleaseTurns == null || p.ReleaseTurns.Count == 0,
                 "Включите Г-выпуски либо сбросьте индивидуальные направления.");
@@ -195,7 +221,13 @@ namespace KR.Rebar.Slabs.Vertical
             Check(Size(bend) && bend >= d, "Не определён допустимый диаметр загиба поперечной арматуры.");
             double r = (bend + d) / 2, t = p.Cover + d / 2;
             // Keep the entire longitudinal bar inside the rounded corner of the tie.
-            double inset = t + Math.Max(Math.Max(r, (d1 + d) / 2), p.Pins ? (p.Cross.BendDiameter + d) / 2 : 0);
+            double inset = t + Math.Max(r, (d1 + d) / 2);
+            if (p.Pins)
+            {
+                var pin = p.CagePin ?? p.Cross;
+                double pinInset = p.Cover + pin.Diameter + Math.Max(pin.BendDiameter, d1) / 2;
+                inset = Math.Max(inset, pinInset);
+            }
             // With two rows the Skip/Take below never enumerates Positions.
             // The two corner bars on each side still need one full diameter.
             Check(s.Depth - 2 * inset >= d1 - Eps,
@@ -265,17 +297,24 @@ namespace KR.Rebar.Slabs.Vertical
                     h.Y1 > h.Y0 && h.Y1 < s.Height, "Проём выходит за контур стены.");
             double d = p.Main.Diameter, e = p.Cross.Diameter, cover = p.Cover;
             double v = cover + d / 2;
-            if (p.Pins) v = cover + e / 2 + Math.Max((p.Cross.BendDiameter + e) / 2, (d + e) / 2);
+            if (p.Pins)
+            {
+                var link = p.WallPin ?? p.Cross;
+                double linkD = link.Diameter;
+                v = cover + linkD / 2 + Math.Max((link.BendDiameter + linkD) / 2, (d + linkD) / 2);
+            }
             double h0 = v + (d + e) / 2;
             bool frame = p.Border && s.Openings.Count > 0;
             double inner = h0 + e / 2;
-            double added = inner + (frame ? d + e : 0);
+            double fb = (p.BorderVertical ?? p.Main).Diameter, fh = (p.BorderHorizontal ?? p.Cross).Diameter;
+            Check(!frame || (Size(fb) && Size(fh)), "Проверьте типы стержней обрамления.");
+            double added = inner + (frame ? fb + fh : 0);
             Check(p.Extra == null || p.Zones == null, "Укажите зоны усиления одним списком.");
             var zones = p.Zones ?? (p.Extra == null ? new WallZone[0] :
                 new[] { new WallZone(p.Extra, p.ExtraStep) });
             Check(zones.Count <= ZoneLimit, "Допустимо до 64 зон усиления.");
             Check(zones.All(z => z != null && z.Bounds != null), "В списке есть пустая зона.");
-            double extraDepth = zones.Count == 0 ? 0 : zones.Max(z => z.Horizontal ? e : d);
+            double extraDepth = zones.Count == 0 ? 0 : zones.Max(z => (z.Type ?? (z.Horizontal ? p.Cross : p.Main)).Diameter);
             Check(2 * (added + extraDepth) <= s.Depth + Eps,
                 "Сетки двух граней пересекаются по толщине. Проверьте диаметры, слой и усиление.");
             Check(Size(p.MainStep) && p.MainStep >= d, "Шаг вертикальных стержней меньше диаметра.");
@@ -295,40 +334,39 @@ namespace KR.Rebar.Slabs.Vertical
 
             if (frame)
             {
-                Check(Size(p.BorderTail), "Введите длину выпуска обрамления.");
-                foreach (var opening in s.Openings)
+                foreach (var item in WallFrames.Options(s, p))
                 {
-                    foreach (double x in new[] { opening.X0 - v, opening.X1 + v })
-                        Frame(s, p, bars, true, x, inner + d / 2, opening.Y0 == 0 ? cover : opening.Y0 - p.BorderTail,
-                              opening.Y1 + p.BorderTail);
-                    if (opening.Y0 > 0)
-                        Frame(s, p, bars, false, opening.Y0 - cover - e / 2, inner + d + e / 2,
-                              opening.X0 - p.BorderTail, opening.X1 + p.BorderTail);
-                    Frame(s, p, bars, false, opening.Y1 + cover + e / 2, inner + d + e / 2,
-                          opening.X0 - p.BorderTail, opening.X1 + p.BorderTail);
+                    Check(item.Error == null, item.Error);
+                    Frame(s, p, bars, item.Vertical, item.Pos, inner + (item.Vertical ? fb / 2 : fb + fh / 2),
+                        item.Start, item.End);
                 }
             }
+            if (p.EdgeLeft || p.EdgeRight) EdgeClosures(s, p, bars, levels);
 
             for (int i = 0; i < zones.Count; i++)
             {
                 WallZone z = zones[i];
-                RectMm zone = z.Bounds;
+                RectMm zone = z.Extents;
                 bool vertical = !z.Horizontal;
-                double diameter = vertical ? d : e;
-                double xGap = vertical ? v : cover, zGap = vertical ? cover : cover + e / 2;
+                var type = z.Type ?? (vertical ? p.Main : p.Cross);
+                double diameter = type.Diameter;
+                double xGap = vertical ? cover + diameter / 2 : cover, zGap = vertical ? cover : cover + diameter / 2;
                 string label = "Зона " + (i + 1) + ". ";
+                Check(z.Bounds.X0 < z.Bounds.X1, label + string.Format("X слева {0:0.###} мм должен быть меньше X справа {1:0.###} мм.", z.Bounds.X0, z.Bounds.X1));
+                Check(z.Bounds.Y0 < z.Bounds.Y1, label + string.Format("Z снизу {0:0.###} мм должен быть меньше Z сверху {1:0.###} мм.", z.Bounds.Y0, z.Bounds.Y1));
+                Check(Size(diameter) && z.Before >= 0 && z.After >= 0, label + "Проверьте тип и длины продолжений.");
                 Check(zone.X0 >= xGap && zone.X1 <= s.Length - xGap && zone.Y0 >= zGap &&
                       zone.Y1 <= s.Height - zGap && zone.Y1 > zone.Y0 && zone.X1 > zone.X0,
-                      label + "Проверьте границы с учётом защитного слоя.");
+                      label + string.Format("С учётом слоя и продолжений нужны X от {0:0.###} до {1:0.###}, Z от {2:0.###} до {3:0.###} мм.", xGap, s.Length - xGap, zGap, s.Height - zGap));
                 Check(Size(z.Pitch) && z.Pitch >= diameter, label + "Шаг меньше диаметра или не задан.");
                 // Every zone uses the same inner layer. Enforce clearance before
                 // clipping to openings, including shared edges and duplicate rows.
                 for (int j = 0; j < i; j++)
                 {
-                    RectMm a = zones[j].Bounds;
+                    RectMm a = zones[j].Extents;
                     double gapX = Math.Max(0, Math.Max(a.X0 - zone.X1, zone.X0 - a.X1));
                     double gapZ = Math.Max(0, Math.Max(a.Y0 - zone.Y1, zone.Y0 - a.Y1));
-                    double gap = (diameter + (zones[j].Horizontal ? e : d)) / 2 - Eps;
+                    double gap = (diameter + (zones[j].Type ?? (zones[j].Horizontal ? p.Cross : p.Main)).Diameter) / 2 - Eps;
                     Check(gapX * gapX + gapZ * gapZ >= gap * gap,
                         "Зоны " + (j + 1) + " и " + (i + 1) + " перекрываются или расположены слишком близко.");
                 }
@@ -337,8 +375,11 @@ namespace KR.Rebar.Slabs.Vertical
                 {
                     foreach (double axis in Positions(vertical ? zone.X0 : zone.Y0, vertical ? zone.X1 : zone.Y1,
                         z.Pitch, diameter, 0))
+                    {
+                        CheckZoneEnds(s, p, z, axis, diameter, label);
                         Clip(s, p, bars, vertical, axis, added + diameter / 2,
-                            vertical ? zone.Y0 : zone.X0, vertical ? zone.Y1 : zone.X1, "Extra");
+                            vertical ? zone.Y0 : zone.X0, vertical ? zone.Y1 : zone.X1, "Extra", type);
+                    }
                 }
                 catch (ArgumentException ex) { throw new ArgumentException(label + ex.Message, ex); }
                 Check(bars.Count > before, label + "Не осталось стержней после выреза проёма.");
@@ -350,7 +391,8 @@ namespace KR.Rebar.Slabs.Vertical
         static void Pins(VerticalSection s, VerticalSettings p, List<BarPath> bars,
                          double[] xs, double[] levels, double stagger)
         {
-            double d = p.Cross.Diameter, r = (p.Cross.BendDiameter + d) / 2;
+            var link = (p.Cage ? p.CagePin : p.WallPin) ?? p.Cross;
+            double d = link.Diameter, r = (link.BendDiameter + d) / 2;
             double t = p.Cover + d / 2, sum = (p.Main.Diameter + d) / 2;
             double offset = Math.Max(sum, r);
             Check(xs.Length >= 3, "Нужна хотя бы одна промежуточная пара продольных стержней по X.");
@@ -365,7 +407,7 @@ namespace KR.Rebar.Slabs.Vertical
                 Check(x + p.PinTail <= s.Length - p.Cover, "Полка П-связи выходит за край конструкции.");
                 for (int j = 1; j < levels.Length; j += p.PinRows)
                 {
-                    Check(levels[j] - levels[j - 1] - stagger >= 2 * d - Eps,
+                    Check(levels[j] - levels[j - 1] - stagger >= d + p.Cross.Diameter - Eps,
                         "Для П-связи не хватает места между рядами.");
                     double z = (levels[j] + levels[j - 1] + stagger) / 2;
                     bool voided = false;
@@ -381,7 +423,7 @@ namespace KR.Rebar.Slabs.Vertical
                         voided = true;
                     }
                     if (!voided)
-                        Add(bars, "Pin", p.Cross, new PointMm(x + p.PinTail, t, z), new PointMm(x, t, z),
+                        Add(bars, "Pin", link, new PointMm(x + p.PinTail, t, z), new PointMm(x, t, z),
                             new PointMm(x, s.Depth - t, z), new PointMm(x + p.PinTail, s.Depth - t, z));
                 }
             }
@@ -395,9 +437,9 @@ namespace KR.Rebar.Slabs.Vertical
         }
 
         static void Clip(VerticalSection s, VerticalSettings p, List<BarPath> bars,
-                         bool vertical, double pos, double y, double a, double b, string group)
+                         bool vertical, double pos, double y, double a, double b, string group, BarTypeSpec overrideType = null)
         {
-            BarTypeSpec type = vertical ? p.Main : p.Cross;
+            BarTypeSpec type = overrideType ?? (vertical ? p.Main : p.Cross);
             double gap = p.Cover + type.Diameter / 2;
             var cuts = s.Openings.Where(h => Cuts(h, vertical, pos, gap)).OrderBy(h => vertical ? h.Y0 : h.X0);
             foreach (var hole in cuts)
@@ -418,10 +460,9 @@ namespace KR.Rebar.Slabs.Vertical
         static void Frame(VerticalSection s, VerticalSettings p, List<BarPath> bars,
                           bool vertical, double pos, double y, double a, double b)
         {
-            BarTypeSpec type = vertical ? p.Main : p.Cross;
+            BarTypeSpec type = vertical ? p.BorderVertical ?? p.Main : p.BorderHorizontal ?? p.Cross;
             double gap = p.Cover + type.Diameter / 2;
-            Check(a >= p.Cover - Eps && b <= (vertical ? s.Height : s.Length) - p.Cover + Eps &&
-                  pos >= gap - Eps && pos <= (vertical ? s.Length : s.Height) - gap + Eps,
+            Check(pos >= gap - Eps && pos <= (vertical ? s.Length : s.Height) - gap + Eps,
                   "Стержень обрамления выходит за слой. Проверьте выпуск и ширину простенка.");
             foreach (var h in s.Openings)
                 Check(!Cuts(h, vertical, pos, gap) || b <= (vertical ? h.Y0 : h.X0) - p.Cover + Eps ||

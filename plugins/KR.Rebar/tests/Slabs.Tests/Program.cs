@@ -61,6 +61,7 @@ namespace KR.Rebar.Slabs.Tests
         {
             Verify("LIRA ASP input and independent control", IsoFields.AspTests.Run);
             Verify("Spatial DXF output and elevation legends", IsoFields.IsoDxfTests.Run);
+            Verify("LIRA routes, palettes, demand and 3D walls", IsoFields.IsoRomanTests.Run);
             Verify("As units, registration, mesh integrity and source locking", IsoTests.Run);
             Verify("Strip projection and spacing from four As fields", IsoSteelTests.Run);
             Verify("Local reinforcement, optimisation and anchorage", IsoUpgradeTests.Local);
@@ -68,8 +69,12 @@ namespace KR.Rebar.Slabs.Tests
             Verify("Read-only observed As, coverage and openings", IsoUpgradeTests.Audit);
             Verify("Polygon clipping and cover", KR.Rebar.Slabs.Tests.PolygonTests.Run);
             Verify("Openings, compensation and slab edges", ContourTests.Run);
+            Verify("Slab review: diagnostic paths, 3D clashes, merging, pier limits, 12/14/21 openings",SlabReviewTests.Run);
             Verify("Area geometry and preview integrity", AreaTests.Run);
             Verify("Vertical reinforcement", VerticalTests.Run);
+            Verify("Wall layout and grouping", WallRevisionTests.Run);
+            Verify("Cage clearances, pins and release heights", CageReviewTests.Run);
+            Verify("Opening rows, piers, spacing and anchorage", OpeningReviewTests.Run);
             Verify("Sheet numbering and output", SheetsTests.Run);
             Verify("Team exchange and statistics", TeamTests.Run);
             Verify("Reference: 100 bars, 460 m, all coordinates", Reference);

@@ -75,7 +75,7 @@ namespace KR.Rebar.UI.IsoFields
             Reviewed.IsChecked=false;
             if(option.Problem!=null)
             {
-                Steel=null;Summary.Visibility=Visibility.Collapsed;
+                Steel=null;Summary.Visibility=Visibility.Collapsed;ShowDemand();
                 Bars.IsEnabled=false;Bars.IsChecked=false;DrawBars();
                 Status(option.Name+". "+option.Problem,true);
             }

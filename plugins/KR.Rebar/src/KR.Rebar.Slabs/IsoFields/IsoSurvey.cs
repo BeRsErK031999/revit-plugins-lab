@@ -72,6 +72,7 @@ namespace KR.Rebar.Slabs.IsoFields
             Clash=BarClearance.FirstConflict(Bars,token);
         }
 
+        internal bool On(SlabSnapshot host){return slab==host;}
         private bool Inside(PointMm p)
         {
             return p.X>=-E && p.X<=slab.Length+E && p.Y>=-E && p.Y<=slab.Width+E &&

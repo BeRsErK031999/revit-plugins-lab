@@ -17,8 +17,10 @@ namespace KR.Rebar.Core
     public sealed class RectMm
     {
         public readonly double X0, Y0, X1, Y1;
-        public RectMm(double x0, double y0, double x1, double y1)
-        { X0 = x0; Y0 = y0; X1 = x1; Y1 = y1; }
+        // Optional host-owned opening identifier. Sketch voids may have no element.
+        public readonly string SourceKey;
+        public RectMm(double x0, double y0, double x1, double y1,string sourceKey=null)
+        { X0 = x0; Y0 = y0; X1 = x1; Y1 = y1; SourceKey=sourceKey; }
     }
 
     public sealed class SlabSnapshot
@@ -92,9 +94,25 @@ namespace KR.Rebar.Core
 
     public struct SideDimensions
     {
-        public readonly double? Offset, Extension;
-        public SideDimensions(double? offset, double? extension)
-        { Offset = offset; Extension = extension; }
+        public readonly double? Offset, Extension, Pitch;
+        public readonly int Rows;
+        public SideDimensions(double? offset, double? extension, int rows = 1, double? pitch = null)
+        { Offset = offset; Extension = extension; Rows = rows; Pitch = pitch; }
+    }
+
+    // Non-normative choices, supplied for this particular project. Empty values
+    // never imply consent to combine two openings or shorten an anchorage.
+    public sealed class OpeningPolicy
+    {
+        public readonly double? PierLimit, MinimumExtension, MaximumLength;
+        public readonly double Gap;
+        public readonly bool CombineStraight;
+        public OpeningPolicy(double? pierLimit, double gap, bool combineStraight,
+            double? minimumExtension, double? maximumLength)
+        {
+            PierLimit=pierLimit; Gap=gap; CombineStraight=combineStraight;
+            MinimumExtension=minimumExtension; MaximumLength=maximumLength;
+        }
     }
 
     public sealed class FrameSpec
@@ -104,14 +122,17 @@ namespace KR.Rebar.Core
         public readonly double Offset, Extension, Step, ZInset;
         // Local sides X0, X1, Y0, Y1. Null entries inherit the common dimensions.
         public readonly IReadOnlyList<SideDimensions> Sides;
-        public readonly bool FollowMesh;
+        public readonly bool FollowMesh, AllowSkew;
         public FrameSpec(FrameMode mode, BarTypeSpec type, double offset, double extension, double step, double zInset,
             SideDimensions[] sides = null, bool followMesh = false)
+            : this(mode,type,offset,extension,step,zInset,sides,followMesh,false) { }
+        public FrameSpec(FrameMode mode, BarTypeSpec type, double offset, double extension, double step, double zInset,
+            SideDimensions[] sides, bool followMesh, bool allowSkew)
         {
             if (sides != null && sides.Length != 4) throw new ArgumentException("Expected four sides.", "sides");
             Sides = Array.AsReadOnly(sides == null ? new SideDimensions[4] : (SideDimensions[])sides.Clone());
             Mode = mode; Type = type; Offset = offset; Extension = extension;
-            Step = step; ZInset = zInset; FollowMesh = followMesh;
+            Step = step; ZInset = zInset; FollowMesh = followMesh; AllowSkew=allowSkew;
         }
     }
 
@@ -122,6 +143,7 @@ namespace KR.Rebar.Core
         public readonly bool TopXOuter, BottomXOuter;
         public readonly FrameSpec Frame, Perimeter;
         public readonly bool GroupBars;
+        public readonly OpeningPolicy OpeningRules;
         public readonly IReadOnlyDictionary<int,FrameSpec> Overrides;
         public FrameSpec ForOpening(int index)
         {
@@ -135,8 +157,9 @@ namespace KR.Rebar.Core
         public SlabSettings(GridSpec topX, GridSpec topY, GridSpec bottomX, GridSpec bottomY,
             double topCover, double bottomCover, double sideCover, bool topXOuter, bool bottomXOuter,
             double layerGap, double openingCover, FrameSpec frame, double endCover, FrameSpec perimeter = null,
-            bool groupBars = false, IDictionary<int,FrameSpec> overrides = null)
+            bool groupBars = false, IDictionary<int,FrameSpec> overrides = null, OpeningPolicy openingRules = null)
         {
+            OpeningRules = openingRules;
             if(overrides!=null && overrides.Count>0)
                 Overrides=new System.Collections.ObjectModel.ReadOnlyDictionary<int,FrameSpec>(new Dictionary<int,FrameSpec>(overrides));
             GroupBars = groupBars;
@@ -173,6 +196,22 @@ namespace KR.Rebar.Core
         }
     }
 
+    // Deliberately separate from Bars and Elements. Only the diagnostic view
+    // can inspect this geometry. The writer never receives a partial plan.
+    public sealed class SlabDiagnostic
+    {
+        public readonly IReadOnlyList<BarPath> Sketch;
+        public readonly BarPath First, Second;
+        public readonly PointMm? Location;
+        public readonly int Opening, Other, OutlineEdge;
+        internal SlabDiagnostic(List<BarPath> paths, BarPath first, BarPath second,
+            PointMm? location, int opening, int other,int outlineEdge)
+        {
+            Sketch=paths.AsReadOnly(); First=first; Second=second;
+            Location=location; Opening=opening; Other=other;OutlineEdge=outlineEdge;
+        }
+    }
+
     public sealed class LayoutPlan
     {
         private static readonly IReadOnlyList<string> NoMessages = Array.AsReadOnly(new string[0]);
@@ -181,6 +220,10 @@ namespace KR.Rebar.Core
         public readonly IReadOnlyList<BarPath> Bars;
         public readonly IReadOnlyList<BarPath> Elements;
         public readonly IReadOnlyList<string> Errors, Warnings;
+        public readonly SlabDiagnostic Diagnostic;
+        internal LayoutPlan(string hostKey,long revision,string reason,SlabDiagnostic diagnostic)
+            : this(new BarPath[0],new[]{reason},NoMessages,hostKey,revision)
+        { Diagnostic=diagnostic; }
         public bool IsValid { get { return Errors.Count == 0 && Bars.Count > 0; } }
         public LayoutPlan(IEnumerable<BarPath> bars, IEnumerable<string> errors, IEnumerable<string> warnings,
                           string hostKey, long revision)

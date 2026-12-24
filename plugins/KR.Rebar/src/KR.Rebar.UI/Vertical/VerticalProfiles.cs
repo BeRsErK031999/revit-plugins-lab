@@ -70,7 +70,7 @@ namespace KR.Rebar.UI.Vertical
                 new XAttribute("pins", pins.IsChecked == true), new XAttribute("paired", cage && ties.SelectedIndex == 1),
                 Steel("Main", main.SelectedIndex), Steel("Cross", cross.SelectedIndex));
             foreach (var kv in inputs)
-                if (SaveField(kv.Key)) root.Add(new XElement("Field", new XAttribute("key", kv.Key), new XAttribute("text", kv.Value.Text)));
+                if (SaveField(kv.Key) && !WallKeys.Contains(kv.Key)) root.Add(new XElement("Field", new XAttribute("key", kv.Key), new XAttribute("text", kv.Value.Text)));
             foreach (var release in releases)
             {
                 var element = new XElement("Release", new XAttribute("axis", release.Key), new XAttribute("value", release.Value));
@@ -81,6 +81,8 @@ namespace KR.Rebar.UI.Vertical
             }
             SaveZones(root);
             SaveBends(root);
+            SaveCage(root);
+            SaveWall(root);
             return root;
         }
 
@@ -133,6 +135,8 @@ namespace KR.Rebar.UI.Vertical
             var options = new XmlReaderSettings { XmlResolver = null, DtdProcessing = DtdProcessing.Prohibit,
                 MaxCharactersInDocument = 300000 };
             using (var reader = XmlReader.Create(input, options)) root = XElement.Load(reader);
+            var applyCage = ReadCage(root);
+            var applyWall = ReadWall(root);
             RequireProfile(root.Name == "Vertical" && ((string)root.Attribute("version") == "1" ||
                 (string)root.Attribute("version") == "2" || (string)root.Attribute("version") == "3") &&
                 (string)root.Attribute("kind") == Kind);
@@ -143,7 +147,8 @@ namespace KR.Rebar.UI.Vertical
             var custom = root.Elements("Release").ToDictionary(e => (string)e.Attribute("axis"), e => (double)e.Attribute("value"));
             RequireProfile(custom.Count <= 3000 && fields.All(p => p.Value != null && p.Value.Length <= 12) &&
                 fields.Keys.All(k => inputs.ContainsKey(k) || (k == "tail" && !frame)) &&
-                inputs.Keys.All(k => fields.ContainsKey(k) || (k == "tail" && !frame) || BendKeys.Contains(k) || JointKeys.Contains(k)) &&
+                inputs.Keys.All(k => fields.ContainsKey(k) || (k == "tail" && !frame) || BendKeys.Contains(k) || JointKeys.Contains(k) ||
+                    k == "axisOffset" || k == "axisRise" || k == "minimumGap" || WallKeys.Contains(k)) &&
                 (!frame || inputs.ContainsKey("tail")) && (!cage || (!zone && !frame)) && (cage || !paired));
             var imported = ParseZones(root, fields);
             ReleaseTurn turn;
@@ -164,7 +169,12 @@ namespace KR.Rebar.UI.Vertical
             border.IsChecked = frame;
             extra.IsChecked = zone;
             pins.IsChecked = links;
-            bend.IsChecked = turn != ReleaseTurn.Straight;
+            loadingBend = true;
+            try { bend.IsChecked = turn != ReleaseTurn.Straight; }
+            finally { loadingBend = false; }
+            straightValue = bentValue = null;
+            applyCage();
+            applyWall();
             turnInput.SelectedIndex = Math.Max(0, (int)turn - 1);
             start.IsChecked = atStart;
             end.IsChecked = atEnd;

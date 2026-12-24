@@ -126,16 +126,48 @@ namespace KR.Rebar.Slabs.IsoFields
             }
         }
 
+        // Union by sweep. Include openings as masks, then subtract their
+        // disjoint area once so neither overlaps nor holes inflate the result.
+        internal double DeficitArea(int layer,double supplied)
+        {
+            double area=0;
+            var tree=new Coverage(y.Stops.Length-1,y.Stops);
+            int previous=0;
+            for(int i=0;i<x.Edges.Length;i++)
+            {
+                if((i&255)==0)token.ThrowIfCancellationRequested();
+                int edge=x.Edges[i];
+                if(edge==0)continue;
+                int id=Math.Abs(edge)-1;
+                if(id<cells.Length && cells[id].Value(layer)<=supplied)continue;
+                int position=edge>0?x.Spans[id].From:x.Spans[id].To;
+                if(position!=previous)
+                {
+                    area+=(x.Stops[position]-x.Stops[previous])*tree.Length;
+                    previous=position;
+                }
+                tree.Change(y.Spans[id],edge>0?1:-1);
+                if(id>=cells.Length && edge>0)
+                    area-=(x.Stops[x.Spans[id].To]-x.Stops[position])*
+                        (y.Stops[y.Spans[id].To]-y.Stops[y.Spans[id].From]);
+            }
+            return Math.Max(0,area);
+        }
+
         private sealed class Coverage
         {
             private readonly int[] cover, minimum;
             private readonly int count;
             internal int Minimum { get { return minimum[1]; } }
-            internal Coverage(int count)
+            private readonly double[] stops,length;
+            internal double Length {get{return length[1];}}
+            internal Coverage(int count,double[] stops=null)
             {
                 this.count = count;
                 cover = new int[count * 4];
                 minimum = new int[count * 4];
+                this.stops=stops;
+                if(stops!=null)length=new double[cover.Length];
             }
             internal void Change(Span span, int delta) { Update(1, 0, count, span, delta); }
             private void Update(int node, int left, int right, Span span, int delta)
@@ -144,12 +176,19 @@ namespace KR.Rebar.Slabs.IsoFields
                 {
                     cover[node] += delta;
                     minimum[node] += delta;
+                    if(stops!=null)Measure(node,left,right);
                     return;
                 }
                 int mid = (left + right) >> 1;
                 if (span.From < mid) Update(2 * node, left, mid, span, delta);
                 if (span.To > mid) Update(2 * node + 1, mid, right, span, delta);
                 minimum[node] = cover[node] + Math.Min(minimum[2 * node], minimum[2 * node + 1]);
+                if(stops!=null)Measure(node,left,right);
+            }
+            private void Measure(int node,int left,int right)
+            {
+                length[node]=cover[node]>0?stops[right]-stops[left]:right-left==1?0:
+                    length[2*node]+length[2*node+1];
             }
             internal int FirstGap()
             {

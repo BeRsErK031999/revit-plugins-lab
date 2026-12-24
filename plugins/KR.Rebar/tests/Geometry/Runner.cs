@@ -158,6 +158,21 @@ internal static class GeometryRunner
             var bot = Box(0, 0, 6000, 4000, Z);
             var hole = Box(1200, 800, 600, 400, Z + H);
             var holeB = Box(1200, 800, 600, 400, Z);
+            var arc=SlabGeometry.Curved(new[]{hole,top},0,1,2);
+            Check(arc.Loop==0 && arc.First==1 && arc.Last==2 && arc.Message.Contains("Внутренний"),"inner curve diagnostic");
+            var edge=SlabGeometry.Curved(new[]{top,hole},0,3,4);
+            Check(edge.Message.Contains("Наружный") && edge.Loops[0][3].Y==4000,"outside curve diagnostic");
+            var step=new[]{hole[0],hole[1],hole[2],new PointMm(1500,1200,Z+H),
+                new PointMm(1500,1000,Z+H),new PointMm(1200,1000,Z+H)};
+            try
+            {
+                SlabGeometry.Parse("test","step",new[]{top,step},new[]{bot,holeB},Cut);
+                throw new Exception("Stepped hole accepted");
+            }
+            catch(UnsupportedContour problem)
+            {
+                Check(problem.Loop==1 && problem.Message.Contains("ступенчатый") && problem.Last==6,"stepped hole marked");
+            }
             var split = new[] { top[0], new PointMm(300, 0, Z + H), top[1], top[2], top[3] };
             var slab = SlabGeometry.Parse("simple", "simple", new[] { split }, new[] { bot }, Complete);
             Check(slab.Opening == null && Near(slab.Length, 6000) && Near(slab.Width, 4000), "split edge");

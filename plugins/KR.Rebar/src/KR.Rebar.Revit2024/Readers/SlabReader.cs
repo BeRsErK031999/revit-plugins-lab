@@ -19,7 +19,7 @@ namespace KR.Rebar.Revit2024
             if (floor.Document.IsLinked)
                 throw Invalid("Выбрана плита в связанной модели. Выберите плиту текущего проекта.");
             if (!RebarHostData.IsValidHost(floor))
-                throw Invalid("Плита не принимает арматуру. Проверьте несущий признак и материал плиты.");
+                throw Invalid(HostReason(floor));
 
             FloorType type = floor.FloorType;
             if (type == null)
@@ -45,7 +45,8 @@ namespace KR.Rebar.Revit2024
                 var volume = ReadPrismVolume(floor);
                 string name = (type.IsFoundationSlab ? "Фундаментная плита" : "Перекрытие") +
                     " · " + ((Element)type).Name;
-                return SlabGeometry.Parse(floor.UniqueId, name, upper, lower, volume);
+                var host=SlabGeometry.Parse(floor.UniqueId, name, upper, lower, volume);
+                return host.Opening==null?host:IdentifyOpenings(floor,host);
             }
             catch (Autodesk.Revit.Exceptions.ArgumentException ex)
             {
@@ -55,6 +56,87 @@ namespace KR.Rebar.Revit2024
             {
                 throw new InvalidOperationException("Не удалось проверить тело плиты. Проверьте геометрию в Revit.", ex);
             }
+        }
+
+        static SlabSnapshot IdentifyOpenings(Floor floor,SlabSnapshot host)
+        {
+            // Only inspect dependent openings. Do not collect all project shafts
+            // or interpret a neighbouring floor's coincident rectangle as ours.
+            var holes=host.Openings.ToArray();
+            bool changed=false;
+            using(var filter=new ElementClassFilter(typeof(Opening)))
+            foreach(var id in floor.GetDependentElements(filter))
+            {
+                var source=floor.Document.GetElement(id) as Opening;
+                if(source==null || source.Host==null || source.Host.Id!=floor.Id)continue;
+                var vertices=new List<XYZ>();
+                if(source.IsRectBoundary)
+                {
+                    foreach(XYZ p in source.BoundaryRect)vertices.Add(p);
+                }
+                else
+                {
+                    var curves=source.BoundaryCurves;
+                    if(curves!=null)
+                        foreach(Curve curve in curves)
+                        {
+                            if(!(curve is Line) || !curve.IsBound){vertices.Clear();break;}
+                            vertices.Add(curve.GetEndPoint(0));vertices.Add(curve.GetEndPoint(1));
+                        }
+                }
+                if(vertices.Count<2)continue;
+                double x0=double.MaxValue,x1=double.MinValue,y0=double.MaxValue,y1=double.MinValue;
+                foreach(var p in vertices)
+                {
+                    double dx=Mm(p.X)-host.Origin.X,dy=Mm(p.Y)-host.Origin.Y;
+                    double u=dx*host.AxisX.X+dy*host.AxisX.Y,v=dx*host.AxisY.X+dy*host.AxisY.Y;
+                    x0=Math.Min(x0,u);x1=Math.Max(x1,u);y0=Math.Min(y0,v);y1=Math.Max(y1,v);
+                }
+                for(int j=0;j<holes.Length;j++)
+                {
+                    var hole=holes[j];
+                    if(Math.Abs(hole.X0-x0)>SlabGeometry.Epsilon || Math.Abs(hole.X1-x1)>SlabGeometry.Epsilon ||
+                        Math.Abs(hole.Y0-y0)>SlabGeometry.Epsilon || Math.Abs(hole.Y1-y1)>SlabGeometry.Epsilon)continue;
+                    // A second candidate is explicitly ambiguous and never inherited.
+                    holes[j]=new RectMm(hole.X0,hole.Y0,hole.X1,hole.Y1,hole.SourceKey==null?source.UniqueId:string.Empty);
+                    changed=true;
+                }
+            }
+            return changed?new SlabSnapshot(host.Key,host.Name,host.Length,host.Width,host.Thickness,
+                host.Origin,host.AxisX,host.AxisY,holes,host.IsRectangular?null:host.Outline):host;
+        }
+
+        static string HostReason(Floor floor)
+        {
+            string id="Плита ID "+floor.Id.NumericValue()+". ";
+            var flag=floor.get_Parameter(BuiltInParameter.FLOOR_PARAM_IS_STRUCTURAL);
+            if(flag!=null && flag.HasValue && flag.StorageType==StorageType.Integer && flag.AsInteger()==0)
+                return id+"В свойствах экземпляра отключён флажок «"+flag.Definition.Name+
+                    "» (Несущие конструкции). Проверьте назначение плиты у конструктора.";
+            using(var data=RebarHostData.GetRebarHostData(floor))
+                if(data==null)return id+"Для этого элемента Revit не предоставляет основу арматуры. Выберите другое перекрытие или фундаментную плиту.";
+            var type=floor.FloorType;
+            if(type!=null)
+            {
+                var p=type.get_Parameter(BuiltInParameter.STRUCTURAL_MATERIAL_PARAM);
+                var materialId=p!=null && p.HasValue && p.StorageType==StorageType.ElementId?
+                    p.AsElementId():ElementId.InvalidElementId;
+                if(materialId==ElementId.InvalidElementId)
+                    using(var layers=type.GetCompoundStructure())
+                        if(layers!=null && layers.StructuralMaterialIndex>=0)
+                            materialId=layers.GetMaterialId(layers.StructuralMaterialIndex);
+                var material=floor.Document.GetElement(materialId) as Material;
+                if(material!=null)
+                {
+                    var asset=floor.Document.GetElement(material.StructuralAssetId) as PropertySetElement;
+                    if(asset==null)return id+"У материала «"+material.Name+"» не задан физический ресурс. Проверьте материал несущего слоя типа плиты.";
+                    using(var physical=asset.GetStructuralAsset())
+                        if(physical!=null && physical.StructuralAssetClass!=StructuralAssetClass.Concrete)
+                            return id+"Материал «"+material.Name+"» имеет физический класс "+physical.StructuralAssetClass+
+                                ". Проверьте тип плиты → конструкция → материал несущего слоя и его физический класс «Бетон».";
+                }
+            }
+            return id+"Revit не разрешает армирование. Проверьте флажок «Несущие конструкции», назначение несущего слоя в типе и физический класс материала.";
         }
 
         static PointMm[][] FaceContours(Floor floor, IList<Reference> refs, bool top)
@@ -70,6 +152,7 @@ namespace KR.Rebar.Revit2024
             if (loops.Count > SlabSnapshot.MaxOpenings + 1)
                 throw Invalid("Слишком много проёмов. Предел " + SlabSnapshot.MaxOpenings + ".");
             var result = new List<PointMm[]>();
+            int curved=-1,startIndex=0,endIndex=0;
             foreach (var loop in loops)
             {
                 var points = new List<PointMm>();
@@ -78,7 +161,23 @@ namespace KR.Rebar.Revit2024
                 foreach (var edge in loop)
                 {
                     if (!(edge is Line) || !edge.IsBound)
-                        throw Invalid("Найдены дуги или кривые. Нужны прямые стороны плиты и отверстия.");
+                    {
+                        // Tessellation is a red diagnostic overlay only. Never
+                        // pass any of its coordinates into the bar generator.
+                        var vertices=edge.Tessellate();
+                        if(vertices.Count<2)throw Invalid("Не удалось показать криволинейное ребро. Нужны прямые стороны.");
+                        if(first==null)first=vertices[0];
+                        int before=points.Count;
+                        int stride=Math.Max(1,(vertices.Count-1)/96);
+                        for(int i=0;i<vertices.Count-1;i+=stride)
+                        {
+                            var p=vertices[i];
+                            points.Add(new PointMm(Mm(p.X),Mm(p.Y),Mm(p.Z)));
+                        }
+                        if(curved<0){curved=result.Count;startIndex=before;endIndex=points.Count;}
+                        previous=vertices[vertices.Count-1];
+                        continue;
+                    }
                     XYZ start = edge.GetEndPoint(0);
                     if (first == null) first = start;
                     if (previous != null && Mm(previous.DistanceTo(start)) > SlabGeometry.Epsilon)
@@ -90,6 +189,7 @@ namespace KR.Rebar.Revit2024
                     throw Invalid("Контур плиты или проёма не замкнут.");
                 result.Add(points.ToArray());
             }
+            if(curved>=0)throw SlabGeometry.Curved(result.ToArray(),curved,startIndex,endIndex);
             return result.ToArray();
         }
 

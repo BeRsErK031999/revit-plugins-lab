@@ -29,10 +29,11 @@ namespace KR.Rebar.Revit2024.Vertical
         internal VerticalSection ReadReturns()
         {
             if (Cage) return Shape;
-            neighbours[false] = ReadEnd(false);
-            neighbours[true] = ReadEnd(true);
+            contacts = ReadContacts(true);
+            neighbours[false] = SafeReturn(false, contacts);
+            neighbours[true] = SafeReturn(true, contacts);
             return new VerticalSection(Shape.Length, Shape.Depth, Shape.Height, Shape.Openings,
-                neighbours[false], neighbours[true], ReadIncoming());
+                neighbours[false], neighbours[true], ReadIncoming(), contacts);
         }
 
         PointMm LocalPoint(XYZ point)
@@ -157,14 +158,17 @@ namespace KR.Rebar.Revit2024.Vertical
 
         internal void CheckReturns(IEnumerable<BarPath> paths)
         {
-            bool left = false, right = false;
+            bool left = false, right = false, detail = false;
             foreach (var bar in paths)
             {
                 if (bar.Group == "JointStart") left = true;
                 if (bar.Group == "JointEnd") right = true;
+                if (bar.Group == "Border" || bar.Group == "EdgeLeft" || bar.Group == "EdgeRight") detail = true;
             }
+            if (!Cage && (detail || left || right) && contacts != null) VerifyContacts();
             if (left) CheckEnd(false);
             if (right) CheckEnd(true);
+            if (!Cage && contacts == null) ReadContacts(true);
             VerticalLayout.CheckIncoming(paths, ReadIncoming());
         }
 

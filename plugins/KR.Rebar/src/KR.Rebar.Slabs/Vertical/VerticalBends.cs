@@ -61,6 +61,7 @@ namespace KR.Rebar.Slabs.Vertical
                 "Полка выпуска слишком короткая для загиба. Увеличьте длину.");
             Check(Size(p.ReceivingDepth) && Size(p.ReceivingCover) && p.ReceivingCover < p.ReceivingDepth,
                 "Уточните толщину перекрытия и верхний защитный слой.");
+            var range = new RiseRange(p.Main, p.ReceivingDepth, p.ReceivingCover);
             var stems = new List<Projection>();
             int count = 0, matched = 0;
             for (int i = 0; i < bars.Count; ++i)
@@ -84,8 +85,7 @@ namespace KR.Rebar.Slabs.Vertical
                     continue;
                 }
                 double rise = b.Z - s.Height;
-                Check(rise >= radius + d / 2 && rise + d / 2 + p.ReceivingCover <= p.ReceivingDepth + Eps,
-                    "Загиб выпуска не помещается над верхом конструкции. Проверьте высоту до оси полки, радиус и слой перекрытия.");
+                range.Validate(rise);
                 if (turn == ReleaseTurn.Outward)
                 {
                     bool alongX = p.Cage && Math.Min(a.X, s.Length - a.X) < Math.Min(a.Y, s.Depth - a.Y) - Eps;
@@ -144,7 +144,7 @@ namespace KR.Rebar.Slabs.Vertical
                     var b = stems[j];
                     if (a.Y1 + distance <= b.Y0 || b.Y1 + distance <= a.Y0) continue;
                     if (a.Conflicts(b, distance * distance) || b.Conflicts(a, distance * distance))
-                        throw new ArgumentException(string.Format("Возможное пересечение Г-выпусков в точках ({0:0.#}, {1:0.#}) и ({2:0.#}, {3:0.#}). Измените направление, длину или высоту.", a.X, a.Y, b.X, b.Y));
+                        throw new ArgumentException(string.Format("Возможное пересечение выпусков в точках ({0:0.#}, {1:0.#}) и ({2:0.#}, {3:0.#}). Измените направление, длину или высоту.", a.X, a.Y, b.X, b.Y));
                 }
             }
         }
@@ -154,9 +154,11 @@ namespace KR.Rebar.Slabs.Vertical
         {
             Check(!p.Pins, "Совмещение П-связей с Г-узлом требует отдельной проверки.");
             Check(Size(p.JointAlong) && Size(p.JointInto), "Введите длины обеих полок Г-узла от границы примыкания.");
-            double d = p.Main.Diameter, e = p.Cross.Diameter;
-            double radius = BendRadius(p.Cross);
-            double offset = h + radius;
+            var joint = p.WallCorner ?? p.Cross;
+            double d = p.Main.Diameter, e = joint.Diameter;
+            Check(Size(e), "Проверьте тип Г-узла.");
+            double radius = BendRadius(joint);
+            double offset = Math.Max(h, v + (d + e) / 2) + radius;
             double left = v, right = s.Length - v;
             if (p.JointStart)
                 left = Corner(s, p, s.StartReturn, false, v, offset, levels, zones, bars);
@@ -181,7 +183,8 @@ namespace KR.Rebar.Slabs.Vertical
             Check(adjacent != null && Size(adjacent.Width) && Size(adjacent.Run),
                 label + "Нет подтверждённого перпендикулярного примыкания.");
             Check(string.IsNullOrEmpty(adjacent.Conflict), label + adjacent.Conflict);
-            double w = adjacent.Width, d = p.Main.Diameter, e = p.Cross.Diameter;
+            var joint = p.WallCorner ?? p.Cross;
+            double w = adjacent.Width, d = p.Main.Diameter, e = joint.Diameter;
             double along = w + p.JointAlong, into = p.JointInto;
             Check(2 * offset + e <= Math.Min(s.Depth, w) + Eps,
                 label + "Не хватает толщины для двух загибов. Проверьте диаметры и защитный слой.");
@@ -191,14 +194,14 @@ namespace KR.Rebar.Slabs.Vertical
                 Check((end ? s.Length - hole.X1 : hole.X0) >= along + p.Cover + (p.Border ? p.BorderTail : 0) - Eps,
                     label + "На участке примыкания есть проём или обрамление.");
             foreach (var zone in zones)
-                Check((end ? s.Length - zone.Bounds.X1 : zone.Bounds.X0) >= along + Math.Max(d, e) - Eps,
+                Check((end ? s.Length - zone.Extents.X1 : zone.Extents.X0) >= along + Math.Max(zone.Type == null ? Math.Max(d, p.Cross.Diameter) : zone.Type.Diameter, e) - Eps,
                     label + "Зона усиления пересекает участок узла.");
             foreach (double x in Positions(v, w - v, p.MainStep, d, 0))
                 Check(Math.Min(Math.Abs(x - offset), Math.Abs(x - (w - offset))) >= (d + e) / 2 - Eps,
                     label + "Полка пересекает промежуточную вертикальную ось. Уточните шаг.");
             for (int i = 1; i < levels.Length; ++i)
             {
-                Check(levels[i] - levels[i - 1] >= 2 * e - Eps, label + "Между горизонтальными рядами нет места.");
+                Check(levels[i] - levels[i - 1] >= p.Cross.Diameter + e - Eps, label + "Между горизонтальными рядами нет места.");
                 double z = (levels[i] + levels[i - 1]) / 2;
                 for (int a = 0; a < 2; ++a)
                 {
@@ -206,7 +209,7 @@ namespace KR.Rebar.Slabs.Vertical
                     double y = a == 0 ? offset : s.Depth - offset;
                     if (end) x = s.Length - x;
                     if (!adjacent.PositiveY) y = s.Depth - y;
-                    Add(bars, end ? "JointEnd" : "JointStart", p.Cross,
+                    Add(bars, end ? "JointEnd" : "JointStart", joint,
                         new PointMm(end ? s.Length - along : along, y, z),
                         new PointMm(x, y, z), new PointMm(x, adjacent.PositiveY ? s.Depth + into : -into, z));
                 }

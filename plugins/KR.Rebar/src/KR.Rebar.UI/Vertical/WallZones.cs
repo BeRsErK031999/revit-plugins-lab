@@ -17,6 +17,9 @@ namespace KR.Rebar.UI.Vertical
         {
             public bool Horizontal;
             public string[] Values;
+            public string Before = "0", After = "0";
+            public int Type;
+            public bool Extended { get { return Before != "0" || After != "0" || Type != 0; } }
         }
 
         readonly List<Draft> drafts = new List<Draft>();
@@ -40,7 +43,8 @@ namespace KR.Rebar.UI.Vertical
             direction = Switch(new[] { "Вертикальные", "Горизонтальные" });
             direction.Changed += delegate { if (!loadingZone) Queue(); };
             zone.Children.Add(WithHelp(direction, "Направление усиления",
-                "Вертикальные стержни идут по высоте стены, горизонтальные — вдоль стены. Тип берётся из настроек основных стержней выбранного направления."));
+                "Вертикальные стержни идут по высоте стены, горизонтальные — вдоль стены. Для каждой зоны можно выбрать свой тип."));
+            WallType(zone, zoneType, "Тип для этой зоны", "По направлению сетки");
             Field("x0", "Левая граница X", Math.Round(shape.Length * .2),
                 "Расстояние от левого края стены на фасаде до начала зоны, мм. Учитывайте защитный слой у торца.", zone);
             Field("x1", "Правая граница X", Math.Round(shape.Length * .8),
@@ -51,6 +55,10 @@ namespace KR.Rebar.UI.Vertical
                 "Высота верха зоны от основания стены, мм. Укажите значение больше нижней границы и оставьте защитный слой сверху.", zone);
             Field("step", "Максимальный шаг", 100,
                 "Предельный шаг дополнительных стержней только в этой зоне, мм. Для вертикальных стержней шаг отсчитывается вдоль X, для горизонтальных — по Z.", zone);
+            Field("zoneBefore", "Продлить вниз / влево", 0,
+                "Длина за границей требуемой зоны по оси стержня, мм. Для вертикального ряда вниз, для горизонтального влево. Проверьте проектную анкеровку.", zone);
+            Field("zoneAfter", "Продлить вверх / вправо", 0,
+                "Длина от другой границы зоны до конца стержня по тому же направлению, мм. Продолжение не должно попадать в проём.", zone);
             drafts.Add(new Draft());
             CaptureZone();
             DisplayZone(0);
@@ -67,6 +75,19 @@ namespace KR.Rebar.UI.Vertical
                 zoneChoice.SelectedIndex = index;
                 tools.BringIntoView();
             };
+            preview.ZoneResized += delegate(int index, RectMm rect)
+            {
+                if (index != activeZone || extra.IsChecked != true || loadingZone) return;
+                loadingZone = true;
+                try
+                {
+                    var values = new[] { rect.X0, rect.X1, rect.Y0, rect.Y1 };
+                    for (int k = 0; k < values.Length; k++)
+                        inputs[ZoneFields[k]].Text = values[k].ToString("0.###", CultureInfo.CurrentCulture);
+                }
+                finally { loadingZone = false; }
+                Queue();
+            };
             addZone.Click += delegate
             {
                 if (drafts.Count >= VerticalLayout.ZoneLimit) return;
@@ -82,10 +103,11 @@ namespace KR.Rebar.UI.Vertical
                 DisplayZone(Math.Min(activeZone, drafts.Count - 1));
                 Queue();
             };
-            var note = Text("Выбирайте зону в списке или на фасаде. X отсчитывается слева, Z от основания. Для отключения всех зон снимите флажок.", "Muted", 12);
+            var note = Text("На фасаде потяните за угол активной зоны. Рамка показывает требуемую зону, стержни учитывают продолжения и вырезы проёмов. X слева, Z от основания.", "Muted", 12);
             note.Margin = new Thickness(0, 4, 0, 0);
             note.TextWrapping = TextWrapping.Wrap;
             zone.Children.Add(note);
+            WallReferenceFields(options);
         }
 
         void CaptureZone()
@@ -93,6 +115,9 @@ namespace KR.Rebar.UI.Vertical
             if (cage || loadingZone) return;
             drafts[activeZone].Horizontal = direction.SelectedIndex == 1;
             drafts[activeZone].Values = ZoneFields.Select(k => inputs[k].Text).ToArray();
+            drafts[activeZone].Type = zoneType.SelectedIndex;
+            drafts[activeZone].Before = inputs["zoneBefore"].Text;
+            drafts[activeZone].After = inputs["zoneAfter"].Text;
         }
 
         void DisplayZone(int index)
@@ -105,6 +130,9 @@ namespace KR.Rebar.UI.Vertical
                     zoneChoice.ItemsSource = Enumerable.Range(1, drafts.Count).Select(n => "Зона " + n).ToArray();
                 zoneChoice.SelectedIndex = index;
                 direction.SelectedIndex = drafts[index].Horizontal ? 1 : 0;
+                zoneType.SelectedIndex = drafts[index].Type;
+                inputs["zoneBefore"].Text = drafts[index].Before;
+                inputs["zoneAfter"].Text = drafts[index].After;
                 for (int i = 0; i < ZoneFields.Length; ++i)
                     inputs[ZoneFields[i]].Text = drafts[index].Values[i];
                 addZone.IsEnabled = drafts.Count < VerticalLayout.ZoneLimit;
@@ -160,12 +188,19 @@ namespace KR.Rebar.UI.Vertical
             {
                 var draft = drafts[i];
                 var values = draft.Values.Select(TryNumber).ToArray();
-                if (values.Any(double.IsNaN))
+                double before = TryNumber(draft.Before), after = TryNumber(draft.After);
+                if (values.Any(double.IsNaN) || double.IsNaN(before) || double.IsNaN(after))
                 {
-                    if (activeZone == i) foreach (string key in ZoneFields) Number(key);
+                    if (activeZone == i)
+                    {
+                        foreach (string key in ZoneFields) Number(key);
+                        Number("zoneBefore");
+                        Number("zoneAfter");
+                    }
                     throw new ArgumentException("Зона " + (i + 1) + ". Проверьте числа.");
                 }
-                zones.Add(new WallZone(new RectMm(values[0], values[2], values[1], values[3]), values[4], draft.Horizontal));
+                zones.Add(new WallZone(new RectMm(values[0], values[2], values[1], values[3]), values[4], draft.Horizontal,
+                    draft.Type > 0 ? barTypes[draft.Type - 1] : null, before, after));
             }
             return zones.AsReadOnly();
         }
@@ -174,11 +209,17 @@ namespace KR.Rebar.UI.Vertical
         {
             if (cage) return;
             CaptureZone();
-            if (drafts.Count == 1 && !drafts[0].Horizontal) return;
+            if (drafts.Count == 1 && !drafts[0].Horizontal && !drafts[0].Extended) return;
             root.SetAttributeValue("version", 2);
             foreach (var draft in drafts)
             {
                 var item = new XElement("Zone", new XAttribute("horizontal", draft.Horizontal));
+                if (draft.Extended)
+                {
+                    item.SetAttributeValue("before", draft.Before);
+                    item.SetAttributeValue("after", draft.After);
+                    if (draft.Type > 0) item.Add(Steel("ZoneType", draft.Type - 1));
+                }
                 for (int i = 0; i < ZoneFields.Length; i++) item.SetAttributeValue(ZoneFields[i], draft.Values[i]);
                 root.Add(item);
             }
@@ -193,9 +234,12 @@ namespace KR.Rebar.UI.Vertical
                 return cage ? null : new List<Draft> { new Draft { Values = ZoneFields.Select(k => fields[k]).ToArray() } };
             }
             var list = root.Elements("Zone").Select(x => new Draft { Horizontal = (bool)x.Attribute("horizontal"),
+                Type = x.Element("ZoneType") == null ? 0 : SteelIndex(x.Element("ZoneType")) + 1,
+                Before = (string)x.Attribute("before") ?? "0", After = (string)x.Attribute("after") ?? "0",
                 Values = ZoneFields.Select(k => (string)x.Attribute(k)).ToArray() }).ToList();
             RequireProfile(!cage && list.Count > 0 && list.Count <= VerticalLayout.ZoneLimit &&
-                list.All(d => d.Values.All(v => v != null && v.Length <= 12)));
+                list.All(d => d.Before.Length <= 12 && d.After.Length <= 12 && d.Values.All(v => v != null && v.Length <= 12)) &&
+                (!list.Any(d => d.Extended) || root.Element("WallOptions") != null));
             return list;
         }
     }

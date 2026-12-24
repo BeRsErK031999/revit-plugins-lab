@@ -39,6 +39,7 @@ namespace KR.Rebar.Revit2024.Sheets
 
         internal PlaceWindow(string caption, List<IssueRow> pages, List<IssueRow> items, bool section, string mark)
         {
+            WindowResources.EnsureLoaded();
             InitializeComponent();
 #if REVIT2022
             var bySheet = (ComboBoxItem)Filter.Items[2];
@@ -105,6 +106,7 @@ namespace KR.Rebar.Revit2024.Sheets
 
         internal PlaceWindow(PageModel sheet)
         {
+            WindowResources.EnsureLoaded();
             InitializeComponent();
             SizeWindow();
             Configure.Visibility = Visibility.Collapsed;

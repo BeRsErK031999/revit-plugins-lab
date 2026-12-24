@@ -28,6 +28,7 @@ namespace KR.Rebar.Revit2024.Team
 
         internal TeamWindow(string project, string identity, string alias, bool workshared, Activity stats)
         {
+            WindowResources.EnsureLoaded();
             InitializeComponent();
             Project.Text = project;
             Project.ToolTip = project;

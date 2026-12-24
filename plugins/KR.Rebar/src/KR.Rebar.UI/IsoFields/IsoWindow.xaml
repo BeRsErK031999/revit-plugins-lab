@@ -12,9 +12,13 @@
         <Border DockPanel.Dock="Top" Background="White" Padding="20,12" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Button Name="OpenFile" Content="Открыть ASP или CSV" Click="Open" Style="{StaticResource PrimaryButton}"/>
+                    <Button Name="OpenFile" Content="Открыть ASP" Click="Open" Style="{StaticResource PrimaryButton}"/>
+                    <Button Name="MatchFile" Content="Сверить ASP" Click="CompareTable" Margin="6,0,0,0"
+                            ToolTipService.ShowOnDisabled="True" ToolTip="Сначала откройте ASP. Для сверки выберите полный CSV из папки отчёта ЛИРА."/>
+                    <Button Name="OpenMap" Content="Карта CSV" Click="Open" Margin="6,0,0,0" ToolTip="Самостоятельная карта с координатами X, Y, Z и четырьмя значениями As."/>
                     <ui:HelpMark Title="Исходные данные" Text="Откройте результат полного армирования ASP или таблицу As с координатами. Контрольный отчёт ЛИРА подключается отдельно после открытия ASP."/>
                     <Button Name="Export" Content="Выгрузить…" Margin="8,0,0,0" Click="Save" IsEnabled="False"/>
+                    <Button Name="Walls3D" Content="Стены 3D" Click="OpenWalls" Margin="6,0,0,0" ToolTip="Прототип. Вертикальные КЭ ASP по граням. Просмотр и выгрузка 3D DXF без подбора."/>
                     <ui:HelpMark x:Name="ExportHelp" Title="Формат выгрузки" Text="PNG сохраняет текущую карту с легендой, DXF — все отметки одного направления, CSV — сверенные данные этажа. В режиме всего расчёта доступен ZIP со всеми картами."/>
                 </StackPanel>
                 <StackPanel>
@@ -25,7 +29,13 @@
         </Border>
         <Border DockPanel.Dock="Bottom" Background="White" Padding="18,12" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
             <StackPanel>
-                <TextBlock Name="Notice" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,8"/>
+                <DockPanel Margin="0,0,0,8">
+                    <StackPanel Name="Recovery" Visibility="Collapsed" Orientation="Horizontal" DockPanel.Dock="Right" Margin="6,0,0,0">
+                        <Button Content="Повторить" Click="Retry"/>
+                        <Button Name="Resume" Content="Вернуться к карте" Click="ResumeSource" Margin="5,0,0,0"/>
+                    </StackPanel>
+                    <TextBlock Name="Notice" TextWrapping="Wrap" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                </DockPanel>
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                         <Button Name="Remove" Content="Снять с плана" Click="Accept" Margin="0,0,8,0"/>
@@ -44,7 +54,7 @@
         <Grid Margin="14">
             <Grid.ColumnDefinitions><ColumnDefinition Width="348"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
             <DockPanel Margin="0,0,8,0">
-            <Button DockPanel.Dock="Bottom" Name="Calculate" Content="Подобрать 4 сетки" Click="Build" Margin="0,8,0,0" IsEnabled="False"/>
+            <Button DockPanel.Dock="Bottom" Name="Calculate" Content="Подобрать 4 сетки" Click="Build" Margin="0,8,0,0" IsEnabled="False" ToolTipService.ShowOnDisabled="True"/>
             <ScrollViewer Name="Parameters" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0">
                 <StackPanel>
                     <Border Style="{StaticResource Card}" Padding="14">
@@ -55,6 +65,10 @@
                             <ui:HelpLabel x:Name="LevelTitle" Text="Отметка ЛИРА, мм  →  верх плиты" Margin="0,10,0,3" Title="Высота расчётного слоя"
                                           Help="Выберите Z горизонтальных элементов в ЛИРА, в мм. Этот уровень совместится с верхом плиты. Проверьте разницу между расчётной плоскостью и верхней гранью."/>
                             <ComboBox Name="Level" SelectionChanged="RegistrationChanged"/>
+                            <DockPanel HorizontalAlignment="Left" Margin="0,6,0,0">
+                                <ui:HelpMark DockPanel.Dock="Right" Title="Проверка геометрии" Text="Сравнить два текстовых DXF или наложить рёбра на контур текущей карты. Форматы LINE, LWPOLYLINE без дуг, SOLID, 3DFACE. Из цветов и подписей армирование не рассчитывается."/>
+                                <Button Content="Сравнить DXF…" Click="CompareDxf"/>
+                            </DockPanel>
                             <StackPanel Name="Placement">
                             <TextBlock Text="Координаты отмеченного угла в ЛИРА, мм" Style="{StaticResource Caption}" Margin="0,10,0,4"/>
                             <DockPanel>
@@ -82,7 +96,7 @@
                                     <TextBlock Text="Сверка ASP с таблицей ЛИРА" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                     <ui:HelpMark Title="Проверка всех отметок" Text="Выберите штатный CSV «Арматура в элементах → в пластинах» для того же расчёта. Плагин сверит четыре As по номерам КЭ. Элементы с повёрнутыми осями останутся серыми."/>
                                 </StackPanel>
-                                <Button Content="Сверить весь расчёт по CSV…" Click="CompareTable" Margin="0,6,0,4"/>
+                                <Button Name="MatchLevel" Content="Сверить весь расчёт по CSV…" Click="CompareTable" Margin="0,6,0,4"/>
                                 <TextBlock Text="Или проверьте один КЭ на этой отметке" Style="{StaticResource Caption}"/>
                                 <TextBlock Name="HintId" TextWrapping="Wrap" Style="{StaticResource Caption}" Margin="0,4,0,6"/>
                                 <DockPanel>
@@ -106,7 +120,13 @@
                                           Help="Для одинаковых цветов на разных планах задайте шесть возрастающих границ в см²/м, например 2 4 6 8 10 12. Пустое поле включает автоматический подбор. На шаг арматуры шкала не влияет."/>
                             <DockPanel>
                                 <Button DockPanel.Dock="Right" Content="Авто" Click="Auto" Margin="6,0,0,0"/>
-                                <TextBox Name="Limits" TextChanged="StyleChanged"/>
+                                <TextBox Name="Limits" TextChanged="StyleChanged" MaxLength="300"/>
+                            </DockPanel>
+                            <TextBlock Name="ScaleHint" Style="{StaticResource Caption}" Margin="0,6,0,3" TextWrapping="Wrap"/>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Открыть" Click="LoadProfile" Padding="7,3" Margin="5,0,0,0" ToolTip="Открыть профиль четырёх шкал"/>
+                                <Button DockPanel.Dock="Right" Content="Сохранить" Click="SaveProfile" Padding="7,3" Margin="5,0,0,0" ToolTip="Сохранить профиль четырёх шкал"/>
+                                <Button Content="Ø, шаг и цвет" Click="EditScale" Padding="6,3"/>
                             </DockPanel>
                             </StackPanel>
                             <StackPanel Name="AuditOptions" Visibility="Collapsed">
@@ -133,6 +153,8 @@
                             <TextBlock Text="03    Сетки по изополям" Style="{StaticResource Heading}"/>
                             <ui:HelpLabel x:Name="Covers" Title="Защитные слои из Revit" Margin="0,8"
                                           Help="Расстояния от граней плиты до поверхности арматуры в миллиметрах. Плагин берёт их из свойств плиты. Если вместо числа стоит вопросительный знак, уточните защитный слой в модели."/>
+                            <TextBlock Name="SourceNote" Style="{StaticResource Caption}" Margin="0,0,0,6" TextWrapping="Wrap" Text="Исходный фон · пример ввода. Тип и шаг задаёт конструктор, подбор выполняется отдельно."/>
+                            <Button Name="FromSlab" Click="TakeBackground" Visibility="Collapsed" Content="Взять тип и шаг с этой плиты" Margin="0,0,0,6"/>
                             <ui:HelpLabel Text="Тип стержня" Margin="0,0,0,3" Help="Один тип для всех четырёх сеток. Номинальный диаметр определяет площадь сечения, модельный — положение оси с учётом защитного слоя."/>
                             <ComboBox Name="BarType" SelectionChanged="ParameterChanged"/>
                             <UniformGrid Columns="3" Margin="0,8,0,10">
@@ -140,6 +162,11 @@
                                 <StackPanel Margin="0,0,5,0"><ui:HelpLabel Text="Мин., мм" Title="Минимальный шаг" Help="Нижний предел расстояния между осями. Если даже при этом шаге арматуры недостаточно, подбор остановится. Проверьте диаметр и ограничения проекта."/><TextBox Name="MinPitch" Text="75" TextChanged="ParameterChanged"/></StackPanel>
                                 <StackPanel><ui:HelpLabel Text="Зазор, мм" Title="Зазор между рядами" Help="Свободное расстояние по высоте между поверхностями стержней X и Y у одной грани. Ноль означает касание стержней."/><TextBox Name="Gap" Text="2" TextChanged="ParameterChanged"/></StackPanel>
                             </UniformGrid>
+                            <DockPanel Margin="0,0,0,6" HorizontalAlignment="Left">
+                                <ui:HelpMark DockPanel.Dock="Right" Title="Дефицит относительно фона" Text="Сравнить полную As с выбранными типом и шагом для четырёх сеток без подбора. Площадь — объединение зон, где фона недостаточно, за вычетом проёмов. Проверка фактических стержней доступна отдельно."/>
+                                <Button Name="Assess" Content="Оценить дефицит фона" Click="AssessBackground"/>
+                            </DockPanel>
+                            <TextBlock Name="Baseline" TextWrapping="Wrap" Margin="0,0,0,5" FontSize="12" LineHeight="17"/>
                             <ui:HelpLabel Text="Раскладка" Help="Сгущение идёт до края или проёма. Локальные стержни добавляются между осями фона только в полосах с дефицитом и продолжаются за границу зоны."/>
                             <ComboBox Name="Strategy" SelectedIndex="0" SelectionChanged="OptionChanged" Margin="0,3,0,0">
                                 <ComboBoxItem>Сгущение по полосам</ComboBoxItem>
@@ -201,6 +228,11 @@
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
                         <TextBlock Name="PointInfo" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
                         <TextBlock Name="Issues" TextWrapping="Wrap" Foreground="{StaticResource Caution}" Margin="0,5,0,0"/>
+                        <WrapPanel Name="IssueActions" Visibility="Collapsed" Margin="0,5,0,0">
+                            <Button Name="ShowRotated" Click="RotatedClick" Margin="0,0,5,0"/>
+                            <Button Name="HowAxes" Content="Как получить As в общих осях" Click="AxisHelp" Margin="0,0,5,0"/>
+                            <Button Name="VerifyNow" Content="Сверить ASP" Click="GoToCheck"/>
+                        </WrapPanel>
                         <DockPanel Name="ChoicePanel" Visibility="Collapsed" Margin="0,5,0,0">
                             <ui:HelpLabel Text="Вариант" Margin="0,0,8,0" Help="Выберите раскладку для предпросмотра и записи. Показаны масса, число отдельных стержней и элементов Revit. Для недоступного варианта отображается причина."/>
                             <ComboBox Name="Options" SelectionChanged="ChooseOption"/>
@@ -224,12 +256,13 @@
                                     <Image Name="Picture" Stretch="Fill"/>
                                     <Path Name="Linework" Stroke="#102E50" StrokeThickness="3.5" Opacity=".86" IsHitTestVisible="False"/>
                                     <Path Name="Supplement" Stroke="#B40063" StrokeThickness="6" IsHitTestVisible="False"/>
+                                    <Path Name="FocusPatch" Stroke="#C31D30" StrokeThickness="6" IsHitTestVisible="False"/>
                                 </Grid>
                             </Viewbox>
                         </ScrollViewer>
                         <StackPanel Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="410" Margin="18">
                             <TextBlock Text="Начните с выгрузки As" Foreground="{StaticResource Primary}" FontWeight="SemiBold" FontSize="21" TextAlignment="Center"/>
-                            <TextBlock Text="В ЛИРА-САПР откройте результаты армирования и выберите «Экспорт результатов армирования (*.asp)». Также можно открыть таблицу CSV с четырьмя полями As."
+                            <TextBlock Text="В ЛИРА-САПР выберите «Экспорт результатов армирования (*.asp)». Для просмотра достаточно ASP. Для сверки откройте исходный отчёт «Арматура в элементах → в пластинах» по кнопке «Сверить ASP».&#10;&#10;«Карта CSV» открывает отдельное поле с координатами КЭ и четырьмя As."
                                        Foreground="{StaticResource Muted}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,10,0,0" LineHeight="21"/>
                         </StackPanel>
                     </Grid>
