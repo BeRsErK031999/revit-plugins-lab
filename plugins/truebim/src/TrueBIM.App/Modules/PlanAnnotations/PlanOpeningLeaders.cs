@@ -501,6 +501,7 @@ public sealed partial class PlanLayout
             }
             Widen(marks, current);
             SeparateLiningNumbers(marks, current);
+            SpreadNumbers(marks, current);
             return current;
         }
     }

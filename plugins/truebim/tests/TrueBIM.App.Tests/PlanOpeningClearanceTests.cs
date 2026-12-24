@@ -7,6 +7,90 @@ public sealed class PlanOpeningClearanceTests
 {
     [Theory]
     [InlineData(0.5)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void SeparatesAdjacentNumbersOnTheirShelvesAndKeepsTheNeighbour(double paper)
+    {
+        var map = new PlanLayout.OpeningMap(paper);
+        OpeningNote Note(double x, double y, string number) => new(
+            PlanBox.Around(new(11 * paper, y * paper), paper, paper),
+            new(new(11 * paper, y * paper), new(9 * paper, y * paper), new(x * paper, y * paper)),
+            number, 2 * paper);
+        OpeningNote[] marks = [Note(0, 0, "40"), Note(2.25, 0.25, "8"), Note(4.95, 0.5, "115")];
+
+        var result = map.Solve(marks);
+
+        Assert.All(result, c => Assert.True(map.Clear(c) && !c.Vertical));
+        Assert.True(result[1].Label.Left - result[0].Label.Right >= 0.5 * paper);
+        Assert.True(result[2].Label.Left - result[1].Label.Right >= 0.31 * paper);
+        Assert.Equal(marks[2].Original, result[2].Route);
+        Assert.Equal(marks.Select(m => m.Original.End), result.Select(c => c.Route.End));
+    }
+
+    [Theory]
+    [InlineData(0.5)]
+    [InlineData(1)]
+    public void UsesOneVerticalShelfOnlyWhenTheTickAndGridBlockASlide(double paper)
+    {
+        PlanPoint P(double x, double y) => new(x * paper, y * paper);
+        var map = new PlanLayout.OpeningMap(paper);
+        map.Grid(PlanBox.Around(default, 0.14 * paper, 25 * paper));
+        map.Grid(PlanBox.Around(default, 30 * paper, 0.14 * paper));
+        map.Wall(new(-paper, 4.4 * paper, 8 * paper, 5 * paper));
+        map.Stroke(P(7.2, 2.45), P(8.7, 3.95));
+        OpeningNote[] marks =
+        [
+            new(PlanBox.Around(P(8.325, 0.85), 0.75 * paper, 1.7 * paper),
+                new(P(8.325, 0.85), P(5.7, 0.42), P(2.22, 0.42)), "42", 2 * paper),
+            new(PlanBox.Around(P(10.5, 5), 2.1 * paper, 2.1 * paper),
+                new(P(10.5, 4.034), P(8.75, 0.21), P(5.25, 0.21)), "94", 2.5 * paper)
+        ];
+
+        var result = map.Solve(marks);
+
+        Assert.False(map.Touch(result[0], result[1]));
+        Assert.All(result, c => Assert.True(map.Clear(c)));
+        Assert.True(result[0].Vertical);
+        Assert.False(result[1].Vertical);
+        Assert.True(result[1].Label.Left - result[0].Label.Right >= 0.5 * paper);
+        Assert.InRange(result[0].Route.End.Y, marks[0].Hole.Bottom, marks[0].Hole.Top);
+    }
+
+    [Theory]
+    [InlineData(0.5)]
+    [InlineData(1)]
+    public void LiftsTheUpperOpeningOutOfAFourNumberRun(double paper)
+    {
+        var map = new PlanLayout.OpeningMap(paper);
+        PlanPoint P(double x, double y) => new(x * paper, y * paper);
+        OpeningNote Note(string n, double x, double y, double bend, double endX, double endY, double half)
+        {
+            var end = P(endX, endY);
+            return new(PlanBox.Around(end, paper, paper),
+                new(end, P(bend, y), P(x, y)), n, half * paper);
+        }
+        map.Grid(PlanBox.Around(P(-2.7, 0), 0.14 * paper, 30 * paper));
+        map.Grid(PlanBox.Around(P(14.2, 0), 0.14 * paper, 30 * paper));
+        map.Wall(new(-3 * paper, 6.85 * paper, 14 * paper, 9 * paper));
+        OpeningNote[] row =
+        [
+            Note("43", 0, 0, 10.04, 11.58, -1.45, 2),
+            Note("113", 3.305, 0.237, 6.805, 7.705, 0.317, 2.5),
+            Note("115", 6.905, 0.60, 10.405, 13.45, -1.49, 2.5),
+            Note("154", 10.855, 0.90, 13.705, 12.855, 5.15, 2.5)
+        ];
+
+        var result = map.Solve(row);
+
+        Assert.All(result, c => Assert.True(map.Clear(c)));
+        Assert.All(Enumerable.Range(0, row.Length), i => Assert.False(map.Touching(result, i)));
+        Assert.True(result[3].Label.Bottom > result.Take(3).Max(c => c.Label.Top));
+        Assert.True(result[1].Label.Left - result[0].Label.Right > 0.5 * paper);
+        Assert.True(result[2].Label.Left - result[1].Label.Right > 0.5 * paper);
+    }
+
+    [Theory]
+    [InlineData(0.5)]
     [InlineData(1.0)]
     public void StaggersNumbersBesideStackedOpeningsWithoutMovingTheirTips(double paper)
     {

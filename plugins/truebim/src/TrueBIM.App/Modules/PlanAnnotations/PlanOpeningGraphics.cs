@@ -72,6 +72,13 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
             }).ToArray();
             if (context.measured.Count == 0 && plan.Chains > 0)
                 throw new InvalidOperationException("Revit не передал линии размеров для проверки полок.");
+            var envelopes = new Dictionary<PlanBox, PlanBox?>();
+            obstacles.CurtainBounds = box =>
+            {
+                if (!envelopes.TryGetValue(box, out var actual))
+                    envelopes[box] = actual = CurtainBounds(plan, box);
+                return actual;
+            };
             return obstacles.Solve(notes);
         }
 
@@ -135,6 +142,24 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
             plan.Layout.Reserve(choice.Shelf);
             plan.Layout.Leader(choice.Route.End, choice.Route.Bend);
         }
+    }
+
+    private static PlanBox? CurtainBounds(PlanContext plan, PlanBox box)
+    {
+        var matches = plan.Walls.Where(w => plan.Bounds(w) == box).Take(2).ToList();
+        if (matches.Count != 1 || matches[0].CurtainGrid is not { } grid) return null;
+        var panels = grid.GetPanelIds();
+        if (panels.Count == 0) return null;
+        PlanBox? envelope = null;
+        foreach (var id in panels.Concat(grid.GetMullionIds()))
+        {
+            if (plan.Document.GetElement(id) is not { } part || plan.Bounds(part) is not { } bounds) return null;
+            envelope = envelope is { } prior
+                ? new PlanBox(Math.Min(prior.Left, bounds.Left), Math.Min(prior.Bottom, bounds.Bottom),
+                    Math.Max(prior.Right, bounds.Right), Math.Max(prior.Top, bounds.Top))
+                : bounds;
+        }
+        return envelope;
     }
 
     private static bool InsetNumber(PlanContext plan, PlanPoint[] blocked)
