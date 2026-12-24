@@ -6,6 +6,28 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Theory]
+    [InlineData(-470, 705, 420)]
+    [InlineData(280, 540, -390)]
+    public void RebindingTheFirstWitnessPreservesExistingLabelsAboveTagControls(
+        double start, double width, double expected)
+    {
+        var layout = new PlanLayout(100);
+        layout.Reserve(new(1600, 18115, 2150, 19315));
+        double[] ticks = [start, 840, 2760, 4440, 4560];
+        double[] widths = [width, 705, 705, 540];
+        PlanPoint[] previous = [new(0, 19325), new(1800, 19325), new(4020, 19325), new(4500, 19840)];
+        var lane = new DimensionLane(true, 19325, 100);
+        Assert.True(lane.RefitJoint(layout, ticks, 0, widths, 415, previous));
+        Assert.Equal(expected, lane.Labels[0].Anchor.X);
+        Assert.Equal(previous.Skip(1), lane.Labels.Skip(1).Select(l => l.Anchor));
+        Assert.Equal(2, lane.Lines.Count);
+        Assert.True(lane.Lines[0].Right > ticks.Last());
+        Assert.True(lane.Lines[1].Top > previous.Last().Y);
+        layout.Reserve(new(500, 19300, 700, 19400));
+        Assert.False(new DimensionLane(true, 19325, 100).RefitJoint(layout, ticks, 0, widths, 415, previous));
+    }
+
+    [Theory]
     [InlineData(-20, 280, 280, 840, true)]
     [InlineData(20, 280, 280, 840, false)]
     [InlineData(-20, 260, 280, 840, false)]

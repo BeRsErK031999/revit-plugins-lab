@@ -69,7 +69,7 @@ internal static class PlanDimensionLayout
 
     public static DimensionLane Arrange(PlanContext plan, Dimension dim, IReadOnlyList<double> stations,
         bool horizontal, double axis, double? wallAxis, bool keepSide, IReadOnlyList<double>? sections,
-        bool corridor, bool fixedSection, bool clearPiers, double? jointGrid)
+        bool corridor, bool fixedSection, bool clearPiers, double? jointGrid, Dimension? previousJoint)
     {
         double paper = plan.Paper;
         var size = TextSize(plan, dim);
@@ -95,6 +95,22 @@ internal static class PlanDimensionLayout
             candidates = candidates.Concat(new[] { wallAxis.Value + inset, wallAxis.Value - inset });
         }
         if (fixedSection) candidates = sections ?? new[] { axis };
+        if (previousJoint != null && jointGrid is { } grid)
+        {
+            // Only the first witness changes. Revit includes invisible
+            // family controls in existing tag bounds. Fitting the unchanged
+            // bays again can therefore reject an already clear printed row.
+            var old = Read(previousJoint).OrderBy(l => Along(plan.Project(l.Origin))).ToList();
+            if (previousJoint.GetTypeId() != dim.GetTypeId() || old.Count != labels.Count ||
+                old.Skip(1).Where((l, i) => l.Origin.DistanceTo(labels[i + 1].Origin) > 0.5 / 304.8 ||
+                    !PlanLayout.Matches(l.Length, labels[i + 1].Length)).Any())
+                throw new InvalidOperationException("Изменились тип или положение остальных участков стыка.");
+            var anchors = old.Select(l => plan.Project(l.Position)).ToList();
+            best = new DimensionLane(horizontal, axis, paper);
+            if (!best.RefitJoint(plan.Layout, stations, grid, widths, size + 1.65 * paper, anchors))
+                throw new InvalidOperationException("Нет места для первого размера стыка.");
+            candidates = [];
+        }
         foreach (var position in candidates)
         {
             // A long section must stay inside the range where the walls
@@ -141,7 +157,7 @@ internal static class PlanDimensionLayout
             if (cost < 1) break;
         }
         if (best == null) throw new InvalidOperationException("Нет свободного ряда для всех чисел размера.");
-        if (clearPiers || jointGrid != null)
+        if (previousJoint == null && (clearPiers || jointGrid != null))
         {
             var direction = horizontal ? plan.View.UpDirection : plan.View.RightDirection;
             var grids = plan.Visible.OfType<Grid>().Select(g => g.Curve).OfType<Line>()

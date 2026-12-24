@@ -487,7 +487,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                 Math.Abs(Along(plan.Project(dim.Origin), horizontal) - (ordered[0].Value + ordered[1].Value) / 2) > Tolerance)
                 throw new InvalidOperationException("Опорная плоскость не совпала с гранью отверстия.");
             lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis,
-                wallAxis, keepSide, sections, corridor, fixedSection, clearPiers, jointGrid);
+                wallAxis, keepSide, sections, corridor, fixedSection, clearPiers, jointGrid, replace);
             if (jointGrid != null)
             {
                 if (Key(dim.References.Cast<Reference>()) != key)

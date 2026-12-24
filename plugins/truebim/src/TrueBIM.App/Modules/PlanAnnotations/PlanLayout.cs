@@ -1152,6 +1152,26 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
         }
     }
 
+    // Keep the accepted part of the row in place, including its leaders.
+    // Reserve it again for subsequent marks but test only the changed span.
+    public bool RefitJoint(PlanLayout layout, IReadOnlyList<double> stations, double grid,
+        IReadOnlyList<double> widths, double height, IReadOnlyList<PlanPoint> anchors)
+    {
+        if (!Fit(layout, [stations[0], stations[1]], axis, [widths[0]], height, false)) return false;
+        ClearPierText(layout, stations, [grid], grid);
+        Lines[0] = PlanBox.Span(Point(stations[0], axis), Point(stations.Last(), axis)).Expand(0.18 * paper);
+        for (int i = 1; i < widths.Count; i++)
+        {
+            var label = new PlanDimensionText(anchors[i], widths[i], height, horizontal);
+            if (label.Bounds.Expand(0.2 * paper).Intersects(Labels[0].Bounds)) return false;
+            Labels.Add(label);
+            var across = horizontal ? label.Anchor.Y : label.Anchor.X;
+            if (Math.Abs(across - axis) > 0.01 * paper)
+                AddLine(Point((stations[i] + stations[i + 1]) / 2, axis), label.Anchor);
+        }
+        return true;
+    }
+
     // Outer labels can sit beyond the last tick. Only group interior ones.
     public static int ShortRunEnd(IReadOnlyList<double> stations, IReadOnlyList<double> widths,
         int first, double paper)
