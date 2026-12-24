@@ -675,6 +675,40 @@ public sealed partial class PlanLayout(double paper)
         return framed;
     }
 
+    // On the lower dimension line the visible projections, not the
+    // recessed corner seams, set the ends of the first and last bays.
+    public static bool SpanRecessedCorners(bool bottom, double leftDepth, double rightDepth,
+        double fieldDepth, double leftBay, double rightBay)
+    {
+        const double tolerance = 0.5 / 304.8;
+        return bottom && leftDepth > fieldDepth + tolerance && rightDepth > fieldDepth + tolerance &&
+            Math.Abs(leftDepth - rightDepth) <= tolerance && Math.Abs(leftBay - rightBay) <= tolerance;
+    }
+
+    // A row of sills can belong to a narrower opening than the finish
+    // visible at the cut. Only substitute a complete, regular pier run.
+    public static List<int> SillPierReturns(IReadOnlyList<(double Left, double Right, double Tip)> returns,
+        double start, double end, double firstSill, double lastSill, double maxWidth)
+    {
+        const double tolerance = 0.5 / 304.8;
+        var pairs = PierReturns(returns, start, end, maxWidth);
+        if (pairs.Count == 0) return [];
+        var tip = returns[pairs[0]].Tip;
+        var row = Enumerable.Range(0, returns.Count)
+            .Where(i => returns[i].Left > start + tolerance && returns[i].Right < end - tolerance &&
+                Math.Abs(returns[i].Tip - tip) <= tolerance)
+            .OrderBy(i => returns[i].Left).ToList();
+        if (row.Count != pairs.Count + 2 || !row.Skip(1).Take(pairs.Count).SequenceEqual(pairs)) return [];
+        double first = returns[row[0]].Right, last = returns[row[row.Count - 1]].Left;
+        if (first >= firstSill - tolerance || last <= lastSill + tolerance ||
+            Math.Abs((first - start) - (end - last)) > tolerance) return [];
+        double opening = returns[row[1]].Left - first;
+        if (opening <= maxWidth) return [];
+        for (int i = 2; i < row.Count; i += 2)
+            if (Math.Abs(returns[row[i + 1]].Left - returns[row[i]].Right - opening) > tolerance) return [];
+        return row;
+    }
+
     // Side faces of a projecting pier are on two short perpendicular
     // returns. Isolated reveals and different projection depths must not
     // introduce extra ticks in a normal window row.

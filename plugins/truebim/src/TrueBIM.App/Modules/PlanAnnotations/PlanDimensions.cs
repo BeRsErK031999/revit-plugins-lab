@@ -351,7 +351,11 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             if (ordered.Last().Value - ordered.First().Value < span * (ordered.Count >= 6 ? 0.35 : 0.5)) continue;
             ExtendFacade(ordered, row.First(), horizontal);
             ExtendFacadeCorner(ordered, horizontal, boundary);
-            if (ordered.Count <= 5 && ProjectingPiers(ordered, row.First(), boundary) is { } piers &&
+            var sample = row.First();
+            bool sills = ordered.Count > 5 && sign < 0 && !faces.Any(f =>
+                f.Horizontal == horizontal && ids.Contains(f.Wall) && OnFace(f, axis));
+            if ((ordered.Count <= 5 || sills) &&
+                ProjectingPiers(ordered, sample, boundary, sign, sills) is { } piers &&
                 Create(piers, horizontal, boundary + sign * FacadeOffset, $"Выступы фасада · {row.First().Wall.Name}"))
                 return true;
             if (Create(ordered, horizontal, boundary + sign * FacadeOffset, $"Фасад · {row.First().Wall.Name}")) return true;

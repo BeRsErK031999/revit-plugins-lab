@@ -1400,6 +1400,40 @@ public sealed class PlanAnnotationLayoutTests
     public void HighOpeningTiesBelongOnlyOnFacades(bool exterior, int height, bool expected) =>
         Assert.Equal(expected, PlanLayout.DimensionOpening(exterior, height / 304.8, 1200 / 304.8));
 
+    [Theory]
+    [InlineData(true, 75, 75, 3845, 3845, true)]
+    [InlineData(false, 75, 75, 3845, 3845, false)]
+    [InlineData(true, 0, 0, 3845, 3845, false)]
+    [InlineData(true, 75, 40, 3845, 3845, false)]
+    [InlineData(true, 75, 75, 3845, 3680, false)]
+    public void OnlyTheLowerSymmetricRecessesAreSpanned(bool bottom, double left, double right,
+        double firstBay, double lastBay, bool expected) =>
+        Assert.Equal(expected, PlanLayout.SpanRecessedCorners(bottom, left / 304.8, right / 304.8, 0,
+            firstBay / 304.8, lastBay / 304.8));
+
+    [Fact]
+    public void CutPiersCanReplaceInsetSillsOnlyWithBothEndReturnsAndCompleteBays()
+    {
+        const double mm = 1 / 304.8;
+        var returns = new[] { 330, 3150, 3930, 6750, 7530, 10350 }
+            .Select(x => (Left: x * mm, Right: (x + 120) * mm, Tip: -505 * mm)).ToList();
+        List<int> Match(double firstSill = 840) =>
+            PlanLayout.SillPierReturns(returns, -665 * mm, 11465 * mm, firstSill * mm, 9960 * mm, 1000 * mm);
+        var cut = Match();
+        Assert.Equal(new[] { 0, 1, 2, 3, 4, 5 }, cut);
+        Assert.Equal(1115, returns[cut[0]].Right / mm + 665, 5);
+        Assert.Equal(995, returns[cut[0]].Left / mm + 665, 5);
+        Assert.Equal(2700, (returns[cut[1]].Left - returns[cut[0]].Right) / mm, 5);
+        Assert.Empty(Match(450));
+        returns[3] = (6760 * mm, 6880 * mm, -505 * mm);
+        returns[4] = (7540 * mm, 7660 * mm, -505 * mm);
+        Assert.Empty(Match());
+        returns[3] = (6750 * mm, 6870 * mm, -505 * mm);
+        returns[4] = (7530 * mm, 7650 * mm, -505 * mm);
+        returns.RemoveAt(0);
+        Assert.Empty(Match());
+    }
+
     [Fact]
     public void ReturnPairsUseOutsideFacesAndIgnoreIsolatedRevealsAndDifferentDepths()
     {
