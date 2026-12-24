@@ -175,4 +175,39 @@ public sealed class PipeDimensionTests
         Assert.False(rim.Intersects(bounds));
         Assert.Equal(original, Arrange(_ => false));
     }
+
+    [Fact]
+    public void InlineNumberCanMoveClearOfFixtureWhileKeepingTheOtherAnchor()
+    {
+        PipeLabel[] labels = [new(0, 14, 4), new(14, 14, 4)];
+        var fixture = new PlanLayout(1);
+        fixture.Boundary(new PlanPoint(0, -5), new PlanPoint(0, 5));
+        var anchors = PipeLabelLayout.Arrange(labels, 3.6, 1, _ => true, _ => true,
+            offFixture: fixture.Free);
+        Assert.NotNull(anchors);
+        Assert.True(Math.Abs(anchors[0].X) >= 2);
+        Assert.Equal(new PlanPoint(14, 0), anchors[1]);
+    }
+
+    [Fact]
+    public void CircularDrainIsAvoidedEvenForOneSegment()
+    {
+        PipeLabel[] labels = [new(0, 18, 5)];
+        var drain = PlanBox.Around(new PlanPoint(0, 2), 1, 1);
+        var anchors = PipeLabelLayout.Arrange(labels, 3.6, -1, _ => true, _ => true,
+            offFixture: box => !drain.Intersects(box));
+        Assert.NotNull(anchors);
+        Assert.False(drain.Intersects(PlanBox.Around(anchors[0].Shift(0, 1.8), 5, 3.6)));
+    }
+
+    [Fact]
+    public void FixtureRetryIsOptionalAndStillHonoursOccupiedText()
+    {
+        PipeLabel[] labels = [new(0, 3, 5), new(3, 3, 5)];
+        var original = PipeLabelLayout.Arrange(labels, 3.6, 1, _ => true, _ => true);
+        Assert.NotNull(original);
+        Assert.Equal(original, PipeLabelLayout.Arrange(labels, 3.6, 1,
+            _ => true, _ => true, offFixture: _ => false));
+        Assert.Null(PipeLabelLayout.Arrange(labels, 3.6, 1, _ => false, _ => true, offFixture: _ => true));
+    }
 }

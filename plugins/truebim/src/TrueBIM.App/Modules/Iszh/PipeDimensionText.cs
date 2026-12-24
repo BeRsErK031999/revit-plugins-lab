@@ -102,7 +102,8 @@ internal static class PipeDimensionText
                 direction += Math.Sign((start - axis.Evaluate(0.5, true)).DotProduct(across));
             if (location is LocationPoint p) direction += Math.Sign((start - p.Point).DotProduct(across));
         }
-        PlanLayout? symbols = null;
+        var fixtures = new PlanLayout(paper);
+        var symbols = Symbols(plan, labels.First().Center, labels.Last().Center, fixtures);
         var result = PipeLabelLayout.Arrange(input, size + 1.1, direction < 0 ? -1 : 1,
             box => text.Clear(Project(box)) && rows.Free(Project(box)),
             box => runs.Free(Project(box)) && pipes.Free(Project(box)) && !plan.Layout.OverGrid(Project(box)) && text.Free(Project(box)),
@@ -148,7 +149,7 @@ internal static class PipeDimensionText
                 var near = from.Shift(dx * trim, dy * trim);
                 return rows.LeaderFits(near, to) && text.LeaderFits(near, to);
             }, box => runs.Free(Project(box)),
-            box => (symbols ??= Symbols(plan, labels.First().Center, labels.Last().Center)).Free(Project(box)));
+            box => symbols.Free(Project(box)), box => fixtures.Free(Project(box)));
         if (result == null) throw new InvalidOperationException("Для чисел нет места. Выберите другую линию.");
         if (result.Any(p => Math.Abs(p.Y) > 0) && !dim.HasLeader) dim.HasLeader = true;
         for (int i = 0; i < labels.Count; i++)
@@ -173,13 +174,18 @@ internal static class PipeDimensionText
             new XYZ(Math.Max(start.X, end.X) + margin, Math.Max(start.Y, end.Y) + margin, start.Z + tolerance));
     }
 
-    // Linked plans often show the bath or basin as a flat symbol at floor
-    // level, below the cut plane. Consult those outlines only for crowded rows.
-    private static PlanLayout Symbols(PlanContext plan, XYZ a, XYZ b)
+    // Symbolic lines only appear when the API is asked for plan geometry.
+    private static PlanLayout Symbols(PlanContext plan, XYZ a, XYZ b, PlanLayout fixtures)
     {
         var result = new PlanLayout(plan.Paper);
         using var filter = new ElementMulticategoryFilter(new[] { BuiltInCategory.OST_MechanicalEquipment,
             BuiltInCategory.OST_PlumbingFixtures, BuiltInCategory.OST_RoomSeparationLines });
+        using var options = new Options { View = plan.View };
+        using var equipment = new ElementMulticategoryFilter(new[] { BuiltInCategory.OST_MechanicalEquipment,
+            BuiltInCategory.OST_PlumbingFixtures });
+        foreach (var e in new FilteredElementCollector(plan.Document, plan.View.Id)
+                     .WherePasses(equipment).WhereElementIsNotElementType())
+            if (plan.Bounds(e) is { } box) fixtures.Obstacle(box);
         if (plan.View.GenLevel is not { } level) return result;
         double z = level.ProjectElevation;
         foreach (var link in plan.Links)
@@ -202,6 +208,33 @@ internal static class PipeDimensionText
                 }
                 else if (symbol.get_BoundingBox(null) is { } bounds)
                 {
+                    bool drew = false;
+                    void Draw(GeometryElement? geometry)
+                    {
+                        if (geometry == null) return;
+                        foreach (var item in geometry)
+                        {
+                            if (item is GeometryInstance instance) Draw(instance.GetInstanceGeometry());
+                            if (item is Arc { IsBound: false } circle)
+                            {
+                                var center = plan.Project(transform.OfPoint(circle.Center));
+                                var diameter = circle.Radius * 2;
+                                fixtures.Obstacle(PlanBox.Around(center, diameter, diameter));
+                                drew = true;
+                            }
+                            if (item is not Curve { IsBound: true } curve) continue;
+                            var vertices = curve.Tessellate();
+                            for (int j = 1; j < vertices.Count; j++)
+                            {
+                                fixtures.Boundary(plan.Project(transform.OfPoint(vertices[j - 1])),
+                                    plan.Project(transform.OfPoint(vertices[j])));
+                                drew = true;
+                            }
+                        }
+                    }
+                    Draw(symbol.get_Geometry(options));
+                    if (!drew)
+                        fixtures.Obstacle(PlanBox.Span(plan.Project(transform.OfPoint(bounds.Min)), plan.Project(transform.OfPoint(bounds.Max))));
                     // Keep the centre of a large fixture available. The outer
                     // rim may be a double line in plan.
                     var lo = bounds.Min;

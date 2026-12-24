@@ -49,7 +49,7 @@ internal static class PipeLabelLayout
         Func<PlanPoint, PlanPoint, double>? obstruction = null,
         Func<PlanPoint, PlanPoint, bool>? route = null, Func<PlanBox, bool>? offWall = null,
         Func<PlanPoint, PlanPoint, bool>? clearRow = null, Func<PlanBox, bool>? offPipe = null,
-        Func<PlanBox, bool>? offSymbol = null)
+        Func<PlanBox, bool>? offSymbol = null, Func<PlanBox, bool>? offFixture = null)
     {
         if (labels.Count == 0) return [];
         var regular = Solve(false);
@@ -75,19 +75,27 @@ internal static class PipeLabelLayout
             }
             regular = (offPipe == null ? null : Retry(offPipe)) ?? Retry(null) ?? regular;
         }
+        if (offFixture != null && regular != null && (regular.Any(s => !offFixture(s.Bounds.Expand(-0.15))) ||
+            labels.Count == 1 && offWall != null && !offWall(regular[0].Bounds)))
+        {
+            bool Free(PlanBox b) => offFixture(new PlanBox(b.Left + 0.26, b.Bottom + 0.68,
+                b.Right - 0.26, b.Top - 0.14));
+            regular = Solve(true, Free, true, regular) ?? Solve(true, Free, true) ??
+                Solve(true, Free, true, regular, true) ?? Solve(true, Free, true, null, true) ?? regular;
+        }
         return regular?.Select(s => s.Anchor).ToArray();
 
         static double Reach(Slot[] slots) => slots.Max(s => Math.Max(Math.Abs(s.Anchor.Y), Math.Abs(s.Start.X - s.Anchor.X)));
 
-        Slot[]? Solve(bool compact, Func<PlanBox, bool>? extra = null) => Layout(labels, height, side,
+        Slot[]? Solve(bool compact, Func<PlanBox, bool>? extra = null, bool crowded = false, Slot[]? keep = null, bool relax = false) => Layout(labels, height, side,
             box => clear(box) && (extra == null || extra(box)), preferred,
-            obstruction, route, offWall, clearRow, compact, offSymbol);
+            obstruction, route, offWall, relax ? null : clearRow, compact, offSymbol, crowded, keep);
     }
 
     private static Slot[]? Layout(IReadOnlyList<PipeLabel> labels, double height, int side,
         Func<PlanBox, bool> clear, Func<PlanBox, bool> preferred,
         Func<PlanPoint, PlanPoint, double>? obstruction, Func<PlanPoint, PlanPoint, bool>? route,
-        Func<PlanBox, bool>? offWall, Func<PlanPoint, PlanPoint, bool>? clearRow, bool compact, Func<PlanBox, bool>? offSymbol)
+        Func<PlanBox, bool>? offWall, Func<PlanPoint, PlanPoint, bool>? clearRow, bool compact, Func<PlanBox, bool>? offSymbol, bool crowded, Slot[]? keep)
     {
         double step = height + (compact ? 0.28 : 0.65);
         double first = labels[0].Center - labels[0].Span / 2;
@@ -105,19 +113,33 @@ internal static class PipeLabelLayout
             if (!compact) box = box.Expand(0.28);
             var elbow = p.Shift(Math.Sign(l.Center - p.X) * l.Width * 0.46, 0);
             var start = new PlanPoint(l.Center, 0);
-            if ((compact && offWall != null && !offWall(box)) || !clear(box) || !fixedLayout.Free(box) || p.Y != 0 &&
+            if ((compact && offWall != null && !offWall(crowded ? box.Expand(-0.25) : box)) || !clear(box) || !fixedLayout.Free(box) || p.Y != 0 &&
                 (!fixedLayout.LeaderFits(start, elbow) || route != null && !route(start, elbow) ||
                     compact && clearRow != null && !clearRow(start, elbow)))
                 return cache[(i, p)] = null;
             double cost = (compact || offWall == null || offWall(box)) && preferred(box) ? 0 : 5;
+            // Prefer a short stack extending in the reading direction.
+            if (crowded && p.Y != 0 && last - first <= 2 * height && p.X < first - height) cost += 14;
+            if (crowded && clearRow == null && p.Y != 0 && p.X > l.Center) cost += 7;
             if (p.Y != 0 && obstruction != null) cost += obstruction(start, elbow);
             return cache[(i, p)] = new Slot(p, compact ? box with { Bottom = p.Y - 0.15 } : box, start, elbow, cost);
         }
 
+        if (keep != null)
+        {
+            for (int i = 0; i < keep.Length; i++)
+            {
+                if (Inspect(i, keep[i].Anchor) is not { } valid) continue;
+                chosen[i] = valid;
+                valid.Reserve(fixedLayout);
+            }
+            cache.Clear();
+        }
         // Keep long, legible segments inline. Revit can suppress the leader
         // when a displaced number still projects between its own ticks.
         for (int i = 0; i < labels.Count; i++)
         {
+            if (chosen[i].HasValue) continue;
             var l = labels[i];
             double room = (l.Span - l.Width) / 2 - 0.14;
             Slot? best = null;
@@ -140,7 +162,7 @@ internal static class PipeLabelLayout
 
         // Try contiguous rows on each side before breaking up a dense run.
         // Each half can be shifted independently to clear existing annotations.
-        for (int j = 0; j < labels.Count;)
+        for (int j = 0; !crowded && j < labels.Count;)
         {
             if (chosen[j].HasValue) { j++; continue; }
             int from = j;
@@ -220,13 +242,13 @@ internal static class PipeLabelLayout
         var missing = Enumerable.Range(0, labels.Count).Where(i => !chosen[i].HasValue)
             .OrderBy(i => Math.Min(i, labels.Count - 1 - i)).ToArray();
         bool refine = compact;
-        int rowLimit = compact ? 19 : 13;
+        int rowLimit = crowded ? 24 : compact ? 19 : 13;
         var choices = new Dictionary<int, Slot[]>();
         Slot[] Candidates(int i)
         {
             if (choices.TryGetValue(i, out var saved)) return saved;
             var l = labels[i];
-            double reach = l.Width / 2 + (compact ? 0.35 : 0.5);
+            double reach = l.Width / 2 + (crowded ? 0.1 : compact ? 0.35 : 0.5);
             var options = new List<Slot>();
             void Try(double x, double y, double cost)
             {
@@ -247,14 +269,14 @@ internal static class PipeLabelLayout
                 if (i == 0) Try(first - reach - extra, 0, extra * 0.3);
                 if (i == labels.Count - 1) Try(last + reach + extra, 0, extra * 0.3);
             }
-            for (int row = 1; row <= (refine ? rowLimit : 12); row++)
+            for (int row = crowded ? 2 : 1; row <= (refine ? rowLimit : 12); row++)
             foreach (int dir in new[] { side, -side })
-            for (double gap = 0; gap <= (refine ? 12 : 17); gap += compact && gap < 4 ? 0.25 : refine ? 0.5 : 1)
+            for (double gap = 0; gap <= (crowded ? 18 : refine ? 12 : 17); gap += compact && gap < 4 ? 0.25 : refine ? 0.5 : 1)
             {
                 double distance = refine ? (row + 1) * step / 4 : (row + 1) * step / 2;
                 double cost = distance * 0.46 + gap * 0.63 + (dir == side ? 0 : 1.4);
                 double y = dir * (distance + (dir < 0 && !compact ? 0.65 : 0));
-                double dx = Math.Max(reach, l.Span / 2 + 0.65) + gap;
+                double dx = Math.Max(reach, crowded ? (l.Span - l.Width) / 2 + 0.45 : l.Span / 2 + 0.65) + gap;
                 cost += Math.Max(0, l.Span - l.Width) * 0.21;
                 Try(l.Center - dx, y, cost);
                 Try(l.Center + dx, y, cost);
@@ -263,7 +285,7 @@ internal static class PipeLabelLayout
         }
 
         // Keep the cost of the optional second pass bounded in crowded views.
-        int budget = compact ? 40 : 1000;
+        int budget = crowded ? 160 : compact ? 40 : 1000;
         bool strict = true;
         bool Place(int k)
         {
@@ -308,7 +330,7 @@ internal static class PipeLabelLayout
             if (compact)
             {
                 strict = false;
-                budget = 40;
+                budget = crowded ? 380 : 40;
                 if (!Place(0)) return null;
                 return Finish();
             }
