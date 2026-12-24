@@ -21,6 +21,14 @@ internal sealed class OpeningWindow : TrueBimWindow
     private readonly ComboBox parameter = Combo();
     private readonly TextBox search = Input("");
     private readonly StackPanel categories = new();
+    private readonly WrapPanel choices = new() { Margin = new Thickness(0, 0, 0, 6) };
+    private bool hostsLoaded;
+    private readonly CheckBox partial = new()
+    {
+        Content = "Учитывать частичные проходы",
+        ToolTip = "Поперечное сечение трассы или детали должно войти в материал. Касание снаружи и боковое задевание не учитываются.",
+        Style = TrueBimStyles.CreateCheckBoxStyle()
+    };
     private readonly TextBlock message = new() { TextWrapping = TextWrapping.Wrap, Foreground = TrueBimBrushes.Danger };
     private readonly Dictionary<Slot, ComboBox> selectors = new();
     private readonly TextBox pipe = Input("20");
@@ -43,7 +51,7 @@ internal sealed class OpeningWindow : TrueBimWindow
         this.settings = settings;
         this.request = request;
         Title = "TrueBIM · Отверстия по связи ИОС";
-        Width = 1020; Height = 820; MinWidth = 840; MinHeight = 540;
+        Width = 1080; Height = 890; MinWidth = 840; MinHeight = 540;
         MaxHeight = Math.Max(MinHeight, SystemParameters.WorkArea.Height - 28);
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var grid = new Grid();
@@ -58,6 +66,8 @@ internal sealed class OpeningWindow : TrueBimWindow
         grid.Children.Add(leftCard); grid.Children.Add(rightCard);
         Field(left, "Связь Revit", links);
         Field(left, "Вид или этаж основной модели", scopes);
+        left.Children.Add(TrueBimUi.CreateFieldLabel("Что прорезать в основной модели"));
+        left.Children.Add(choices);
         Field(left, "Поиск по категориям связи", search);
         search.TextChanged += (_, _) => FilterCategories();
         left.Children.Add(new ScrollViewer
@@ -73,17 +83,20 @@ internal sealed class OpeningWindow : TrueBimWindow
         Pair(left, "Трубы от, мм", pipe, "Воздуховоды от, мм", duct);
         Pair(left, "Зазор на сторону, мм", gap, "Шаг округления, мм", step);
         left.Children.Add(insulation);
+        partial.IsChecked = settings.Partial;
+        partial.Margin = new Thickness(0, 6, 0, 0);
+        left.Children.Add(partial);
         left.Children.Add(Hint("Для труб — номинальный диаметр, для воздуховодов — диаметр или большая сторона. Округление вверх. 0 отключает порог или округление."));
         foreach (var input in new[] { pipe, duct, gap, step })
             input.TextChanged += (_, _) => Status("", false);
         foreach (Slot slot in Enum.GetValues(typeof(Slot))) AddSelector(right, slot);
-        right.Children.Add(Hint("RFA загружает семейство при создании. Без выбранного типа проходы будут пропущены."));
-        right.Children.Add(Hint("Если вырезы под трубы касаются или пересекаются, команда создаст одно прямоугольное отверстие с заданным зазором на сторону."));
+        right.Children.Add(Hint("Семейства нужны для стен и перекрытий. В остальных конструкциях Revit создаёт системные проёмы."));
+        right.Children.Add(Hint("Для выреза по габариту стыка выберите трассу и её соединительные детали. Касающиеся вырезы труб объединяются в прямоугольный."));
         Field(right, "Раздел связи", section);
         parameter.IsEditable = true;
         parameter.Text = settings.Parameter;
         Field(right, "Текстовый параметр экземпляра для раздела", parameter);
-        right.Children.Add(Hint("Можно ввести имя параметра вручную. Если запись невозможна, отверстие не создаётся."));
+        right.Children.Add(Hint("Раздел записывается в параметр семейства. У системных проёмов раздел указан в отчёте."));
         links.SelectionChanged += (_, _) =>
         {
             if (updating || LinkId == null) return;
@@ -165,6 +178,16 @@ internal sealed class OpeningWindow : TrueBimWindow
         updating = true;
         try
         {
+            var selected = hostsLoaded ? SelectedHosts() : settings.Hosts;
+            choices.Children.Clear();
+            foreach (var item in catalog.Hosts)
+                choices.Children.Add(new CheckBox
+                {
+                    Content = item.Label, Tag = item.Id, IsChecked = selected?.Contains(item.Id) ?? item.Default,
+                    Style = TrueBimStyles.CreateCheckBoxStyle(), Margin = new Thickness(0, 2, 12, 4)
+                });
+            hostsLoaded = true;
+            if (catalog.Hosts.Count == 0) choices.Children.Add(Hint("Нет подходящих конструкций для вырезания."));
             links.ItemsSource = catalog.Links;
             links.SelectedItem = catalog.Links.FirstOrDefault(l => l.Id == settings.Link)
                 ?? (settings.Link == null ? catalog.Links.FirstOrDefault() : null);
@@ -240,6 +263,8 @@ internal sealed class OpeningWindow : TrueBimWindow
         RememberLink();
         if (LinkId != null) settings.Link = LinkId;
         if (scopes.SelectedItem is OpeningItem item) settings.Scope = item.Id;
+        if (hostsLoaded) settings.Hosts = SelectedHosts();
+        settings.Partial = partial.IsChecked == true;
         settings.Gap = gap.Text;
         settings.MinimumPipe = pipe.Text;
         settings.MinimumDuct = duct.Text;
@@ -263,19 +288,27 @@ internal sealed class OpeningWindow : TrueBimWindow
                 ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     }
 
+    private long[] SelectedHosts() => choices.Children.OfType<CheckBox>()
+        .Where(c => c.IsChecked == true).Select(c => (long)c.Tag).ToArray();
+
     private void Accept()
     {
         if (loadedLink == null || LinkId != loadedLink) { Status("Выберите связь и обновите списки."); return; }
+        var hosts = SelectedHosts();
+        if (hosts.Length == 0) { Status("Выберите, что прорезать в основной модели."); return; }
         if (SelectedCategories().Length == 0) { Status("Отметьте хотя бы одну категорию связи."); return; }
         if (!OpeningRules.TryGap(gap.Text, out var clearance)) { Status("Укажите зазор от 0 мм."); return; }
         if (!OpeningRules.TryGap(pipe.Text, out var pipeMm)) { Status("Укажите диаметр трубы от 0 мм."); return; }
         if (!OpeningRules.TryGap(duct.Text, out var ductMm)) { Status("Укажите размер воздуховода от 0 мм."); return; }
         if (!OpeningRules.TryGap(step.Text, out var stepMm)) { Status("Укажите шаг округления от 0 мм."); return; }
         if (scopes.SelectedItem == null) { Status("Выберите вид или этаж."); return; }
-        if (string.IsNullOrWhiteSpace(section.Text) || string.IsNullOrWhiteSpace(parameter.Text))
+        if (string.IsNullOrWhiteSpace(section.Text) ||
+            (hosts.Any(id => !OpeningHosts.Native(id)) && string.IsNullOrWhiteSpace(parameter.Text)))
         { Status("Задайте раздел и параметр для записи."); return; }
         Capture();
-        if (settings.Families.Values.All(f => f.File == null && f.SymbolId == null))
+        if (!hosts.Any(OpeningHosts.Native) &&
+            !settings.Families.Any(pair => (pair.Value.File != null || pair.Value.SymbolId != null) &&
+                hosts.Contains(OpeningHosts.CategoryFor(pair.Key))))
         { Status("Выберите хотя бы одно семейство."); return; }
         Sizes = new OpeningSizes(clearance, pipeMm, ductMm, stepMm, settings.IncludeInsulation);
         request(OpeningAction.Create);

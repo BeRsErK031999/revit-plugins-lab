@@ -46,11 +46,13 @@ internal static class OpeningGeometry
         var next = level == null ? double.PositiveInfinity : new FilteredElementCollector(doc)
             .OfClass(typeof(Level)).Cast<Level>().Select(l => l.ProjectElevation)
             .Where(z => z > level.ProjectElevation + Epsilon).DefaultIfEmpty(double.PositiveInfinity).Min();
+        var targetsByCategory = request.Hosts.Select(RevitElementIds.Create).ToList();
+        if (targetsByCategory.Count == 0) throw new InvalidOperationException("Выберите категории основной модели.");
         var hosts = (view == null ? new FilteredElementCollector(doc) : new FilteredElementCollector(doc, view.Id))
-            .WherePasses(new ElementMulticategoryFilter(new[] { BuiltInCategory.OST_Walls, BuiltInCategory.OST_Floors }))
-            .WhereElementIsNotElementType().OfType<HostObject>().Where(h => h is Wall || h is Floor)
+            .WherePasses(new ElementMulticategoryFilter(targetsByCategory))
+            .WhereElementIsNotElementType().OfType<HostObject>().Where(OpeningHosts.Supports)
             .Where(h => level == null || h is Wall || h.LevelId == level.Id).Select(h => h.Id).ToList();
-        if (hosts.Count == 0) { result.Notes.Add("В выбранной области нет стен и перекрытий."); return found; }
+        if (hosts.Count == 0) { result.Notes.Add("В выбранной области нет конструкций отмеченных категорий."); return found; }
         if (view != null && (link.IsHidden(view) || view.GetCategoryHidden(link.Category.Id)))
         {
             result.Notes.Add("Выбранная связь скрыта на этом виде.");
@@ -71,7 +73,7 @@ internal static class OpeningGeometry
             using var region = HostBounds(doc, hosts, transform.Inverse);
             if (region != null)
                 sources = new FilteredElementCollector(source, sources)
-                    .WherePasses(new BoundingBoxIntersectsFilter(region, Epsilon)).ToElementIds();
+                    .WherePasses(new BoundingBoxIntersectsFilter(region, JointPart.ContactMm / Mm)).ToElementIds();
         }
         var cache = new Dictionary<ElementId, Solid[]>();
         foreach (var id in sources)
@@ -95,7 +97,7 @@ internal static class OpeningGeometry
                 if (box == null) { result.Notes.Add($"Связь ID {id} — нет объёмной геометрии."); continue; }
                 using var bounds = Bounds(box, transform);
                 var targets = new FilteredElementCollector(doc, hosts)
-                    .WherePasses(new BoundingBoxIntersectsFilter(bounds)).Cast<HostObject>().ToList();
+                    .WherePasses(new BoundingBoxIntersectsFilter(bounds, JointPart.ContactMm / Mm)).Cast<HostObject>().ToList();
                 if (targets.Count == 0) continue;
                 var bodies = Bodies(element).Select(s => SolidUtils.CreateTransformed(s, transform)).ToArray();
                 if (bodies.Length == 0) { result.Notes.Add($"Связь ID {id} — нет твёрдого тела."); continue; }
@@ -123,7 +125,7 @@ internal static class OpeningGeometry
                     try
                     {
                         if (!cache.TryGetValue(host.Id, out var solids)) cache[host.Id] = solids = Bodies(host).ToArray();
-                        var passage = Intersect(host, solids, element, bodies, transform, sizes, insulation);
+                        var passage = Intersect(host, solids, element, bodies, transform, sizes, insulation, request.Partial ? Kind(category) : null);
                         if (passage == null) continue;
                         if (level != null && host is Wall && (passage.Center.Z < level.ProjectElevation - Epsilon ||
                             passage.Center.Z >= next - Epsilon)) continue;
@@ -135,8 +137,62 @@ internal static class OpeningGeometry
             }
             catch (Exception ex) { result.Notes.Add($"Связь ID {id} — {ex.Message}"); }
         }
+        if (request.Partial) found = JoinParts(found, request.Sizes);
         result.Passages = found.Count;
         return CombinePipes(found, request.Sizes);
+    }
+
+    private static RunKind? Kind(BuiltInCategory category) => category switch
+    {
+        BuiltInCategory.OST_PipeCurves or BuiltInCategory.OST_FlexPipeCurves or BuiltInCategory.OST_PipeFitting => RunKind.Pipe,
+        BuiltInCategory.OST_DuctCurves or BuiltInCategory.OST_FlexDuctCurves or BuiltInCategory.OST_DuctFitting => RunKind.Duct,
+        BuiltInCategory.OST_CableTray or BuiltInCategory.OST_CableTrayFitting => RunKind.Tray,
+        _ => null
+    };
+
+    private static List<Passage> JoinParts(List<Passage> passages, OpeningSizes sizes)
+    {
+        var replacements = new Dictionary<int, Passage?>();
+        foreach (var host in passages.Select((p, index) => (p, index)).Where(e => e.p.Part != null).GroupBy(e => e.p.Host.Id))
+        {
+            var members = host.ToArray();
+            var parts = members.Select(e => e.p.Part!).ToArray();
+            if (parts.All(part => part.Faces == 3)) continue;
+            foreach (var group in JointPart.Groups(parts))
+            {
+                if (group.All(i => parts[i].Faces == 0))
+                {
+                    // A fitting wholly inside the host may form the middle of a joint, never a cut by itself.
+                    foreach (int i in group) replacements[members[i].index] = null;
+                    continue;
+                }
+                if (group.Length == 1) continue;
+                var first = members[group[0]];
+                var p = first.p;
+                double left = group.Min(i => parts[i].Left), right = group.Max(i => parts[i].Right);
+                double bottom = group.Min(i => parts[i].Bottom), top = group.Max(i => parts[i].Top);
+                var x = p.Host is Wall ? p.X : XYZ.BasisX;
+                var y = p.Host is Wall ? p.Y : XYZ.BasisY;
+                var center = p.Center + x * ((left + right) / (2 * Mm) - p.Center.DotProduct(x))
+                    + y * ((bottom + top) / (2 * Mm) - p.Center.DotProduct(y));
+                var sourceIds = group.Select(i => members[i].p.Source).ToArray();
+                // Collinear sections of a divided round run need only one circle.
+                bool coaxial = group.All(i => members[i].p.Round &&
+                    members[i].p.Center.DistanceTo(p.Center) * Mm < JointPart.ContactMm);
+                foreach (int i in group) replacements[members[i].index] = null;
+                replacements[first.index] = coaxial
+                    ? members[group.OrderByDescending(i => members[i].p.WidthMm).First()].p with
+                        { GroupSources = sourceIds, Joint = true }
+                    : p with
+                    {
+                        Slot = p.Host is Wall ? Slot.WallRect : Slot.FloorRect, Center = center, X = x, Y = y,
+                        WidthMm = sizes.Size(right - left), HeightMm = sizes.Size(top - bottom),
+                        Pipe = null, GroupSources = sourceIds, Joint = true
+                    };
+            }
+        }
+        return replacements.Count == 0 ? passages :
+            passages.Select((p, i) => replacements.TryGetValue(i, out var item) ? item : p).OfType<Passage>().ToList();
     }
 
     private static List<Passage> CombinePipes(List<Passage> passages, OpeningSizes sizes)
@@ -164,7 +220,8 @@ internal static class OpeningGeometry
                 {
                     Slot = p.Host is Wall ? Slot.WallRect : Slot.FloorRect,
                     Center = center, WidthMm = cut.Width, HeightMm = cut.Height, Pipe = null,
-                    GroupSources = cut.Members.Select(i => members[i].passage.Source).ToArray()
+                    GroupSources = cut.Members.SelectMany(i => members[i].passage.GroupSources ??
+                        new[] { members[i].passage.Source }).ToArray()
                 };
             }
         }
@@ -216,7 +273,7 @@ internal static class OpeningGeometry
     }
 
     private static Passage? Intersect(HostObject host, Solid[] hosts, Element source,
-        Solid[] bodies, Transform transform, OpeningSizes sizes, double insulation)
+        Solid[] bodies, Transform transform, OpeningSizes sizes, double insulation, RunKind? kind)
     {
         var intersections = new List<Solid>();
         foreach (var a in hosts)
@@ -237,16 +294,63 @@ internal static class OpeningGeometry
             .Where(f => Math.Abs(f.FaceNormal.DotProduct(normal)) > 1 - 1e-8)
             .Select(f => f.Origin.DotProduct(normal)).ToArray();
         if (planes.Length < 2 || planes.Max() - planes.Min() < Epsilon)
-            throw new InvalidOperationException("Не найдены параллельные грани стены или горизонтального перекрытия.");
+            throw new InvalidOperationException("Нужна прямая вертикальная стена или горизонтальная конструкция с параллельными гранями.");
         var near = planes.Min();
         var far = planes.Max();
         var points = intersections.SelectMany(s => s.Edges.Cast<Edge>()).SelectMany(e => e.Tessellate()).ToList();
-        if (points.Count == 0 || points.Min(p => p.DotProduct(normal)) > near + Epsilon ||
-            points.Max(p => p.DotProduct(normal)) < far - Epsilon) return null;
+        if (points.Count == 0) return null;
+        double thickness = (far - near) * Mm;
+        double Depth(XYZ point) => (point.DotProduct(normal) - near) * Mm;
+        double from = points.Min(Depth), to = points.Max(Depth);
+        if (to - from <= JointPart.ContactMm) return null;
+        int skins = JointPart.Skins(from, to, thickness);
+        if (skins != 3 && kind == null) return null;
 
         var x = wall ? XYZ.BasisZ.CrossProduct(normal).Normalize() : XYZ.BasisX;
         var y = wall ? XYZ.BasisZ : XYZ.BasisY;
+        var faceX = x;
+        var faceY = y;
         var curve = (source.Location as LocationCurve)?.Curve as Line;
+        bool fitting = source is FamilyInstance;
+        if (kind != null && source is MEPCurve run)
+        {
+            // Use the axis rather than the sides of the solid. A run parallel to a wall or
+            // grazing its edge cannot qualify just because its insulation touches the wall.
+            if (run.Location is not LocationCurve location) return null;
+            var axis = location.Curve.CreateTransformed(transform);
+            double a = Depth(axis.GetEndPoint(0)), b = Depth(axis.GetEndPoint(1));
+            if (curve != null)
+            {
+                if (!JointPart.Crosses(a, b, thickness)) return null;
+                from = Math.Max(from, Math.Min(a, b));
+                to = Math.Min(to, Math.Max(a, b));
+                if (to - from <= JointPart.ContactMm) return null;
+                skins = JointPart.Skins(from, to, thickness);
+            }
+            else if (skins != 3 && !JointPart.Crosses(a, b, thickness)) return null;
+            if (skins != 3)
+            {
+                using var opt = new SolidCurveIntersectionOptions();
+                bool CrossesMaterial(Solid solid)
+                {
+                    using var crossing = solid.IntersectWithCurve(axis, opt);
+                    return crossing.SegmentCount > 0;
+                }
+                if (!hosts.Any(CrossesMaterial)) return null;
+            }
+        }
+        if (kind != null && fitting)
+        {
+            var connectors = ((FamilyInstance)source).MEPModel?.ConnectorManager?.Connectors.Cast<Connector>()
+                .Where(c => c.ConnectorType == ConnectorType.End).ToArray();
+            if (connectors == null || connectors.Length == 0 ||
+                !connectors.Any(c => Math.Abs(transform.OfVector(c.CoordinateSystem.BasisZ).DotProduct(normal)) > Epsilon))
+                return null;
+            var depths = connectors.Select(c => Depth(transform.OfPoint(c.Origin))).ToArray();
+            if (skins != 0 && depths.Length > 1 && !JointPart.Crosses(depths.Min(), depths.Max(), thickness))
+                return null;
+        }
+
         double diameter = OutsideDiameter(source);
         if (curve != null && diameter > 0 && source is MEPCurve)
         {
@@ -254,24 +358,28 @@ internal static class OpeningGeometry
             double dot = direction.DotProduct(normal);
             if (Math.Abs(dot) < Epsilon) return null;
             var start = transform.OfPoint(curve.GetEndPoint(0));
-            double distance = ((far + near) / 2 - start.DotProduct(normal)) / dot;
-            var halfRun = (far - near) / (2 * Math.Abs(dot));
-            if (distance + Epsilon < halfRun || distance + halfRun > curve.Length + Epsilon) return null;
-            var center = start + direction * distance;
-            double outside = (diameter + 2 * insulation) * Mm;
-            double depth = (far - near) * Mm;
-            double size = sizes.Size(OpeningRules.RoundSpan(outside, depth, Math.Abs(dot)));
-            var passage = new Passage(host, source.Id, center, x, y, wall ? Slot.WallRound : Slot.FloorRound, size, size);
-            if ((BuiltInCategory)RevitElementIds.GetValue(source.Category.Id) is not
-                (BuiltInCategory.OST_PipeCurves or BuiltInCategory.OST_FlexPipeCurves)) return passage;
-
-            // Unlike an individual circular cut, a common rectangle needs independent projections
-            // along both axes. Apply the clearance and rounding once to the whole envelope.
-            return passage with
+            if (kind == null)
             {
-                Pipe = new PipeOutline(center.DotProduct(x) * Mm, center.DotProduct(y) * Mm,
-                    PipeGrouping.ProjectedSpan(outside, depth, dot, direction.DotProduct(x)),
-                    PipeGrouping.ProjectedSpan(outside, depth, dot, direction.DotProduct(y)), size)
+                double distance = ((far + near) / 2 - start.DotProduct(normal)) / dot;
+                double halfRun = (far - near) / (2 * Math.Abs(dot));
+                if (distance + Epsilon < halfRun || distance + halfRun > curve.Length + Epsilon) return null;
+            }
+            // Only project the traversed length, then put the cut on the middle plane of the host.
+            double mid = near + (from + to) / (2 * Mm);
+            var center = start + direction * ((mid - start.DotProduct(normal)) / dot)
+                + normal * ((far + near) / 2 - mid);
+            double outside = (diameter + 2 * insulation) * Mm;
+            double size = sizes.Size(OpeningRules.RoundSpan(outside, to - from, Math.Abs(dot)));
+            var outline = new PipeOutline(center.DotProduct(x) * Mm, center.DotProduct(y) * Mm,
+                PipeGrouping.ProjectedSpan(outside, to - from, dot, direction.DotProduct(x)),
+                PipeGrouping.ProjectedSpan(outside, to - from, dot, direction.DotProduct(y)), size);
+            return new Passage(host, source.Id, center, x, y, wall ? Slot.WallRound : Slot.FloorRound, size, size)
+            {
+                Part = kind == null ? null : new JointPart(kind.Value, fitting, skins, from, to,
+                    outline.X - outline.Width / 2, outline.X + outline.Width / 2,
+                    outline.Y - outline.Height / 2, outline.Y + outline.Height / 2),
+                Pipe = (BuiltInCategory)RevitElementIds.GetValue(source.Category.Id) is
+                    BuiltInCategory.OST_PipeCurves or BuiltInCategory.OST_FlexPipeCurves ? outline : null
             };
         }
         if (!wall && source is MEPCurve mep)
@@ -289,7 +397,12 @@ internal static class OpeningGeometry
         double bottom = points.Min(p => p.DotProduct(y)), top = points.Max(p => p.DotProduct(y));
         XYZ middle = (x * (left + right) + y * (bottom + top) + normal * (near + far)) / 2;
         return new Passage(host, source.Id, middle, x, y, wall ? Slot.WallRect : Slot.FloorRect,
-            sizes.Size((right - left) * Mm), sizes.Size((top - bottom) * Mm));
+            sizes.Size((right - left) * Mm), sizes.Size((top - bottom) * Mm))
+        {
+            Part = kind == null ? null : new JointPart(kind.Value, fitting, skins, from, to,
+                points.Min(p => p.DotProduct(faceX)) * Mm, points.Max(p => p.DotProduct(faceX)) * Mm,
+                points.Min(p => p.DotProduct(faceY)) * Mm, points.Max(p => p.DotProduct(faceY)) * Mm)
+        };
     }
 }
 #endif

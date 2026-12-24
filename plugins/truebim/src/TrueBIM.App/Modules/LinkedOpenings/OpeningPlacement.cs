@@ -29,7 +29,7 @@ internal static class OpeningPlacement
             foreach (var passage in passages)
             {
                 progress($"Создание отверстий    {++index} из {passages.Count}");
-                if (!options.Families.TryGetValue(passage.Slot, out var choice))
+                if (!options.Families.TryGetValue(passage.Slot, out var choice) && !passage.SystemOpening)
                 {
                     report.Notes.Add($"{passage.Ids} — не выбрано семейство ({Label(passage.Slot)}).");
                     continue;
@@ -41,17 +41,27 @@ internal static class OpeningPlacement
                     .SetFailuresPreprocessor(failures));
                 try
                 {
-                    if (!loaded.TryGetValue(passage.Slot, out var symbol))
-                        symbol = Resolve(doc, choice);
-                    var id = Place(doc, passage, symbol, options);
+                    FamilySymbol? symbol = null;
+                    if (!passage.SystemOpening && !loaded.TryGetValue(passage.Slot, out symbol))
+                        symbol = Resolve(doc, choice!);
+                    var id = passage.SystemOpening ? CutProfile(doc, passage) : Place(doc, passage, symbol!, options);
                     if (tx.Commit() != TransactionStatus.Committed)
                         throw new InvalidOperationException(failures.Message);
-                    loaded[passage.Slot] = symbol;
-                    if (choice.File != null)
-                        report.Loaded[passage.Slot] = new FamilyChoice($"{symbol.FamilyName} — {symbol.Name}", symbol.UniqueId);
+                    if (symbol != null)
+                    {
+                        loaded[passage.Slot] = symbol;
+                        if (choice?.File != null)
+                            report.Loaded[passage.Slot] = new FamilyChoice($"{symbol.FamilyName} — {symbol.Name}", symbol.UniqueId);
+                    }
                     report.Created.Add(id);
-                    if (passage.GroupSources != null)
-                        report.Groups.Add($"{passage.Ids} → отверстие ID {id}, {passage.WidthMm:0.###} × {passage.HeightMm:0.###} мм.");
+                    if (passage.GroupSources != null || passage.SystemOpening)
+                    {
+                        string info = $"{passage.Ids} → отверстие ID {id}, {passage.WidthMm:0.###} × {passage.HeightMm:0.###} мм.";
+                        if (passage.SystemOpening)
+                            info += $" {passage.Host.Category.Name}, системный проём. Раздел {options.Section}.";
+                        if (passage.Joint || passage.SystemOpening) report.Details.Add(info);
+                        else report.Groups.Add(info);
+                    }
                 }
                 catch (Exception ex) when (ex is not Autodesk.Revit.Exceptions.RegenerationFailedException)
                 {
@@ -139,6 +149,30 @@ internal static class OpeningPlacement
         }
         foreach (var (guid, mm) in dimensions)
             Dimension(instance, guid)?.Set(mm / Mm);
+    }
+
+    // A floor-hosted family cannot cut a ceiling or a roof. Use the native profile on these hosts.
+    private static ElementId CutProfile(Document doc, Passage p)
+    {
+        var before = Bodies(p.Host).Select(s => SolidUtils.CreateTransformed(s, Transform.Identity)).ToArray();
+        using var profile = new CurveArray();
+        double a = p.WidthMm / (2 * Mm), b = p.HeightMm / (2 * Mm);
+        if (p.Round)
+        {
+            profile.Append(Arc.Create(p.Center, a, 0, Math.PI, p.X, p.Y));
+            profile.Append(Arc.Create(p.Center, a, Math.PI, 2 * Math.PI, p.X, p.Y));
+        }
+        else
+        {
+            XYZ dx = a * p.X, dy = b * p.Y;
+            XYZ[] corners = { p.Center - dx - dy, p.Center + dx - dy, p.Center + dx + dy, p.Center - dx + dy };
+            for (int i = 0; i < 4; i++) profile.Append(Line.CreateBound(corners[i], corners[(i + 1) % 4]));
+        }
+        var opening = doc.Create.NewOpening(p.Host, profile, true);
+        doc.Regenerate();
+        if (opening?.Host?.Id != p.Host.Id || CheckCut(before, p).GetLength() * Mm > 0.1)
+            throw new InvalidOperationException("Не удалось подтвердить положение системного проёма.");
+        return opening.Id;
     }
 
     private static ElementId Place(Document doc, Passage p, FamilySymbol symbol, OpeningRequest options)

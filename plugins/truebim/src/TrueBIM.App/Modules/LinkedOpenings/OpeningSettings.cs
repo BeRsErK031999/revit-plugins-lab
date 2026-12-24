@@ -7,6 +7,8 @@ namespace TrueBIM.App.Modules.LinkedOpenings;
 
 internal sealed class OpeningSettings
 {
+    public long[]? Hosts { get; set; }
+    public bool Partial { get; set; } = true;
     public string? Link { get; set; }
     public string? Scope { get; set; }
     public string Gap { get; set; } = "10";

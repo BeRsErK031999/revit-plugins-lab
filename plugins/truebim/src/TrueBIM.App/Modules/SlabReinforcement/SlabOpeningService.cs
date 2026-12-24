@@ -64,6 +64,7 @@ internal static class SlabOpeningService
 
     internal static OpeningResult Apply(Floor floor, SlabGeometry g, OpeningSettings o, SlabOpeningPlan plan)
     {
+        OpeningOwnershipGuard.RequireOriginalLayout(floor);
         var doc = floor.Document;
         if (o.Cover <= 0 || plan.Groups.Count > 0 && (o.A <= 0 || o.B <= 0 || o.Layers.Length != 4))
             throw new InvalidOperationException("Проверьте размеры обрамления и данные четырёх слоёв.");
