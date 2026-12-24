@@ -83,6 +83,7 @@ namespace KR.Rebar.UI.Vertical
             SaveBends(root);
             SaveCage(root);
             SaveWall(root);
+            SaveTieHook(root);
             return root;
         }
 
@@ -135,6 +136,7 @@ namespace KR.Rebar.UI.Vertical
             var options = new XmlReaderSettings { XmlResolver = null, DtdProcessing = DtdProcessing.Prohibit,
                 MaxCharactersInDocument = 300000 };
             using (var reader = XmlReader.Create(input, options)) root = XElement.Load(reader);
+            string requestedHook = ReadTieHook(root);
             var applyCage = ReadCage(root);
             var applyWall = ReadWall(root);
             RequireProfile(root.Name == "Vertical" && ((string)root.Attribute("version") == "1" ||
@@ -178,7 +180,11 @@ namespace KR.Rebar.UI.Vertical
             turnInput.SelectedIndex = Math.Max(0, (int)turn - 1);
             start.IsChecked = atStart;
             end.IsChecked = atEnd;
-            if (cage) ties.SelectedIndex = paired ? 1 : 0;
+            if (cage)
+            {
+                ties.SelectedIndex = paired ? 1 : 0;
+                if (tieHook.Items.Count > 0) tieHook.SelectedValue = requestedHook;
+            }
             else
             {
                 drafts.Clear();

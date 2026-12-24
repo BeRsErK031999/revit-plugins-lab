@@ -32,6 +32,7 @@ namespace KR.Rebar.Slabs.IsoFields
         public int Skipped {get;private set;}
         public int Duplicates {get;private set;}
         public int Units {get;private set;}
+        public bool UnitsConfirmed {get;private set;}
         public int Entities {get;private set;}
         public string Name {get;private set;}
         public readonly PointMm[] Anchors=new PointMm[3];
@@ -59,6 +60,30 @@ namespace KR.Rebar.Slabs.IsoFields
                 }
             }
         }
+        // A number in an unlabelled DXF is not necessarily a millimetre.
+        // Resolve units once on an independent copy after the user chooses.
+        public IsoDxfGeometry WithUnits(int units,CancellationToken cancel)
+        {
+            if(Units!=0 || (units!=4 && units!=6))
+                throw new InvalidDataException("Проверьте единицы DXF. Повторный пересчёт запрещён.");
+            var value=new IsoDxfGeometry{Name=Name,Units=units,UnitsConfirmed=true,Entities=Entities,
+                Skipped=Skipped,Duplicates=Duplicates};
+            for(int i=0;i<edges.Count;i++)
+            {
+                if((i&1023)==0)cancel.ThrowIfCancellationRequested();
+                var e=edges[i];
+                value.edges.Add(units==4?e:new Edge(FromMetres(e.A),FromMetres(e.B)));
+            }
+            value.seen=null;
+            return value;
+        }
+        static PointMm FromMetres(PointMm p)
+        {
+            if(Math.Abs(p.X)>1e7 || Math.Abs(p.Y)>1e7 || Math.Abs(p.Z)>1e7)
+                throw new InvalidDataException("Слишком большие координаты DXF в метрах. Проверьте единицы.");
+            return new PointMm(1000*p.X,1000*p.Y,1000*p.Z);
+        }
+
         // Geometric plan reference in the same internal coordinates as DXF.
         // The distances below are diagnostics, never an engineering tolerance.
         public static IsoDxfGeometry Plan(IsoMap map,CancellationToken cancel)

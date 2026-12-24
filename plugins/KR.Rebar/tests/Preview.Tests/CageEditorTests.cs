@@ -62,7 +62,23 @@ internal static class CageEditorTests
             Check(w.PinSymbolKey == null, "symbol state leaked");
             w.ImportProfile(symbolic); Build(w);
             Check(w.PinSymbolKey == "symbol" && Field<ComboBox>(w, "pinBar").SelectedIndex == 2, "symbol state lost");
-            Console.WriteLine("PASS WPF cage clearance, releases, offset, profile changes and symbolic quantity");
+            w.ImportProfile(old);
+            w.SetTieHooks(new Dictionary<string, string> { { "hook-id", "135°" } });
+            Field<KR.Rebar.UI.ChoiceBar>(w, "ties").SelectedIndex = 0;
+            Field<ComboBox>(w, "tieHook").SelectedIndex = 1;
+            Build(w);
+            string withHooks = w.ProfileXml();
+            Check(w.TieHookKey == "hook-id" && (int)XElement.Parse(withHooks).Attribute("version") == 7, "hook saved");
+            w.ImportProfile(old); Build(w);
+            Check(w.TieHookKey == null, "hooks leaked to legacy profile");
+            w.ImportProfile(withHooks); Build(w);
+            Check(w.TieHookKey == "hook-id" && w.ProfileXml() == withHooks, "hook round trip");
+            w.SetTieHooks(new Dictionary<string, string> { { "other-id", "135°" } });
+            bool rejected = false;
+            try { w.ImportProfile(withHooks); }
+            catch (InvalidOperationException) { rejected = true; }
+            Check(rejected && w.TieHookKey == null, "hook from another project must not be substituted");
+            Console.WriteLine("PASS WPF cage clearance, releases, offset, profile changes, hook identity and symbolic quantity");
         }
         finally { w.Close(); }
     }

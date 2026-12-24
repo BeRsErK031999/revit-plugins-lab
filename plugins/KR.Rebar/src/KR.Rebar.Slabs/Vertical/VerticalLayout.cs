@@ -88,6 +88,8 @@ namespace KR.Rebar.Slabs.Vertical
         public BarTypeSpec BorderVertical, BorderHorizontal, WallPin, WallCorner, EdgeBar;
         public bool EdgeLeft, EdgeRight;
         public double EdgeStep, EdgeLeg;
+        public OpeningClosure OpeningU;
+        public TeeClosure Tee;
         public BorderMode BorderMode;
         public double RequiredTail;
         public RectMm Extra;
@@ -139,6 +141,7 @@ namespace KR.Rebar.Slabs.Vertical
             var bars = new List<BarPath>();
             if (p.Cage)
             {
+                Check(p.OpeningU == null && p.Tee == null, "П-детали стен недоступны в каркасе.");
                 Check(!p.JointStart && !p.JointEnd, "Г-узлы доступны только для стен.");
                 Check(p.Extra == null && (p.Zones == null || p.Zones.Count == 0), "Зоны усиления доступны только для стен.");
                 Cage(s, p, bars);
@@ -342,6 +345,8 @@ namespace KR.Rebar.Slabs.Vertical
                 }
             }
             if (p.EdgeLeft || p.EdgeRight) EdgeClosures(s, p, bars, levels);
+            if (p.OpeningU != null || p.Tee != null)
+                WallClosures(s, p, bars, inner, zones.Count);
 
             for (int i = 0; i < zones.Count; i++)
             {

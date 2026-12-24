@@ -167,6 +167,40 @@ internal static class OpeningWindowTests
                 "compact view lost preview or warnings");
         }
         finally { window.Close(); }
+        int regrouped = 0, checkedPlans = 0;
+        var dynamicGroups = new OpeningWindow(Sample(), x => { checkedPlans++; input = x; return Result(); });
+        dynamicGroups.Regroup = gap =>
+        {
+            regrouped++;
+            var sample = Sample();
+            if (gap <= 120) { sample.Piers = 0; sample.Groups = 3; }
+            return sample;
+        };
+        try
+        {
+            dynamicGroups.Show();
+            var gapBox = Find<TextBox>(dynamicGroups, "GroupGap");
+            var extension = Find<TextBox>(dynamicGroups, "Extension");
+            var accept = Find<CheckBox>(dynamicGroups,"Confirm");
+            var submit = Find<Button>(dynamicGroups,"Write");
+            extension.Text = "700";
+            Click(dynamicGroups, "Calculate");
+            Check(input.MinExtension == 700 && input.GroupGap == 150 && checkedPlans == 1, "initial pier values");
+            accept.IsChecked = true;
+            Check(submit.IsEnabled, "initial approval");
+            gapBox.Text = "120";
+            Check(!submit.IsEnabled && accept.IsChecked == false, "gap changed after approval");
+            Click(dynamicGroups, "Calculate");
+            Check(regrouped == 1 && checkedPlans == 1 && !extension.IsVisible && !submit.IsEnabled, "review regroup");
+            Click(dynamicGroups, "Calculate");
+            Check(input.GroupGap == 120 && input.MinExtension == 0 && input.FrameKey == null, "hidden pier settings");
+            gapBox.Text = "121";
+            Click(dynamicGroups, "Calculate");
+            Click(dynamicGroups, "Calculate");
+            Check(regrouped == 2 && checkedPlans == 3 && input.MinExtension == 700 &&
+                input.FrameKey == "test" && !submit.IsEnabled, "restore visible pier, require approval");
+        }
+        finally { dynamicGroups.Close(); }
         var missing = new OpeningWindow(new OpeningContext{ Piers=1 }, x=>Result());
         try { missing.Show(); Check(!Find<Button>(missing,"Calculate").IsEnabled, "missing family"); }
         finally { missing.Close(); }

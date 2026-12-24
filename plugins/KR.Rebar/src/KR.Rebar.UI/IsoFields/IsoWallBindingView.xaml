@@ -1,0 +1,82 @@
+<Window x:Class="KR.Rebar.UI.IsoFields.IsoWallBindingView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="clr-namespace:KR.Rebar.UI"
+    Title="KR.Rebar   /   Изополя на стенах Revit" Width="1080" Height="740" MinWidth="830" MinHeight="565"
+    WindowStartupLocation="CenterOwner" Background="#F3F6FA" FontFamily="Segoe UI" FontSize="13"
+    Foreground="#182433" ShowInTaskbar="False" Language="ru-RU">
+  <Window.Resources>
+    <ResourceDictionary Source="/KR.Rebar.UI;component/Controls.xaml"/>
+  </Window.Resources>
+  <DockPanel Margin="16">
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+      <Button DockPanel.Dock="Right" Content="Закрыть" IsCancel="True"/>
+      <Button DockPanel.Dock="Right" Name="Edit" Content="Зоны стены…" Click="EditWall" Margin="0,0,6,0"
+              ToolTip="Открыть выбранную стену с подложкой. Зоны и типы выбираются вручную."
+              Style="{StaticResource PrimaryButton}" IsEnabled="False"/>
+      <TextBlock Text="Стены Revit   /   Изополя ЛИРА" FontWeight="SemiBold" FontSize="19" Foreground="{StaticResource Primary}"/>
+    </DockPanel>
+    <TextBlock DockPanel.Dock="Bottom" Name="Status" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,8,0,0"
+               Text="Выберите ASP и полный отчёт CSV. На фасад попадут только полностью сопоставленные поля."/>
+    <Border DockPanel.Dock="Left" Width="318" Margin="0,0,8,0" Style="{StaticResource Card}" Padding="12">
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Name="Controls">
+          <Button Name="Browse" Content="Выбрать ASP и отчёт CSV…" Click="OpenFiles"/>
+          <TextBlock Name="Files" Style="{StaticResource Caption}" Margin="0,4,0,5" TextTrimming="CharacterEllipsis"/>
+          <ui:HelpLabel Text="Опорная стена" Margin="0,4,0,4"
+              Help="Начало X совпадает с левым нижним углом фасада в редакторе стен. Опорная точка лежит на срединной плоскости. Привязка жёсткая, без зеркала и изменения масштаба."/>
+          <ComboBox Name="AnchorWall" SelectionChanged="ReferenceChanged"/>
+          <TextBlock Name="Position" TextWrapping="Wrap" Margin="0,4,0,4" Style="{StaticResource Caption}"/>
+          <ui:HelpLabel Text="Точка ASP · X, Y, Z в мм" Margin="0,4,0,3"
+              Help="Введите координаты той же точки в ЛИРА. Если расчёт совпадает с внутренними координатами Revit, оставьте исходные значения."/>
+          <UniformGrid Columns="3">
+            <TextBox Name="SX" Margin="0,0,4,0" ToolTip="X в ЛИРА, мм" TextChanged="InvalidateMatch"/>
+            <TextBox Name="SY" Margin="0,0,4,0" ToolTip="Y в ЛИРА, мм" TextChanged="InvalidateMatch"/>
+            <TextBox Name="SZ" ToolTip="Z в ЛИРА, мм" TextChanged="InvalidateMatch"/>
+          </UniformGrid>
+          <ui:HelpLabel Text="Направление X стены в ASP, °" Margin="0,8,0,3"
+              Help="От оси X расчёта против часовой стрелки к правому нижнему углу фасада. Учитывается для всех выбранных стен."/>
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Content="Как в Revit" Click="Reset" Margin="5,0,0,0"/>
+            <TextBox Name="Heading" TextChanged="InvalidateMatch"/>
+          </DockPanel>
+          <Button Name="Align" Content="Проверить привязку" Click="MatchWalls" Margin="0,8,0,0" IsEnabled="False"/>
+          <StackPanel Name="Options" IsEnabled="False">
+            <ui:HelpLabel Text="Стена для проверки" Margin="0,10,0,3"
+                Help="Выберите стену из списка или укажите её на схеме. При несовпадении выберите строку без привязки и прочитайте причину."/>
+            <ComboBox Name="Current" SelectionChanged="SelectWall"/>
+            <CheckBox Name="Single" Content="Только эта стена" Margin="0,7,0,0" Click="Changed"/>
+            <ui:HelpLabel Text="Арматура и грань стены" Margin="0,8,0,3"
+                Help="Грани определены в системе стены Revit. Локальная Y перпендикулярна X против часовой стрелки в плане. Если нормаль расчётного элемента обратная, его грани меняются местами."/>
+            <ComboBox Name="Axis" SelectionChanged="Changed" SelectedIndex="0">
+              <ComboBoxItem>Вертикальная</ComboBoxItem>
+              <ComboBoxItem>Горизонтальная</ComboBoxItem>
+            </ComboBox>
+            <ComboBox Name="Face" SelectionChanged="Changed" SelectedIndex="2" Margin="0,4,0,0">
+              <ComboBoxItem>Грань +Y стены</ComboBoxItem>
+              <ComboBoxItem>Грань −Y стены</ComboBoxItem>
+              <ComboBoxItem>Максимум двух граней</ComboBoxItem>
+            </ComboBox>
+            <ui:HelpLabel Text="Поворот вида" Margin="0,8,0,0" Help="Меняет ракурс камеры без пересчёта привязки."/>
+            <Slider Name="Azimuth" Minimum="-180" Maximum="180" Value="-52" ValueChanged="Orbit"/>
+            <CheckBox Name="Dark" Content="Тёмный фон" Click="Contrast" Margin="0,4,0,0"/>
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+    <Border Style="{StaticResource Card}" Padding="10">
+      <DockPanel>
+        <TextBlock Name="LegendName" Text="Требуемая As, см²/м" FontWeight="SemiBold" DockPanel.Dock="Top" Margin="0,0,0,6"/>
+        <TextBlock Name="Details" TextWrapping="Wrap" DockPanel.Dock="Bottom" Margin="0,8,0,0"
+                   Text="Вид на фактические грани в системе Revit. Максимум двух граней показан на срединной плоскости. Стержни задаются в редакторе стен."/>
+        <CheckBox Name="Confirmed" DockPanel.Dock="Bottom" Margin="0,8,0,0" IsEnabled="False"
+                  Content="Сверены стена, оси, отметки и сторона" Click="Confirm"/>
+        <UniformGrid Name="Key" Columns="7" DockPanel.Dock="Bottom" Margin="0,8,0,0"/>
+        <Border Name="Canvas" Background="#F4F7FA">
+          <Image Name="Scene" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
+                 MouseLeftButtonDown="Pick" Cursor="Cross" ToolTip="Выберите КЭ на стене, чтобы проверить значения и ориентацию граней."/>
+        </Border>
+      </DockPanel>
+    </Border>
+  </DockPanel>
+</Window>

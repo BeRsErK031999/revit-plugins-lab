@@ -14,7 +14,9 @@ namespace KR.Rebar.UI.OpeningReview
     // delegate, on the same thread, and the result expires on the next edit.
     public partial class OpeningWindow : Window
     {
-        readonly OpeningContext context;
+        OpeningContext context;
+        public Func<double, OpeningContext> Regroup { get; set; }
+        double activeGap = 150;
         readonly Func<OpeningInput, OpeningPreview> check;
         readonly List<TextBox> diameters = new List<TextBox>(), depths = new List<TextBox>();
         readonly List<TextBox> edits = new List<TextBox>();
@@ -50,6 +52,7 @@ namespace KR.Rebar.UI.OpeningReview
             Counts.Text = string.Format("Отверстий {0}   ·   Групп со стержнями {1}   ·   Перешейков {2}",
                 context.Holes, context.Groups, context.Piers);
             Note.Text = context.Notice;
+            if (context.Holes < 2) GapRow.Visibility = Visibility.Collapsed;
             if (context.Groups == 0) Distances.Visibility = LayerPanel.Visibility = Visibility.Collapsed;
             else SetupLayers();
             if (context.Groups == 0 && context.Piers == 0) Anchors.Visibility = Visibility.Collapsed;
@@ -64,9 +67,10 @@ namespace KR.Rebar.UI.OpeningReview
                     NoFrame.Visibility = Visibility.Visible;
                     FrameType.IsEnabled = Calculate.IsEnabled = false;
                 }
-                FrameType.SelectionChanged += delegate { InvalidateResult(); };
             }
-            edits.AddRange(new[] { OffsetA, PitchB, Cover, Steel, Concrete });
+            FrameType.SelectionChanged += delegate { InvalidateResult(); };
+            edits.AddRange(new[] { OffsetA, PitchB, Cover, Steel, Concrete, GroupGap, Extension });
+            GroupGap.TextChanged += delegate { if (!busy && Regroup != null) Calculate.IsEnabled = true; };
             foreach (var box in edits) box.TextChanged += delegate { InvalidateResult(); };
 
             Plan.SetBase(context.Paths);
@@ -149,7 +153,7 @@ namespace KR.Rebar.UI.OpeningReview
             var box = new TextBox { Text = value };
             AutomationProperties.SetName(box, label);
             RegisterName(id + i, box);
-            edits.Add(box);
+            box.TextChanged += delegate { InvalidateResult(); };
             Cell(box, i, col);
             return box;
         }
@@ -198,7 +202,7 @@ namespace KR.Rebar.UI.OpeningReview
 
         OpeningInput Read()
         {
-            var input = new OpeningInput { Cover = Number(Cover) };
+            var input = new OpeningInput { Cover = Number(Cover), GroupGap = activeGap };
             if (context.Groups > 0)
             {
                 input.A = Number(OffsetA);
@@ -214,6 +218,7 @@ namespace KR.Rebar.UI.OpeningReview
             if (context.Piers > 0)
             {
                 input.FrameKey = FrameType.SelectedValue as string;
+                if (!string.IsNullOrWhiteSpace(Extension.Text)) input.MinExtension = Number(Extension);
                 if (string.IsNullOrEmpty(input.FrameKey))
                 {
                     invalid = FrameType;
@@ -231,6 +236,29 @@ namespace KR.Rebar.UI.OpeningReview
             busy = true;
             try
             {
+                double gap = Number(GroupGap);
+                if (gap != activeGap)
+                {
+                    if (Regroup == null) throw new InvalidOperationException("Перечитайте отверстия в Revit.");
+                    var refreshed = Regroup(gap);
+                    var key = FrameType.SelectedValue as string;
+                    context = refreshed;
+                    activeGap = gap;
+                    Counts.Text = string.Format("Отверстий {0}   ·   Групп со стержнями {1}   ·   Перешейков {2}",
+                        context.Holes, context.Groups, context.Piers);
+                    Distances.Visibility = LayerPanel.Visibility = context.Groups > 0 ? Visibility.Visible : Visibility.Collapsed;
+                    if (context.Groups > 0 && diameters.Count == 0) SetupLayers();
+                    Anchors.Visibility = context.Groups + context.Piers > 0 ? Visibility.Visible : Visibility.Collapsed;
+                    Piers.Visibility = context.Piers > 0 ? Visibility.Visible : Visibility.Collapsed;
+                    FrameType.ItemsSource = context.FrameTypes.Select(f => new FrameChoice { Key = f.Key, Name = f.Value }).ToArray();
+                    FrameType.SelectedValue = key ?? context.PreviousFrameKey;
+                    FrameType.IsEnabled = context.FrameTypes.Count > 0;
+                    NoFrame.Visibility = FrameType.IsEnabled ? Visibility.Collapsed : Visibility.Visible;
+                    Plan.SetBase(context.Paths);
+                    Plan.Fit();
+                    Message("Порог изменён. Сверьте группы и тип каркаса. Снова нажмите «Проверить раскладку».", "Primary");
+                    return;
+                }
                 OpeningInput input = Read();
                 Cursor = Cursors.Wait;
                 Calculate.IsEnabled = Fields.IsEnabled = false;

@@ -128,7 +128,7 @@ namespace KR.Rebar.Slabs.IsoFields
 
         // Union by sweep. Include openings as masks, then subtract their
         // disjoint area once so neither overlaps nor holes inflate the result.
-        internal double DeficitArea(int layer,double supplied)
+        internal double DeficitArea(int layer,double supplied,bool[] included=null)
         {
             double area=0;
             var tree=new Coverage(y.Stops.Length-1,y.Stops);
@@ -139,7 +139,7 @@ namespace KR.Rebar.Slabs.IsoFields
                 int edge=x.Edges[i];
                 if(edge==0)continue;
                 int id=Math.Abs(edge)-1;
-                if(id<cells.Length && cells[id].Value(layer)<=supplied)continue;
+                if(id<cells.Length && (included!=null?!included[id]:cells[id].Value(layer)<=supplied))continue;
                 int position=edge>0?x.Spans[id].From:x.Spans[id].To;
                 if(position!=previous)
                 {

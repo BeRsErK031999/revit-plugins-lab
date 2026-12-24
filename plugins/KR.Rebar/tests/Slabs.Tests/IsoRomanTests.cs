@@ -111,6 +111,30 @@ namespace KR.Rebar.Slabs.IsoFields
             Near(bg.Pitch,200,"background from measured positions");
             Check(bg.Type==type && bg.Slab==host,"same slab, type");
             Reject(()=>IsoBackground.Read(Slab(),survey),"этой плиты");
+            var draft=IsoSurvey.FromPreview(host,plan,new[]{type},None);
+            Near(IsoBackground.Read(host,draft).Pitch,200,"same draft");
+            Reject(()=>IsoSurvey.FromPreview(host,plan,new[]{new BarTypeSpec("d","D10",10,40,Guid.NewGuid())},None),"тип");
+            var foreign=new LayoutPlan(plan.Bars,new string[0],new string[0],"other",0);
+            Reject(()=>IsoSurvey.FromPreview(host,foreign,new[]{type},None),"предпросмотр");
+            Near(result.ExtraPerMetre[0],(8-Math.PI*1.25)/(Math.PI/4),"equivalent extra per metre");
+            // Read a non-uniform existing mesh. Both top-X bars cross the internal
+            // high-demand patch. Their weaker section governs the spacing.
+            var slab=new SlabSnapshot("demo","Test",6000,4000,200,null,
+                new PointMm(0,0,0),new PointMm(1,0,0),new PointMm(0,1,0));
+            var map2=IsoMap.Create(slab,new[]{
+                Rect(1,0,6000,0,0),
+                new IsoFace(2,0,new double[]{1000,2000,2000,1000},new double[]{500,500,700,700},8,0,0,0,true),
+                new IsoFace(3,0,new double[]{1000,1500,1500,1000},new double[]{500,500,700,700},7,0,0,0,true)
+            },reg,None);
+            var positions=new[]{new BarPath("a","TopX",type,new[]{new PointMm(50,500,165),new PointMm(5950,500,165)},5900),
+                new BarPath("b","TopX",new BarTypeSpec("m","D12",12,48),new[]{new PointMm(50,700,165),new PointMm(5950,700,165)},5900)};
+            var mixed=new IsoSurvey(slab,positions,0,None);
+            Reject(()=>IsoBackground.Read(slab,mixed),"разные типы");
+            var measured=new IsoDemand(map2,10,0,mixed,None);
+            Near(measured.PeakDeficit[0],8-Math.PI*1.25,"mixed background peak");
+            Near(measured.AreaM2[0],.2,"mixed background overlap");
+            Check(measured.Unknown[0]==1 && double.IsNaN(measured.Background),"uncovered end not counted");
+            Reject(()=>new IsoDemand(map2,10,0,draft,None),"снимок");
         }
         static void Dxf()
         {
@@ -159,6 +183,28 @@ namespace KR.Rebar.Slabs.IsoFields
             drawing=IsoDxfGeometry.Read(file,None);
             Check(drawing.Edges.Count==4 && drawing.Duplicates==1 && drawing.Skipped==2,"ignore nongeometry");
             Near(drawing.Distance(new PointMm(1000,500,40),None),40,"metres to mm");
+            File.WriteAllText(file,start.Replace("9\n$INSUNITS\n70\n6\n","")+line+poly+end);
+            var raw=IsoDxfGeometry.Read(file,None);
+            Reject(()=>new IsoEdgeComparison(raw,drawing,None),"единицы");
+            var metres=raw.WithUnits(6,None);
+            var matched=new IsoEdgeComparison(metres,drawing,None);
+            Check(matched.Common==4 && matched.FirstOnly==0 && matched.SecondOnly==0,"metre overlay");
+            string shifted="0\nLINE\n10\n0.99994\n20\n1\n11\n0.99996\n21\n0\n";
+            File.WriteAllText(file,start+shifted+poly+end);
+            var near=new IsoEdgeComparison(metres,IsoDxfGeometry.Read(file,None),None);
+            Check(near.Common==4 && near.WithinTolerance==1,"reversed and across rounding boundary");
+            File.WriteAllText(file,start+shifted+line+poly+end);
+            var conflict=new IsoEdgeComparison(metres,IsoDxfGeometry.Read(file,None),None);
+            Check(conflict.Common==4 && conflict.WithinTolerance==0 && !conflict.Matched(1,0),"exact priority");
+            File.WriteAllText(file,start+shifted.Replace("0.99994","0.99989")+poly+end);
+            var farther=new IsoEdgeComparison(metres,IsoDxfGeometry.Read(file,None),None);
+            Check(farther.Common==3 && farther.WithinTolerance==0,"one endpoint outside tolerance");
+            Check(new IsoEdgeComparison(raw.WithUnits(4,None),drawing,None).Common==0,"scale change detected");
+            Reject(()=>metres.WithUnits(6,None),"пересчёт");
+            File.WriteAllText(file,start+line+"30\n1\n31\n1\n"+poly+end);
+            var changed=new IsoEdgeComparison(metres,IsoDxfGeometry.Read(file,None),None);
+            Check(changed.Common==3 && changed.FirstOnly==1 && changed.SecondOnly==1 &&
+                !changed.Matched(0,0) && !changed.Matched(1,0),"same XY, different Z");
             File.WriteAllText(file,start+line);
             Reject(()=>IsoDxfGeometry.Read(file,None),"DXF");
             File.WriteAllText(file,start.Replace("70\n6","70\n1")+line+end);
@@ -202,6 +248,7 @@ namespace KR.Rebar.Slabs.IsoFields
                 Inputs(Path.Combine(path,"table.copy.csv"));
                 Scales(Path.Combine(path,"profile.krscale"));
                 Areas();Dxf();External(Path.Combine(path,"axes.dxf"));Walls(Path.Combine(path,"axes.asp"));
+                IsoWallMatchTests.Run();
             }
             finally
             {

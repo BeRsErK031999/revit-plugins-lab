@@ -20,20 +20,23 @@ public sealed class SlabOpeningsCommand : IExternalCommand
     {
         RebarWriter.RequireOpeningHost(floor);
         var geometry = new SlabGeometry(floor, axis);
-        var plan = new SlabOpeningPlan(floor, geometry);
+        var plan = new SlabOpeningPlan(floor, geometry, input.GroupGap);
         var settings = new OpeningSettings(input.A, input.B, input.Cover, input.Rs, input.Rbt,
             input.Layers.Select(l => new OpeningLayer(l.Diameter, l.Depth)).ToArray())
         {
+            GroupGap = input.GroupGap, MinExtension = input.MinExtension,
             FrameType = string.IsNullOrEmpty(input.FrameKey) ? null : floor.Document.GetElement(input.FrameKey) as FamilySymbol
         };
         return SlabOpeningService.Evaluate(floor, geometry, settings, plan, approved);
     }
 
-    private static OpeningContext Read(Floor floor, XYZ axis)
+    private static OpeningContext Read(Floor floor, XYZ axis) => ReadAtGap(floor, axis, 150);
+
+    private static OpeningContext ReadAtGap(Floor floor, XYZ axis, double gap)
     {
         RebarWriter.RequireOpeningHost(floor);
         var g = new SlabGeometry(floor, axis);
-        var plan = new SlabOpeningPlan(floor, g);
+        var plan = new SlabOpeningPlan(floor, g, gap);
         var context = new OpeningContext
         {
             Caption = $"Плита {floor.Id.NumericValue()} · {floor.Name} · {g.Thickness/Mm:0.#} мм",
@@ -113,7 +116,7 @@ public sealed class SlabOpeningsCommand : IExternalCommand
                 }
             }
 
-            window = new OpeningWindow(context, Preview);
+            window = new OpeningWindow(context, Preview) { Regroup = gap => ReadAtGap(Current(), axis, gap) };
             new WindowInteropHelper(window).Owner = app.MainWindowHandle;
             bool apply = window.ShowDialog() == true;
             fatal?.Throw();

@@ -17,8 +17,10 @@ internal sealed class SlabOpeningPlan
     private readonly List<List<XYZ>> shaped = new();
     internal List<(string Source, OpeningPier Pier)> Piers { get; } = new();
 
-    internal SlabOpeningPlan(Floor floor, SlabGeometry g)
+    internal SlabOpeningPlan(Floor floor, SlabGeometry g, double groupGap = OpeningLayout.GroupGap)
     {
+        if (!(groupGap > .001 && groupGap <= 10000000))
+            throw new InvalidOperationException("Проверьте порог группировки в миллиметрах.");
         var holes = SlabOpeningContours.Read(floor, g);
         HoleCount = holes.Count;
         if (HoleCount > KR.Rebar.Core.SlabSnapshot.MaxOpenings)
@@ -32,9 +34,9 @@ internal sealed class SlabOpeningPlan
         for (int i = 0; i < holes.Count; i++)
         for (int j = i + 1; j < holes.Count; j++)
         {
-            if (boxes[i].Gap(boxes[j]) >= 150 - .001) continue;
+            if (boxes[i].Gap(boxes[j]) >= groupGap - .001) continue;
             var gap = OpeningPier.Closest(holes[i].Outline, holes[j].Outline);
-            if (gap.Width <= Tolerance || gap.Width / Mm >= 150 - .001) continue;
+            if (gap.Width <= Tolerance || gap.Width / Mm >= groupGap - .001) continue;
             XYZ inset = (gap.Second - gap.First).Normalize() * Math.Min(Mm, gap.Width / 4);
             if (!g.SegmentInside(gap.First + inset, gap.Second - inset)) continue;
             distances.Add((i, j), gap.Width / Mm);
@@ -42,7 +44,7 @@ internal sealed class SlabOpeningPlan
             Piers.Add((pair, gap));
         }
         double Gap(int i, int j) => distances.TryGetValue((Math.Min(i, j), Math.Max(i, j)), out double gap) ? gap : double.MaxValue;
-        foreach (var group in OpeningLayout.ConnectedGroups(boxes, Gap).Where(s => s.RequiresBars))
+        foreach (var group in OpeningLayout.ConnectedGroups(boxes, Gap, groupGap).Where(s => s.RequiresBars))
         {
             Groups.Add(group.Box);
             var corners = holes[group.Members[0]].Corners;

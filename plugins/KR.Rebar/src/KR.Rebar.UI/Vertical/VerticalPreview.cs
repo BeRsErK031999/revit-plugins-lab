@@ -306,7 +306,7 @@ namespace KR.Rebar.UI.Vertical
             {
                 dc.PushTransform(new MatrixTransform(scale, 0, 0, -scale, x0, z0));
                 for (int band = 0; band < Field.Layers.Length; band++)
-                    dc.DrawGeometry(WallFieldReference.Colours[band], null, Field.Layers[band]);
+                    dc.DrawGeometry(Field.Palette[band], null, Field.Layers[band]);
                 dc.Pop();
             }
             if (!plan && !end)
@@ -331,6 +331,9 @@ namespace KR.Rebar.UI.Vertical
                     bar.Group == "Extra" ? Extra : bar.Group == "Pin" ? Pin : joint ? Joint : edge ? Edge : Horizontal;
                 if (bar.Group == "Main" && Changed != null && Changed.ContainsKey(VerticalLayout.PositionKey(bar.Points[0])))
                     stroke = Border;
+                if (bar.Group == "TeeU") stroke = TeePen;
+                if (bar.Group == "JambU") stroke = JambPen;
+                if (bar.Group == "LintelU") stroke = LintelPen;
                 Point a = new Point();
                 if (bar.Group == "Pin" && SymbolicPins) stroke = Symbol;
                 IReadOnlyList<PointMm> path = bar.Points.Count == 3 || (bar.Points.Count == 4 && bar.Group == "Main")

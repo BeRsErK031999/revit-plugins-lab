@@ -20,7 +20,7 @@ namespace KR.Rebar.Revit2024
         readonly string op;
         ExternalEvent signal;
         LayoutPlan queued;
-        bool closed,reloading;
+        bool closed,reloading,comparingIso;
         internal EditSession(Document document,SlabSnapshot slab,double?[] covers,
                              WriteState state,SlabWindow window,string operation)
         {
@@ -32,6 +32,8 @@ namespace KR.Rebar.Revit2024
         void Attach()
         {
             window.ApplyRequested+=Queue;
+            window.IsoRequested+=QueueIso;
+            window.EnableIsoComparison();
             window.ReloadRequested+=Reload;
             window.EnableReload();
             window.Closed+=Cleanup;
@@ -39,6 +41,7 @@ namespace KR.Rebar.Revit2024
         void Detach()
         {
             window.ApplyRequested-=Queue;
+            window.IsoRequested-=QueueIso;
             window.ReloadRequested-=Reload;
             window.Closed-=Cleanup;
         }
@@ -132,9 +135,12 @@ namespace KR.Rebar.Revit2024
             finally { if(next!=null)next.Close(); }
         }
 
-        void Queue(LayoutPlan plan)
+        void Queue(LayoutPlan plan){Queue(plan,false);}
+        void QueueIso(LayoutPlan plan){Queue(plan,true);}
+        void Queue(LayoutPlan plan,bool compare)
         {
-            if(closed || queued!=null) return;
+            if(closed || queued!=null || reloading) return;
+            comparingIso=compare;
             queued=plan;
             try
             {
@@ -197,6 +203,15 @@ namespace KR.Rebar.Revit2024
             try
             {
                 var floor=Verify(app,plan);
+                if(comparingIso)
+                {
+                    // Enter the same modal tool in a valid API context. No draft
+                    // is cached across documents, windows, reloads or commands.
+                    var changed=IsoFields.IsoCommand.OnFloor(app,floor,op,plan,window)==Result.Succeeded;
+                    if(!closed)window.EndWrite(changed?"Модель изменилась. Перечитайте плиту перед продолжением.":
+                        "Сравнение завершено. Исходная раскладка сохранена.",changed);
+                    return;
+                }
                 var delta=new RebarWriter.Changes(slab,plan,state);
                 var changes=RebarWriter.DescribeChanges(delta);
                 var hint=string.Join("\n",plan.Warnings);

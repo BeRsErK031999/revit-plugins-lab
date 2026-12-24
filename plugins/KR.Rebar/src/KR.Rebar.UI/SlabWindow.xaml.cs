@@ -28,6 +28,8 @@ namespace KR.Rebar.UI
         readonly DispatcherTimer progress=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(125) };
         bool pause=true, busy, closed, stale, first=true;
         public event Action<LayoutPlan> ApplyRequested;
+        public event Action<LayoutPlan> IsoRequested;
+        public void EnableIsoComparison(){if(slab.IsRectangular)ToLira.Visibility=Visibility.Visible;}
         public event Action<LayoutPlan> PlanShown;
         public bool IsBusy { get {return busy;} }
         public LayoutPlan Current { get {return vm.Current;} }
@@ -87,6 +89,7 @@ namespace KR.Rebar.UI
             Save.Click+=delegate { ProfileAction(true); };
             LoadProfile.Click+=delegate { ProfileAction(false); };
             ApplyButton.Click+=delegate { Submit(); };
+            ToLira.Click+=delegate { Submit(true); };
             PreviewKeyDown+=OnShortcut;
             Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs e){if(busy)e.Cancel=true;};
             progress.Tick+=ShowProgress;
@@ -99,6 +102,7 @@ namespace KR.Rebar.UI
                 progress.Tick-=ShowProgress;
                 vm.Dispose();
                 ApplyRequested=null;
+                IsoRequested=null;
                 PlanShown=null;
             };
             pause=false;
@@ -108,14 +112,15 @@ namespace KR.Rebar.UI
             first=false;
         }
 
-        void Submit()
+        void Submit(bool compareIso=false)
         {
-            if(!vm.CanWrite || busy || stale || comparison!=null || ApplyRequested==null)return;
+            var request=compareIso?IsoRequested:ApplyRequested;
+            if(!vm.CanWrite || busy || stale || comparison!=null || request==null)return;
             busy=true;
             ReloadHost.IsEnabled=false;
             Inputs.IsEnabled=Profiles.IsEnabled=Dismiss.IsEnabled=ApplyButton.IsEnabled=false;
-            Message("Ожидание Revit. Перед записью будут показаны изменения.",muted);
-            try { ApplyRequested(vm.Current); }
+            Message(compareIso?"Проверяю плиту для сравнения с ЛИРА…":"Ожидание Revit. Перед записью будут показаны изменения.",muted);
+            try { request(vm.Current); }
             catch(Exception e) { Report(e); EndWrite("Запрос не выполнен. Проверьте состояние модели.",false); }
         }
         void OnShortcut(object sender,KeyEventArgs e)

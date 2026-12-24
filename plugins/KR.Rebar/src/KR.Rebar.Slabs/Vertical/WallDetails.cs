@@ -32,8 +32,13 @@ namespace KR.Rebar.Slabs.Vertical
         {
             return other != null && !string.IsNullOrEmpty(Identity) && Identity == other.Identity &&
                 Revision == other.Revision && Side == other.Side && Kind == other.Kind && Reason == other.Reason &&
-                Math.Abs(Available - other.Available) <= 0.0001;
+                Math.Abs(Available - other.Available) <= 0.0001 &&
+                (Plan == null ? other.Plan == null : other.Plan != null &&
+                    Math.Abs(Plan.X0 - other.Plan.X0) <= 0.0001 && Math.Abs(Plan.X1 - other.Plan.X1) <= 0.0001 &&
+                    Math.Abs(Plan.Y0 - other.Plan.Y0) <= 0.0001 && Math.Abs(Plan.Y1 - other.Plan.Y1) <= 0.0001);
         }
+
+        public bool IsTeeEnd { get { return Kind == "Т-стык" && (Side == WallSide.Left || Side == WallSide.Right); } }
     }
 
     public sealed class WallContacts

@@ -113,8 +113,8 @@ namespace KR.Rebar.Revit2024
             if(flag!=null && flag.HasValue && flag.StorageType==StorageType.Integer && flag.AsInteger()==0)
                 return id+"В свойствах экземпляра отключён флажок «"+flag.Definition.Name+
                     "» (Несущие конструкции). Проверьте назначение плиты у конструктора.";
-            using(var data=RebarHostData.GetRebarHostData(floor))
-                if(data==null)return id+"Для этого элемента Revit не предоставляет основу арматуры. Выберите другое перекрытие или фундаментную плиту.";
+            // Revit may suppress the host precisely because its physical material
+            // is invalid. Explain that specific cause before the generic refusal.
             var type=floor.FloorType;
             if(type!=null)
             {
@@ -136,6 +136,8 @@ namespace KR.Rebar.Revit2024
                                 ". Проверьте тип плиты → конструкция → материал несущего слоя и его физический класс «Бетон».";
                 }
             }
+            using(var data=RebarHostData.GetRebarHostData(floor))
+                if(data==null)return id+"Revit не предоставляет основу арматуры. Проверьте «Несущие конструкции», несущий слой и физический класс материала «Бетон».";
             return id+"Revit не разрешает армирование. Проверьте флажок «Несущие конструкции», назначение несущего слоя в типе и физический класс материала.";
         }
 

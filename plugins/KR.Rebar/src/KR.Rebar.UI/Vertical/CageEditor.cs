@@ -25,6 +25,45 @@ namespace KR.Rebar.UI.Vertical
         readonly Button clearMissing = new Button { Visibility = Visibility.Collapsed };
         string[] missing = new string[0];
         public string PinSymbolKey { get; private set; }
+        readonly ComboBox tieHook = new ComboBox { MinHeight = 28, Margin = new Thickness(0, 3, 0, 4) };
+        public string TieHookKey
+        {
+            get { return cage && ties.SelectedIndex == 0 && tieHook.SelectedIndex > 0 ? (string)tieHook.SelectedValue : null; }
+        }
+
+        public void SetTieHooks(IDictionary<string,string> hooks)
+        {
+            var choices = new List<KeyValuePair<string,string>> { new KeyValuePair<string,string>("", "Без крюков") };
+            choices.AddRange(hooks.OrderBy(x => x.Value).ThenBy(x => x.Key));
+            tieHook.DisplayMemberPath = "Value";
+            tieHook.SelectedValuePath = "Key";
+            tieHook.ItemsSource = choices;
+            tieHook.SelectedIndex = 0;
+            tieHook.IsEnabled = choices.Count > 1;
+        }
+
+        void SaveTieHook(XElement root)
+        {
+            if (TieHookKey == null) return;
+            root.Add(new XElement("TieHook", new XAttribute("id", TieHookKey),
+                new XAttribute("name", ((KeyValuePair<string,string>)tieHook.SelectedItem).Value),
+                new XAttribute("base", (string)root.Attribute("version"))));
+            root.SetAttributeValue("version", 7);
+        }
+
+        string ReadTieHook(XElement root)
+        {
+            var node = root.Element("TieHook");
+            if ((string)root.Attribute("version") != "7") { RequireProfile(node == null); return ""; }
+            RequireProfile(cage && node != null && !((bool?)root.Attribute("paired") ?? true)
+                && root.Elements("TieHook").Count() == 1);
+            var match = tieHook.Items.Cast<KeyValuePair<string,string>>().Where(x => x.Key != "" &&
+                x.Key == (string)node.Attribute("id") && x.Value == (string)node.Attribute("name")).ToArray();
+            if (match.Length != 1) throw new InvalidOperationException("Проектный крюк из профиля отсутствует или изменён. Проверьте проект и тип крюка.");
+            root.SetAttributeValue("version", (string)node.Attribute("base"));
+            node.Remove();
+            return match[0].Key;
+        }
 
         IReadOnlyList<BarPath> BuildWithReleases(VerticalSettings p)
         {

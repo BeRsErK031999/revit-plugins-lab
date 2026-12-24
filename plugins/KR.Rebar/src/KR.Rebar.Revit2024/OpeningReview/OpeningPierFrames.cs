@@ -387,7 +387,16 @@ internal static class OpeningPierFrames
                     if (Math.Abs(dz) > Tolerance && (offset == null || offset.IsReadOnly || !offset.Set(offset.AsDouble() + dz)))
                         throw new InvalidOperationException("У типоразмера недоступно смещение по высоте.");
                     double anchor = SlabLayoutRules.OpeningAnchor(geometry.LongDiameter / Mm, settings.Rs, settings.Rbt) * Mm;
-                    var span = FitLength(frame, g, pier, along, across, anchor, concrete, out var final);
+                    if (!(settings.MinExtension >= 0 && settings.MinExtension <= 10000000))
+                        throw new InvalidOperationException("Неверный минимальный вылет каркаса.");
+                    double required = settings.MinExtension * Mm;
+                    var span = FitLength(frame, g, pier, along, across, Math.Max(anchor, required), concrete, out var final);
+                    if (required > 0 && span.Trimmed)
+                    {
+                        var minimum = PierFrameSpan.Anchored(g, pier, along, required);
+                        if (span.Start > minimum.Start + Tolerance || span.End < minimum.End - Tolerance)
+                            throw new InvalidOperationException($"{location}. Не обеспечен вылет {settings.MinExtension:0.##} мм с обоих концов каркаса. Запись отменена.");
+                    }
                     bool changed = Remember(frame, floor, source, selected);
                     var placement = final.Placement(g.N, along, symbol, !reuse ? "Создать" : changed ? "Обновить" : "Сохранить");
                     CheckOverlap(placement, g.N, others, cache, review.Items);
@@ -408,6 +417,8 @@ internal static class OpeningPierFrames
                     ex is Autodesk.Revit.Exceptions.ArgumentException))
                 {
                     if (tx.GetStatus() != TransactionStatus.Started || tx.RollBack() != TransactionStatus.RolledBack) throw;
+                    if (settings.MinExtension > 0)
+                        throw new InvalidOperationException(location + ". Не выполнены условия для обязательного каркаса. " + ex.Message, ex);
                     if (previousId != null)
                     {
                         var restored = doc.GetElement(previousId) as FamilyInstance

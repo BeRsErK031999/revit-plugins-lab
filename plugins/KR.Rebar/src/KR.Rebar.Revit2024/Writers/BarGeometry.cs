@@ -302,6 +302,9 @@ namespace KR.Rebar.Revit2024
         {
             var text = new StringBuilder();
             text.Append(typeKey).Append('|').Append(shapeKey);
+            if (bar.GetHookTypeId(0) != ElementId.InvalidElementId || bar.GetHookTypeId(1) != ElementId.InvalidElementId)
+                for (int end = 0; end < 2; ++end)
+                    text.Append("|hook|").Append(bar.GetHookTypeId(end).NumericValue()).Append('|').Append(bar.GetHookOrientation(end));
             int positions=bar.NumberOfBarPositions;
             if(positions>1)
             {

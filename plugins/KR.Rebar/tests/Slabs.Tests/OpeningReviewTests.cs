@@ -36,6 +36,11 @@ internal static class OpeningReviewTests
 
     private static void Groups()
     {
+        var nine = Enumerable.Range(0, 9).Select(i => new OpeningBox(i%3*580, i%3*580+400, i/3*580, i/3*580+400)).ToList();
+        foreach (double threshold in new[] {179d,180d,181d})
+            Check(OpeningLayout.ConnectedGroups(nine,(i,j)=>nine[i].Gap(nine[j]),threshold).Count ==
+                (threshold > 180 ? 1 : 9), "strict 3x3 group threshold");
+        Reject(() => OpeningLayout.ConnectedGroups(nine, (i,j)=>0, double.NaN));
         Check(Group(new(0, 400, 0, 380), new(0, 400, 460, 1210)).Single() == new OpeningBox(0, 400, 0, 1210),
             "vertical opening group");
         Check(Group(new(0, 200, 0, 200), new(280, 480, 0, 200)).Single() == new OpeningBox(0, 480, 0, 200),

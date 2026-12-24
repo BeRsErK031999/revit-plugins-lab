@@ -22,6 +22,41 @@ namespace KR.Rebar.Slabs.IsoFields
         public readonly string Clash;
         public readonly IReadOnlyList<BarPath> Bars;
 
+        // The Revit adapter has already re-read the slab and checked its geometry,
+        // covers and identity. Retain physical positions only, never native sets
+        // or local detailing. Check the type catalog again after the handoff.
+        public static IsoSurvey FromPreview(SlabSnapshot host,LayoutPlan plan,
+            IEnumerable<BarTypeSpec> catalog,CancellationToken cancel)
+        {
+            if(host==null || plan==null || !plan.IsValid || plan.HostKey!=host.Key)
+                throw new InvalidDataException("Нужен проверенный предпросмотр этой плиты.");
+            var types=catalog.ToDictionary(t=>t.Key,StringComparer.Ordinal);
+            var paths=new List<BarPath>();
+            foreach(var bar in plan.Bars)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if(bar.Group!="TopX" && bar.Group!="TopY" && bar.Group!="BottomX" && bar.Group!="BottomY")continue;
+                BarTypeSpec type;
+                if(!types.TryGetValue(bar.Type.Key,out type) || type.Version!=bar.Type.Version ||
+                    Math.Abs(type.NominalDiameter-bar.Type.NominalDiameter)>1e-6 ||
+                    Math.Abs(type.Diameter-bar.Type.Diameter)>1e-6)
+                    throw new InvalidDataException("Изменился тип арматуры. Перечитайте плиту.");
+                paths.Add(bar);
+            }
+            if(paths.Count==0)throw new InvalidDataException("В предпросмотре нет фоновых сеток.");
+            var result=new IsoSurvey(host,paths,0,cancel);
+            if(result.Skipped!=0 || result.Clash!=null)
+                throw new InvalidDataException(result.Clash??"Не удалось подтвердить все оси предпросмотра.");
+            for(int i=0;i<paths.Count;i++)
+            {
+                var name=paths[i].Group;
+                int k=(name.StartsWith("Top",StringComparison.Ordinal)?0:2)+(name.EndsWith("X",StringComparison.Ordinal)?0:1);
+                if(result.Bars[i].Group!=IsoFace.Labels[k])
+                    throw new InvalidDataException("Положение сетки не соответствует грани или направлению предпросмотра.");
+            }
+            return result;
+        }
+
         public IsoSurvey(SlabSnapshot host, IReadOnlyList<BarPath> paths, int skipped, CancellationToken token)
         {
             if(host==null || !host.IsRectangular || paths.Count>25000 || skipped<0)
@@ -80,6 +115,9 @@ namespace KR.Rebar.Slabs.IsoFields
         }
 
         public IsoBalance Compare(IsoMap map,int layer,double trim,CancellationToken token)
+        { return CompareLayer(map,layer,trim,token,false); }
+
+        internal IsoBalance CompareLayer(IsoMap map,int layer,double trim,CancellationToken token,bool coverageChecked)
         {
             token.ThrowIfCancellationRequested();
             if(map.Slab!=slab || layer<0 || layer>3 || !(trim>=0 && trim<=100000))
@@ -87,7 +125,7 @@ namespace KR.Rebar.Slabs.IsoFields
             if(!string.IsNullOrEmpty(map.BlockReason))throw new InvalidDataException(map.BlockReason);
             if(Clash!=null)throw new InvalidDataException("Сравнение остановлено. "+Clash);
             // A gap in a rectangular mesh must not disappear from the totals.
-            try{new IsoSteelMap(slab,map.Cells,token);}
+            try{if(!coverageChecked)new IsoSteelMap(slab,map.Cells,token);}
             catch(LayoutError e){throw new InvalidDataException(e.Message,e);}
             var results=new Dictionary<IsoPatch,double>();
             int work=0;

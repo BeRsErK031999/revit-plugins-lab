@@ -12,6 +12,7 @@ using System.Windows.Media;
 using KR.Rebar.Core;
 using KR.Rebar.Slabs.IsoFields;
 using KR.Rebar.Slabs.Vertical;
+using KR.Rebar.UI.IsoFields;
 using Microsoft.Win32;
 
 namespace KR.Rebar.UI.Vertical
@@ -25,6 +26,31 @@ namespace KR.Rebar.UI.Vertical
         internal readonly int Count;
         internal static readonly Brush[] Colours = { Brushes.LightBlue, Brushes.Aquamarine,
             Brushes.Khaki, Brushes.SandyBrown, Brushes.Salmon };
+        internal readonly Brush[] Palette = Colours;
+
+        internal WallFieldReference(IsoWallField field)
+        {
+            var cells = field.Match.Cells;
+            Layers = new Geometry[field.Scale.Palette.Length];
+            Palette = field.Scale.Palette.Select(rgb=>(Brush)new SolidColorBrush(Color.FromRgb((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb))).ToArray();
+            Count = cells.Count;
+            Peak = cells.Max(c => c.Value(field.Horizontal,field.Side));
+            for (int i=0; i<Layers.Length; i++)
+            {
+                var layer = new StreamGeometry { FillRule = FillRule.Nonzero };
+                using (var stream = layer.Open())
+                foreach (var cell in cells)
+                {
+                    double value = cell.Value(field.Horizontal,field.Side);
+                    if (i != field.Scale.Bin(value)) continue;
+                    var pts = cell.Facade;
+                    stream.BeginFigure(new Point(pts[0].X,pts[0].Y),true,true);
+                    for (int j=1; j<pts.Count; j++) stream.LineTo(new Point(pts[j].X,pts[j].Y),false,false);
+                }
+                layer.Freeze();
+                Layers[i] = layer;
+            }
+        }
 
         internal WallFieldReference(VerticalSection shape, PointMm[] anchors, IsoWalls source, bool horizontal, CancellationToken token)
         {
@@ -102,6 +128,13 @@ namespace KR.Rebar.UI.Vertical
     public sealed partial class VerticalWindow
     {
         readonly CancellationTokenSource wallLife = new CancellationTokenSource();
+        Action<IsoWallField> importWallField;
+        public void SetIsoWallField(IsoWallField field)
+        {
+            if (field == null || importWallField == null || !shape.SameAs(field.Match.Target.Shape))
+                throw new InvalidOperationException("Конфигурация стены изменилась. Выполните привязку повторно.");
+            importWallField(field);
+        }
         void WallReferenceFields(Panel panel)
         {
             if (hosts != 1 || shape.Contacts == null) return;
@@ -142,7 +175,48 @@ namespace KR.Rebar.UI.Vertical
             body.Children.Add(status);
             body.Children.Add(legend);
             Closed += delegate { wallLife.Cancel(); };
-            clear.Click += delegate { remove(); };
+            importWallField = field =>
+            {
+                var reference = new WallFieldReference(field);
+                preview.Field = reference;
+                preview.InvalidateVisual();
+                string face = field.Side == WallFace.Maximum ? "максимум двух граней" :
+                    field.Side == WallFace.Positive ? "грань +Y" : "грань −Y";
+                group.Header = "ЛИРА · стена " + field.Match.Target.Id;
+                note.Text = (field.Horizontal ? "Горизонталь" : "Вертикаль") + " · " + face +
+                    ". Обе грани армируются одинаково. Сверьте вторую грань перед записью.";
+                status.Text = string.Format("КЭ {0} · максимум {1:0.###} см²/м. Границы зон и параметры задайте вручную.",
+                    reference.Count,reference.Peak);
+                foreach (var item in body.Children.OfType<UIElement>().ToArray())
+                    if (item != note && item != buttons && item != status && item != legend) item.Visibility = Visibility.Collapsed;
+                load.Visibility = Visibility.Collapsed;
+                clear.Content = "Скрыть поле";
+                clear.Click += delegate
+                {
+                    if (preview.Field == null)
+                    {
+                        preview.Field = reference;
+                        preview.InvalidateVisual();
+                        clear.Content = "Скрыть поле";
+                    }
+                    else
+                    {
+                        preview.Field = null;
+                        preview.InvalidateVisual();
+                        clear.Content = "Показать поле";
+                    }
+                };
+                legend.Columns = 4;
+                legend.Rows = 2;
+                for (int i=0; i<reference.Layers.Length; i++)
+                {
+                    string label = (i==6?">":"≤")+field.Scale.Caption(Math.Min(5,i),CultureInfo.GetCultureInfo("ru-RU"));
+                    legend.Children.Add(new TextBlock { Background=reference.Palette[i],FontSize=11,Margin=new Thickness(1),
+                        TextAlignment=TextAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis,Text=label,ToolTip=label });
+                }
+                group.IsExpanded = true;
+            };
+            clear.Click += delegate { if (load.Visibility == Visibility.Visible) remove(); };
             load.Click += async delegate
             {
                 var token = wallLife.Token;

@@ -25,7 +25,7 @@
       <Border DockPanel.Dock="Right" VerticalAlignment="Center" CornerRadius="6" Background="{StaticResource BlueWash}" Padding="12,7" Margin="12,0,0,0">
         <DockPanel>
           <ui:HelpMark DockPanel.Dock="Right" Title="Как объединяются отверстия"
-             Text="При просвете меньше 150 мм отверстия объединяются, в том числе цепочкой. Стержни нужны, если хотя бы один габарит группы больше 300 мм. Каркас в узком перешейке проверяется и у меньших групп."/>
+             Text="При просвете строго меньше указанного порога отверстия объединяются, в том числе цепочкой. Стержни нужны, если хотя бы один габарит группы больше 300 мм. Перешейки проверяются и у меньших групп."/>
           <TextBlock Name="Counts" VerticalAlignment="Center" Foreground="{StaticResource Primary}" FontWeight="SemiBold"/>
         </DockPanel>
       </Border>
@@ -40,6 +40,10 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16,12,16,14">
           <StackPanel Name="Fields">
             <TextBlock Text="Привязки, мм" Style="{StaticResource Heading}"/>
+            <DockPanel Name="GapRow" Margin="0,8,0,0">
+              <TextBox Name="GroupGap" DockPanel.Dock="Right" Width="98" Text="150" AutomationProperties.Name="Порог объединения, мм"/>
+              <ui:HelpLabel Text="Объединять при просвете менее" Help="Порог проекта, мм. При равенстве отверстия остаются раздельными. После изменения нажмите «Проверить раскладку» и сверьте состав групп."/>
+            </DockPanel>
             <StackPanel Name="Distances">
               <DockPanel Margin="0,8,0,0">
                 <TextBox Name="OffsetA" DockPanel.Dock="Right" Width="98" Text="50" AutomationProperties.Name="От грани до первой оси, мм"/>
@@ -81,8 +85,12 @@
             </StackPanel>
             <StackPanel Name="Piers" Margin="0,14,0,0">
               <DockPanel HorizontalAlignment="Left">
-                <ui:HelpMark DockPanel.Dock="Right" Title="Погонный каркас" Text="Выберите погонный тип для новых каркасов в перешейках уже 150 мм. Высота и диаметры задаются семейством. Длина уточняется по бетону с боковым слоем 20 мм. Проверьте детали в результате."/>
+                <ui:HelpMark DockPanel.Dock="Right" Title="Погонный каркас" Text="Выберите тип для перешейков уже порога группировки. Высота и диаметры задаются семейством. Длина уточняется по бетону с боковым слоем 20 мм."/>
                 <TextBlock Text="Каркасы в перешейках" Style="{StaticResource Heading}"/>
+              </DockPanel>
+              <DockPanel Margin="0,6,0,0">
+                <TextBox Name="Extension" DockPanel.Dock="Right" Width="98" AutomationProperties.Name="Минимальный вылет, мм"/>
+                <ui:HelpLabel Text="Мин. вылет с каждой стороны" Help="Оставьте пустым для штатного подбора. Число в мм задаёт обязательный минимум за границами вырезов. Он не уменьшает расчётную длину. При нехватке места запись отменяется."/>
               </DockPanel>
               <ComboBox Name="FrameType" DisplayMemberPath="Name" SelectedValuePath="Key" IsTextSearchEnabled="True"
                         TextSearch.TextPath="Name" AutomationProperties.Name="Тип погонного каркаса" Margin="0,8,0,0"

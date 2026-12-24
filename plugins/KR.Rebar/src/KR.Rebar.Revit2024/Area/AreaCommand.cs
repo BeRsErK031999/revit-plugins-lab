@@ -16,6 +16,15 @@ namespace KR.Rebar.Revit2024.Area
     [Transaction(TransactionMode.Manual)]
     public sealed class AreaCommand : IExternalCommand
     {
+        internal static void RequireTypes(int bars, int systems)
+        {
+            if (bars > 0 && systems > 0) return;
+            throw new InvalidOperationException("Перед выбором плиты загрузите в проект " +
+                (bars == 0 && systems == 0 ? "тип стержня (RebarBarType) и тип системы (AreaReinforcementType)." :
+                bars == 0 ? "тип арматурного стержня (RebarBarType)." :
+                "тип системы армирования по площади (AreaReinforcementType). Для отдельных стержней откройте «Плиты»."));
+        }
+
         private sealed class Filter : ISelectionFilter
         {
             public bool AllowElement(Element item) { return item is Floor; }
@@ -40,11 +49,7 @@ namespace KR.Rebar.Revit2024.Area
                     foreach (AreaReinforcementType type in collector.OfClass(typeof(AreaReinforcementType)).WhereElementIsElementType())
                         systems.Add(new AreaChoice(((Element)type).Name, type.UniqueId));
                 }
-                if (types.Count == 0 || systems.Count == 0)
-                    throw new InvalidOperationException("Перед выбором плиты загрузите в проект " +
-                        (types.Count == 0 && systems.Count == 0 ? "тип стержня и тип системы армирования по площади." :
-                        types.Count == 0 ? "тип арматурного стержня (RebarBarType)." :
-                        "тип системы армирования по площади (AreaReinforcementType). Для отдельных стержней откройте «Плиты»."));
+                RequireTypes(types.Count, systems.Count);
                 var selection = ui.Selection.GetElementIds();
                 if (selection.Count > 1) throw new InvalidOperationException("Выберите только одну плиту.");
                 var id = selection.Count == 1 ? selection.First() :

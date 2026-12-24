@@ -266,7 +266,13 @@ namespace KR.Rebar.UI.Vertical
                     "Длина общего участка полок двух встречных скоб вдоль местной оси X, мм. Проверьте по проекту, что нахлёст помещается между загибами.", paired);
                 options.Children.Add(paired);
                 ties.Changed += delegate { paired.Visibility = ties.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed; Queue(); };
-                Note("Формы без крюков. Для скоб задайте проектный нахлёст и проверьте разбежку по высоте.");
+                SetTieHooks(new Dictionary<string,string>());
+                var hookRow = WithHelp(tieHook, "Крюки хомута",
+                    "Один тип крюка на обоих концах. Проверяются разрешение для стержня и форма хомута из проекта. В плане показан контур без крюков. Для парных скоб крюки не используются.");
+                options.Children.Add(hookRow);
+                tieHook.SelectionChanged += delegate { Queue(); };
+                ties.Changed += delegate { hookRow.Visibility = ties.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed; };
+                Note("Для парных скоб задайте проектный нахлёст и проверьте разбежку по высоте.");
                 Heading("Учащение хомутов");
                 Field("bottom", "Длина зоны снизу", 0,
                     "Высота участка учащения вверх от первого ряда поперечной арматуры, мм. Ноль отключает нижнюю зону.");
@@ -316,6 +322,12 @@ namespace KR.Rebar.UI.Vertical
             Layer(legend, "Main", cage ? "Продольные" : "Вертикальные", "#235FB8");
             Layer(legend, cage ? "Tie" : "Cross", cage ? "Хомуты / скобы" : "Горизонтальные", "#128370");
             if (!cage && shape.Openings.Count > 0) Layer(legend, "Border", "Проёмы", "#BE6B13");
+            if (!cage && shape.Openings.Count > 0)
+            {
+                Layer(legend, "JambU", "Боковые П", "#14697D");
+                Layer(legend, "LintelU", "Верх / низ П", "#9E3756");
+            }
+            if (!cage && teeOptions.Length > 0) Layer(legend, "TeeU", "Т-стык", "#4A529E");
             if (!cage) Layer(legend, "Extra", "Зоны", "#7A4BC4");
             if (!cage && shape.Contacts != null) Layer(legend, "Edge", "Торцы", "#925B10");
             if (!cage && (shape.StartReturn != null || shape.EndReturn != null))
@@ -548,6 +560,7 @@ namespace KR.Rebar.UI.Vertical
                     g.Key == "Cross" ? "Горизонтальные" : g.Key == "Extra" ? "Усиление" :
                     g.Key == "JointStart" ? "Г слева" : g.Key == "JointEnd" ? "Г справа" :
                     g.Key == "EdgeLeft" ? "П слева" : g.Key == "EdgeRight" ? "П справа" :
+                    g.Key == "TeeU" ? "Т-стык" : g.Key == "JambU" ? "Боковые П" : g.Key == "LintelU" ? "Верх / низ П" :
                     g.Key == "Pin" ? "П-связи" : "Обрамление") + " " + g.Count()).ToArray();
                 summary.Text = string.Join("   ·   ", groups) + "   ·   Всего " + (hosts > 1 ? paths.Count + " × " + hosts + " = " : "") + paths.Count * hosts;
                 if (!cage) summary.Text += "   ·   Элементов Revit " + (GroupWallRows ? WallRows.Pack(shape, paths).Count : paths.Count) * hosts;
@@ -563,9 +576,11 @@ namespace KR.Rebar.UI.Vertical
                 apply.IsEnabled = string.IsNullOrEmpty(blocked);
                 message.Foreground = Brush(apply.IsEnabled ? "Muted" : "Danger");
                 message.Text = !apply.IsEnabled ? blocked :
+                    (TieHookKey == null ? "" : "На плане показан контур без крюков. Проверьте выбранный тип и узел замыкания. ") +
                     (p.Turn != ReleaseTurn.Straight ? "Плита показана условно. " : "") +
                     (p.Zones != null ? "Зон усиления " + p.Zones.Count + ". " : "") +
-                    (shape.Openings.Count > 0 && !p.Border ? "Обрамление проёмов отключено. " : "") +
+                    (shape.Openings.Count > 0 && !p.Border && p.OpeningU == null ? "Обрамление проёмов отключено. " : "") +
+                    (p.OpeningU != null && p.OpeningU.Sides == OpeningEdges.Pier ? "П-скобы только в выбранном простенке. " : "") +
                     "Проверьте защитные слои, анкеровку и выпуски. Скрытые слои также войдут в модель.";
             }
             catch (Exception ex)

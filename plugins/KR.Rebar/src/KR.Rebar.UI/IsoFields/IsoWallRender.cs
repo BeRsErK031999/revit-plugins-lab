@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -28,10 +29,18 @@ namespace KR.Rebar.UI.IsoFields
         }
         public IsoWallRender(IsoWalls walls,double low,double high,int axis,WallFace side,IsoLayerScale layer,
             double azimuth,CancellationToken cancel)
+            : this(walls.Floor(low,high),null,axis,side,layer,azimuth,cancel) { }
+
+        internal IsoWallRender(IsoWallPatch[] cells,bool horizontal,WallFace side,IsoLayerScale layer,
+            double azimuth,CancellationToken cancel)
+            : this(cells.Select(c=>c.Panel).ToArray(),cells,horizontal?0:1,side,layer,azimuth,cancel) { }
+
+        IsoWallRender(IsoWallPanel[] input,IsoWallPatch[] cells,int axis,WallFace side,IsoLayerScale layer,
+            double azimuth,CancellationToken cancel)
         {
             cancel.ThrowIfCancellationRequested();
-            panels=walls.Floor(low,high);
-            var origin=panels[0].Nodes[0];
+            panels=input;
+            var origin=cells==null?panels[0].Nodes[0]:cells[0].Point(0,side);
             Example=panels[0];
             double yaw=azimuth*Math.PI/180,cs=Math.Cos(yaw),sn=Math.Sin(yaw);
             double el=.38,near=Math.Sqrt(1-el*el);
@@ -48,11 +57,11 @@ namespace KR.Rebar.UI.IsoFields
                 {
                     cancel.ThrowIfCancellationRequested();
                     var cell=panels[index];
-                    double value=cell.Value(axis,side);
+                    double value=cells==null?cell.Value(axis,side):cells[index].Value(axis==0,side);
                     if(value>Peak){Peak=value;Example=cell;}
                     for(int i=0;i<cell.Nodes.Count;i++)
                     {
-                        var v=cell.Point(i,side);
+                        var v=cells==null?cell.Point(i,side):cells[index].Point(i,side);
                         double x=v.X-origin.X,y=v.Y-origin.Y,z=v.Z-origin.Z;
                         double front=x*cs+y*sn,h=-sn*x+cs*y,k=el*front-near*z;
                         if(pass==0)
