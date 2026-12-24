@@ -77,15 +77,21 @@ internal static class PipeDimensionText
             if (plan.Bounds(spot) is { } bounds) text.Reserve(bounds);
 
         var pipes = new PlanLayout(paper);
+        var runs = new PlanLayout(paper);
         foreach (var e in new FilteredElementCollector(plan.Document, plan.View.Id)
                      .WherePasses(new ElementMulticategoryFilter(PipeWitness.Categories)).WhereElementIsNotElementType())
         {
             if (e.Location is LocationCurve { Curve: Line pipe })
-                pipes.Boundary(plan.Project(pipe.GetEndPoint(0)), plan.Project(pipe.GetEndPoint(1)));
+            {
+                var a = plan.Project(pipe.GetEndPoint(0));
+                var b = plan.Project(pipe.GetEndPoint(1));
+                runs.Boundary(a, b);
+            }
             else if (plan.Bounds(e) is { } bounds) pipes.Obstacle(bounds);
         }
 
-        ReserveWalls(plan, pipes, labels.First().Center, labels.Last().Center);
+        var walls = new PlanLayout(paper);
+        ReserveWalls(plan, walls, labels.First().Center, labels.Last().Center);
         int direction = 0;
         foreach (Reference r in dim.References)
         {
@@ -96,9 +102,10 @@ internal static class PipeDimensionText
                 direction += Math.Sign((start - axis.Evaluate(0.5, true)).DotProduct(across));
             if (location is LocationPoint p) direction += Math.Sign((start - p.Point).DotProduct(across));
         }
+        PlanLayout? symbols = null;
         var result = PipeLabelLayout.Arrange(input, size + 1.1, direction < 0 ? -1 : 1,
             box => text.Clear(Project(box)) && rows.Free(Project(box)),
-            box => pipes.Free(Project(box)) && !plan.Layout.OverGrid(Project(box)) && text.Free(Project(box)),
+            box => runs.Free(Project(box)) && pipes.Free(Project(box)) && !plan.Layout.OverGrid(Project(box)) && text.Free(Project(box)),
             (a, b) =>
             {
                 var from = plan.Project(Point(a.X, a.Y));
@@ -126,7 +133,22 @@ internal static class PipeDimensionText
                     along.DotProduct(plan.View.UpDirection) * 0.35 * paper)) &&
                     routes.LeaderFits(from, to.Shift(-along.DotProduct(plan.View.RightDirection) * 0.35 * paper,
                         -along.DotProduct(plan.View.UpDirection) * 0.35 * paper));
-            });
+            },
+            box => walls.Free(Project(box)),
+            (a, b) =>
+            {
+                var from = plan.Project(Point(a.X, a.Y));
+                var to = plan.Project(Point(b.X, b.Y));
+                double dx = to.X - from.X, dy = to.Y - from.Y;
+                double length = Math.Sqrt(dx * dx + dy * dy);
+                // The padded bounds of an adjacent number can cover the tick.
+                // Test from just outside the tick, keeping the complete path
+                // for leader-to-leader checks above.
+                double trim = Math.Min(0.25, 0.20 * paper / length);
+                var near = from.Shift(dx * trim, dy * trim);
+                return rows.LeaderFits(near, to) && text.LeaderFits(near, to);
+            }, box => runs.Free(Project(box)),
+            box => (symbols ??= Symbols(plan, labels.First().Center, labels.Last().Center)).Free(Project(box)));
         if (result == null) throw new InvalidOperationException("Для чисел нет места. Выберите другую линию.");
         if (result.Any(p => Math.Abs(p.Y) > 0) && !dim.HasLeader) dim.HasLeader = true;
         for (int i = 0; i < labels.Count; i++)
@@ -139,6 +161,70 @@ internal static class PipeDimensionText
             if (labels[i].Position().DistanceTo(Point(result[i].X, result[i].Y)) > 0.1 * paper)
                 throw new InvalidOperationException("Revit изменил положение чисел. Укажите свободное место рядом.");
     }
+
+    private static Outline LinkedArea(PlanContext plan, Transform transform, XYZ a, XYZ b, double z, double tolerance)
+    {
+        var inverse = transform.Inverse;
+        var start = inverse.OfPoint(new XYZ(a.X, a.Y, z));
+        var end = inverse.OfPoint(new XYZ(b.X, b.Y, z));
+        double margin = 30 * plan.Paper;
+        return new Outline(
+            new XYZ(Math.Min(start.X, end.X) - margin, Math.Min(start.Y, end.Y) - margin, start.Z - tolerance),
+            new XYZ(Math.Max(start.X, end.X) + margin, Math.Max(start.Y, end.Y) + margin, start.Z + tolerance));
+    }
+
+    // Linked plans often show the bath or basin as a flat symbol at floor
+    // level, below the cut plane. Consult those outlines only for crowded rows.
+    private static PlanLayout Symbols(PlanContext plan, XYZ a, XYZ b)
+    {
+        var result = new PlanLayout(plan.Paper);
+        using var filter = new ElementMulticategoryFilter(new[] { BuiltInCategory.OST_MechanicalEquipment,
+            BuiltInCategory.OST_PlumbingFixtures, BuiltInCategory.OST_RoomSeparationLines });
+        if (plan.View.GenLevel is not { } level) return result;
+        double z = level.ProjectElevation;
+        foreach (var link in plan.Links)
+        {
+            if (link.GetLinkDocument() is not { } doc) continue;
+            var transform = link.GetTotalTransform();
+            using var area = LinkedArea(plan, transform, a, b, z, 0.1);
+            using var nearby = new BoundingBoxIntersectsFilter(area);
+            foreach (var symbol in new FilteredElementCollector(doc).WherePasses(filter).WherePasses(nearby)
+                .WhereElementIsNotElementType())
+            {
+                if (symbol is CurveElement { GeometryCurve: Line line })
+                {
+                    var p = plan.Project(transform.OfPoint(line.GetEndPoint(0)));
+                    var q = plan.Project(transform.OfPoint(line.GetEndPoint(1)));
+                    // Leave room for the line and nearby tick marks.
+                    if (Math.Abs(p.X - q.X) < plan.Paper || Math.Abs(p.Y - q.Y) < plan.Paper)
+                        result.Obstacle(PlanBox.Span(p, q).Expand(2.6 * plan.Paper));
+                    else result.Boundary(p, q);
+                }
+                else if (symbol.get_BoundingBox(null) is { } bounds)
+                {
+                    // Keep the centre of a large fixture available. The outer
+                    // rim may be a double line in plan.
+                    var lo = bounds.Min;
+                    var hi = bounds.Max;
+                    var inset = Math.Min(0.4 * plan.Paper, Math.Min(hi.X - lo.X, hi.Y - lo.Y) / 2);
+                    foreach (double gap in new[] { 0.0, inset })
+                    {
+                        PlanPoint Corner(double x, double y) => plan.Project(transform.OfPoint(new XYZ(x, y, lo.Z)));
+                        var p = Corner(lo.X + gap, lo.Y + gap);
+                        var q = Corner(hi.X - gap, lo.Y + gap);
+                        var r = Corner(hi.X - gap, hi.Y - gap);
+                        var t = Corner(lo.X + gap, hi.Y - gap);
+                        result.Boundary(p, q);
+                        result.Boundary(q, r);
+                        result.Boundary(r, t);
+                        result.Boundary(t, p);
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
     private static void ReserveWalls(PlanContext plan, PlanLayout model, XYZ a, XYZ b)
     {
         foreach (var wall in plan.Walls)
@@ -150,13 +236,7 @@ internal static class PipeDimensionText
         {
             if (link.GetLinkDocument() is not { } doc) continue;
             var transform = link.GetTotalTransform();
-            var inverse = transform.Inverse;
-            var start = inverse.OfPoint(new XYZ(a.X, a.Y, cut));
-            var end = inverse.OfPoint(new XYZ(b.X, b.Y, cut));
-            double margin = 30 * plan.Paper;
-            using var area = new Outline(
-                new XYZ(Math.Min(start.X, end.X) - margin, Math.Min(start.Y, end.Y) - margin, start.Z - 0.01),
-                new XYZ(Math.Max(start.X, end.X) + margin, Math.Max(start.Y, end.Y) + margin, start.Z + 0.01));
+            using var area = LinkedArea(plan, transform, a, b, cut, 0.01);
             using var nearby = new BoundingBoxIntersectsFilter(area);
             foreach (Wall wall in new FilteredElementCollector(doc).OfClass(typeof(Wall)).WherePasses(nearby))
             {

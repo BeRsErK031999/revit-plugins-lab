@@ -115,4 +115,64 @@ public sealed class PipeDimensionTests
         }
     }
 
+    [Fact]
+    public void DenseRowCanClearTheWallWithoutDroppingLabels()
+    {
+        PipeLabel[] labels = [new(0, 1, 4), new(1, 1, 4), new(2, 1, 4)];
+        var wall = new PlanBox(-30, -8, 30, 8);
+        var points = PipeLabelLayout.Arrange(labels, 3.6, 1, _ => true, _ => true,
+            offWall: box => !wall.Intersects(box));
+        Assert.NotNull(points);
+        Assert.Equal(labels.Length, points.Length);
+        Assert.All(points, p => Assert.True(p.Y >= wall.Top || p.Y + 3.6 <= wall.Bottom));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public void AdjacentNumberForcesLeadersToTheOtherSide(int side)
+    {
+        PipeLabel[] labels = [new(0, 1, 5), new(1, 1, 5)];
+        var strip = new PlanBox(-30, -0.05, 30, 3.61);
+        bool Clear(PlanBox box) => !strip.Intersects(box);
+        var points = PipeLabelLayout.Arrange(labels, 3.6, side, Clear, _ => true,
+            offWall: _ => true, clearRow: (_, end) => end.Y * side < 0);
+        Assert.NotNull(points);
+        Assert.All(points, p => Assert.True(p.Y * side < 0));
+    }
+
+    [Fact]
+    public void FailedRefinementPreservesTheUsableRowAndCannotBypassAnOccupiedArea()
+    {
+        PipeLabel[] labels = [new(0, 1, 4), new(1, 1, 4)];
+        var original = PipeLabelLayout.Arrange(labels, 3.6, 1, _ => true, _ => false);
+        Assert.NotNull(original);
+        var next = PipeLabelLayout.Arrange(labels, 3.6, 1, _ => true, _ => true, offWall: _ => false);
+        Assert.Equal(original, next);
+        Assert.Null(PipeLabelLayout.Arrange(labels, 3.6, 1, _ => false, _ => true, offWall: _ => true));
+    }
+
+    [Fact]
+    public void CrowdedShelvesCanClearASymbolWithoutMovingBackAcrossTheWall()
+    {
+        PipeLabel[] labels = [new(0, 1, 4), new(1, 1, 4)];
+        var wall = new PlanBox(-30, -5, 30, 5);
+        PlanPoint[] Arrange(Func<PlanBox, bool>? avoid)
+        {
+            var result = PipeLabelLayout.Arrange(labels, 3.6, 1, _ => true, _ => true,
+                offWall: box => !wall.Intersects(box), clearRow: (_, end) => end.Y < 0, offSymbol: avoid);
+            Assert.NotNull(result);
+            return result;
+        }
+
+        var original = Arrange(null);
+        var rim = PlanBox.Around(original[0].Shift(0, 1.8), 0.1, 0.1);
+        var moved = Arrange(box => !rim.Intersects(box));
+        Assert.NotEqual(original[0], moved[0]);
+        Assert.Equal(original[1], moved[1]);
+        var bounds = PlanBox.Around(moved[0].Shift(0, 1.8), 4, 3.6);
+        Assert.False(wall.Intersects(bounds));
+        Assert.False(rim.Intersects(bounds));
+        Assert.Equal(original, Arrange(_ => false));
+    }
 }

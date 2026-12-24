@@ -47,10 +47,49 @@ internal static class PipeLabelLayout
     public static PlanPoint[]? Arrange(IReadOnlyList<PipeLabel> labels, double height, int side,
         Func<PlanBox, bool> clear, Func<PlanBox, bool> preferred,
         Func<PlanPoint, PlanPoint, double>? obstruction = null,
-        Func<PlanPoint, PlanPoint, bool>? route = null)
+        Func<PlanPoint, PlanPoint, bool>? route = null, Func<PlanBox, bool>? offWall = null,
+        Func<PlanPoint, PlanPoint, bool>? clearRow = null, Func<PlanBox, bool>? offPipe = null,
+        Func<PlanBox, bool>? offSymbol = null)
     {
         if (labels.Count == 0) return [];
-        double step = height + 0.65;
+        var regular = Solve(false);
+        // Retry crowded rows, not every isolated label near a wall. A new fan
+        // also consumes space needed by the next dimension in the same view.
+        bool NeedsRoom(Slot[] slots)
+        {
+            if (clearRow != null && slots.Any(s => s.Leader && !clearRow(s.Start, s.Elbow))) return true;
+            if (offWall == null) return false;
+            int blocked = slots.Count(s => !offWall(s.Bounds));
+            // A two-segment chain has just one inner tick. For longer chains
+            // keep existing inline numbers in place if there is room for them.
+            return blocked > 0 && (slots.Length == 2 || labels.All(l => l.Span < l.Width));
+        }
+        if (labels.Count > 1 && offWall != null && (regular == null || NeedsRoom(regular)))
+        {
+            // A compact row should not turn into a fan reaching across the room.
+            double limit = regular == null ? double.MaxValue : Math.Max(5 * height, Reach(regular) + height);
+            Slot[]? Retry(Func<PlanBox, bool>? guard)
+            {
+                var other = Solve(true, guard);
+                return other != null && Reach(other) <= limit ? other : null;
+            }
+            regular = (offPipe == null ? null : Retry(offPipe)) ?? Retry(null) ?? regular;
+        }
+        return regular?.Select(s => s.Anchor).ToArray();
+
+        static double Reach(Slot[] slots) => slots.Max(s => Math.Max(Math.Abs(s.Anchor.Y), Math.Abs(s.Start.X - s.Anchor.X)));
+
+        Slot[]? Solve(bool compact, Func<PlanBox, bool>? extra = null) => Layout(labels, height, side,
+            box => clear(box) && (extra == null || extra(box)), preferred,
+            obstruction, route, offWall, clearRow, compact, offSymbol);
+    }
+
+    private static Slot[]? Layout(IReadOnlyList<PipeLabel> labels, double height, int side,
+        Func<PlanBox, bool> clear, Func<PlanBox, bool> preferred,
+        Func<PlanPoint, PlanPoint, double>? obstruction, Func<PlanPoint, PlanPoint, bool>? route,
+        Func<PlanBox, bool>? offWall, Func<PlanPoint, PlanPoint, bool>? clearRow, bool compact, Func<PlanBox, bool>? offSymbol)
+    {
+        double step = height + (compact ? 0.28 : 0.65);
         double first = labels[0].Center - labels[0].Span / 2;
         double last = labels.Last().Center + labels.Last().Span / 2;
         var chosen = new Slot?[labels.Count];
@@ -60,15 +99,19 @@ internal static class PipeLabelLayout
         {
             if (cache.TryGetValue((i, p), out var prior)) return prior;
             var l = labels[i];
-            var box = new PlanBox(p.X - l.Width / 2, p.Y, p.X + l.Width / 2, p.Y + height).Expand(0.28);
+            var box = new PlanBox(p.X - l.Width / 2, p.Y, p.X + l.Width / 2, p.Y + height);
+            // On a second pass use the full text width without the optional margin.
+            // Keep space below the number for Revit’s horizontal shelf.
+            if (!compact) box = box.Expand(0.28);
             var elbow = p.Shift(Math.Sign(l.Center - p.X) * l.Width * 0.46, 0);
             var start = new PlanPoint(l.Center, 0);
-            if (!clear(box) || !fixedLayout.Free(box) || p.Y != 0 &&
-                (!fixedLayout.LeaderFits(start, elbow) || route != null && !route(start, elbow)))
+            if ((compact && offWall != null && !offWall(box)) || !clear(box) || !fixedLayout.Free(box) || p.Y != 0 &&
+                (!fixedLayout.LeaderFits(start, elbow) || route != null && !route(start, elbow) ||
+                    compact && clearRow != null && !clearRow(start, elbow)))
                 return cache[(i, p)] = null;
-            double cost = preferred(box) ? 0 : 5;
+            double cost = (compact || offWall == null || offWall(box)) && preferred(box) ? 0 : 5;
             if (p.Y != 0 && obstruction != null) cost += obstruction(start, elbow);
-            return cache[(i, p)] = new Slot(p, box, start, elbow, cost);
+            return cache[(i, p)] = new Slot(p, compact ? box with { Bottom = p.Y - 0.15 } : box, start, elbow, cost);
         }
 
         // Keep long, legible segments inline. Revit can suppress the leader
@@ -163,7 +206,7 @@ internal static class PipeLabelLayout
                 best = score;
                 pair = left.Parts.Concat(right.Parts).ToArray();
             }
-            if (pair == null || n < 9 && (best >= 18 || best > 4 * n)) continue;
+            if (pair == null || (compact || n < 9) && (best >= 18 || best > 4 * n)) continue;
             for (int i = from; i <= to; i++)
             {
                 chosen[i] = pair[i - from];
@@ -176,13 +219,14 @@ internal static class PipeLabelLayout
         // together. Reconsider earlier choices rather than crossing a neighbour.
         var missing = Enumerable.Range(0, labels.Count).Where(i => !chosen[i].HasValue)
             .OrderBy(i => Math.Min(i, labels.Count - 1 - i)).ToArray();
-        bool refine = false;
+        bool refine = compact;
+        int rowLimit = compact ? 19 : 13;
         var choices = new Dictionary<int, Slot[]>();
         Slot[] Candidates(int i)
         {
             if (choices.TryGetValue(i, out var saved)) return saved;
             var l = labels[i];
-            double reach = l.Width / 2 + 0.5;
+            double reach = l.Width / 2 + (compact ? 0.35 : 0.5);
             var options = new List<Slot>();
             void Try(double x, double y, double cost)
             {
@@ -203,13 +247,13 @@ internal static class PipeLabelLayout
                 if (i == 0) Try(first - reach - extra, 0, extra * 0.3);
                 if (i == labels.Count - 1) Try(last + reach + extra, 0, extra * 0.3);
             }
-            for (int row = 1; row <= (refine ? 13 : 12); row++)
+            for (int row = 1; row <= (refine ? rowLimit : 12); row++)
             foreach (int dir in new[] { side, -side })
-            for (double gap = 0; gap <= (refine ? 12 : 17); gap += refine ? 0.5 : 1)
+            for (double gap = 0; gap <= (refine ? 12 : 17); gap += compact && gap < 4 ? 0.25 : refine ? 0.5 : 1)
             {
                 double distance = refine ? (row + 1) * step / 4 : (row + 1) * step / 2;
                 double cost = distance * 0.46 + gap * 0.63 + (dir == side ? 0 : 1.4);
-                double y = dir * (distance + (dir < 0 ? 0.65 : 0));
+                double y = dir * (distance + (dir < 0 && !compact ? 0.65 : 0));
                 double dx = Math.Max(reach, l.Span / 2 + 0.65) + gap;
                 cost += Math.Max(0, l.Span - l.Width) * 0.21;
                 Try(l.Center - dx, y, cost);
@@ -218,7 +262,8 @@ internal static class PipeLabelLayout
             return choices[i] = options.OrderBy(s => s.Cost).ToArray();
         }
 
-        int budget = 1000;
+        // Keep the cost of the optional second pass bounded in crowded views.
+        int budget = compact ? 40 : 1000;
         bool strict = true;
         bool Place(int k)
         {
@@ -240,7 +285,15 @@ internal static class PipeLabelLayout
             }
             (missing[k], missing[next]) = (missing[next], missing[k]);
             int index = missing[k];
-            foreach (var slot in Candidates(index))
+            IEnumerable<Slot> slots = Candidates(index);
+            // Prefer a column of shelves with a consistent pitch.
+            if (compact && k > 0)
+            {
+                var anchors = missing.Take(k).Select(j => chosen[j]!.Value.Anchor).ToArray();
+                slots = slots.Where(s => !strict || s.Cost < 50).OrderBy(s => s.Cost -
+                    (anchors.Any(p => Math.Abs(s.Anchor.X - p.X) < 0.6 && Math.Abs(Math.Abs(s.Anchor.Y - p.Y) - step) < 0.2) ? 3 : 0));
+            }
+            foreach (var slot in slots)
             {
                 if (budget <= 0 || strict && slot.Cost >= 50) break;
                 if (!slot.Fits(layout)) continue;
@@ -252,6 +305,13 @@ internal static class PipeLabelLayout
         }
         if (!Place(0))
         {
+            if (compact)
+            {
+                strict = false;
+                budget = 40;
+                if (!Place(0)) return null;
+                return Finish();
+            }
             // Try shorter leaders with intermediate shelves before allowing a path
             // through an existing annotation's bounding rectangle.
             refine = true;
@@ -270,6 +330,51 @@ internal static class PipeLabelLayout
                 }
             }
         }
-        return chosen.Select(s => s!.Value.Anchor).ToArray();
+        return Finish();
+
+        Slot[] Finish()
+        {
+            var slots = chosen.Select(s => s!.Value).ToArray();
+            if (!compact || offSymbol == null) return slots;
+            // Keep each shelf on its side of the tick. Small local moves are
+            // enough to clear many symbols without disturbing the rest of the fan.
+            foreach (int i in Enumerable.Range(0, slots.Length).OrderBy(i => Math.Abs(slots[i].Anchor.Y)))
+            {
+                var old = slots[i];
+                if (!old.Leader || offSymbol(old.Bounds)) continue;
+                fixedLayout = new PlanLayout(1);
+                cache.Clear();
+                for (int j = 0; j < slots.Length; j++)
+                    if (i != j) slots[j].Reserve(fixedLayout);
+                var label = labels[i];
+                double minOffset = Math.Max(label.Width * 0.46, (label.Span - label.Width) / 2 + 0.15);
+                foreach (var p in Nearby(old.Anchor))
+                {
+                    if (Math.Sign(p.X - old.Start.X) != Math.Sign(old.Anchor.X - old.Start.X) ||
+                        Math.Sign(p.Y) != Math.Sign(old.Anchor.Y) ||
+                        Math.Abs(p.X - old.Start.X) < minOffset ||
+                        Inspect(i, p) is not { } moved || !offSymbol(moved.Bounds)) continue;
+                    var check = new PlanLayout(1);
+                    moved.Reserve(check);
+                    if (slots.Where((_, j) => j != i).All(s => s.Fits(check)))
+                    {
+                        slots[i] = moved;
+                        break;
+                    }
+                }
+            }
+            return slots;
+        }
+
+        IEnumerable<PlanPoint> Nearby(PlanPoint p)
+        {
+            for (double d = 0.25; d <= 1.5 * step; d += 0.25)
+            {
+                yield return p.Shift(d, 0);
+                yield return p.Shift(-d, 0);
+                yield return p.Shift(0, d);
+                yield return p.Shift(0, -d);
+            }
+        }
     }
 }
