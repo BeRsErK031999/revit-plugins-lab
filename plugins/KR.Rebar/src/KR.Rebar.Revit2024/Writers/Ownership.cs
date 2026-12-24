@@ -184,8 +184,9 @@ namespace KR.Rebar.Revit2024
                         string state = tag.Get<string>("State");
                         if (string.IsNullOrEmpty(path) || ids.ContainsKey(path) || state != BarState(bar, types, shapes))
                             return Blocked(bar, "Стержень изменён или продублирован. Проверьте ручные правки до обновления.");
-                        ids.Add(path, bar.UniqueId);
-                        records.Add(Entry(path, bar.UniqueId, state));
+                        string uid = bar.UniqueId;
+                        ids.Add(path, uid);
+                        records.Add(Entry(path, uid, state));
                     }
                 }
                 string fingerprint = Digest(records);
