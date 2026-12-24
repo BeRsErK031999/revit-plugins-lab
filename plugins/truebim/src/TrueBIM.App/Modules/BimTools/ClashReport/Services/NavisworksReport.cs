@@ -247,17 +247,12 @@ public sealed class NavisworksReport
         double.TryParse(Field(point, axis).Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double v)
         && !double.IsNaN(v) && !double.IsInfinity(v) ? v : null;
 
-    private static ClashStatus ReadStatus(XElement result)
-    {
-        ClashStatus status = ClashStatuses.Parse(Field(result, "status", "resultstatus"));
-        return status == ClashStatus.Approved && Field(result, "resultstatus") == ClashStatuses.RussianName(ClashStatus.Ignored)
-            ? ClashStatus.Ignored : status;
-    }
+    private static ClashStatus ReadStatus(XElement result) =>
+        ClashStatuses.Parse(Field(result, "status", "resultstatus"));
 
     private static void WriteStatus(XElement result, ClashStatus previous, ClashStatus next)
     {
-        // Navisworks has five machine-readable states. An accepted false positive is an approved result.
-        string Bucket(ClashStatus state) => ClashStatuses.ToDisplayName(state == ClashStatus.Ignored ? ClashStatus.Approved : state).ToLowerInvariant();
+        string Bucket(ClashStatus state) => ClashStatuses.ToDisplayName(state).ToLowerInvariant();
         string from = Bucket(previous), to = Bucket(next);
         result.SetAttributeValue("status", to);
         XElement? display = Child(result, "resultstatus");
