@@ -96,17 +96,19 @@ internal sealed partial class PlanDimensions
                         var axis = edge - side * gap * 0.75;
                         var extended = row.ToList();
                         var toFacade = sections.ToList();
-                        ExtendShaftSection(walls, front, end, side, sign, axis, extended, toFacade);
+                        ExtendShaftSection(walls, front, end, side, sign, extended, toFacade);
                         var label = $"Габарит шахты от КР · стена {front.Wall.Id}";
-                        if (extended.Count > row.Count && toFacade.Count > 0 &&
-                            TrySection(extended, !front.Horizontal, axis, label, toFacade)) continue;
                         // Keep a short section near the cap. A long extension
                         // from the far end of the bank cuts across the shelves
                         // of openings in the opposite return.
                         var limit = 0.8 * span;
                         sections.RemoveAll(x => Math.Abs(x - edge) > limit);
-                        if (sections.Count == 0 ||
-                            !Create(row, !front.Horizontal, axis, label, axis, sections: sections, fixedSection: true)) continue;
+                        var full = extended.Count > row.Count && toFacade.Count > 0 &&
+                            TrySection(extended, !front.Horizontal, axis, label, toFacade);
+                        if (!full && (sections.Count == 0 ||
+                            !Create(row, !front.Horizontal, axis, label, axis, sections: sections, fixedSection: true))) continue;
+                        // The long section measures depth only. Its end wall
+                        // still needs the transverse thickness at the jamb.
                         var far = sign > 0 ? back : front;
                         shaftCaps.Add(() => ShaftCap(walls, end, cap, far, side, sign));
                     }
@@ -133,8 +135,13 @@ internal sealed partial class PlanDimensions
             var low = RunEnd(end, -sign);
             var positions = Enumerable.Range(1, 39).Select(i => low + sign * i * (end.Max - end.Min) / 40)
                 .Where(x => OnFace(left, x) && OnFace(inside, x)).ToList();
-            if (positions.Count > 0 && TrySection([left.Station, inside.Station], cap.Horizontal,
-                positions[0], $"Толщина торца шахты · стена {end.Wall.Id}", positions)) measuredWalls.Add(end.Wall.Id);
+            var pair = new[] { left.Station, inside.Station };
+            var title = $"Толщина торца шахты · стена {end.Wall.Id}";
+            var edge = RunEnd(end, sign);
+            if (positions.Count > 0 && TrySection(pair, cap.Horizontal, positions[0], title, positions) ||
+                withOpenings.Contains(end.Wall.Id) && OnFace(left, edge) && OnFace(inside, edge) &&
+                Create(pair, cap.Horizontal, edge + sign * 6 * plan.Paper, title, edge, keepSide: true))
+                measuredWalls.Add(end.Wall.Id);
         }
         var right = OuterFace(jamb, -side);
         var stop = OuterFace(back, sign).Station.Value;
@@ -157,26 +164,35 @@ internal sealed partial class PlanDimensions
         TrySection([left.Station, right.Station], cap.Horizontal, axis, label, sections);
     }
 
-    // If the end wall reaches a solid facade infill, include the
-    // projection at the other end of the bank.
-    private void ExtendShaftSection(List<Run> walls, Run front, Run end, int side, int sign, double axis,
+    // Continue the bank to a solid facade infill when the
+    // projecting compartment has a single identifiable end plate.
+    private void ExtendShaftSection(List<Run> walls, Run front, Run end, int side, int sign,
         List<Station> row, List<double> sections)
     {
-        var infill = walls.Where(r => r.Horizontal == front.Horizontal && perimeterWalls.Contains(r.Wall.Id) &&
-                Coincident(OuterFace(r, -sign).Station.Value, RunEnd(end, sign)) &&
-                (RunEnd(end, sign) - row.Last().Value) * sign > Tolerance)
-            .Select(r => OuterFace(r, -sign)).FirstOrDefault(f => OnFace(f, axis));
-        if (infill == null) return;
         var opposite = RunEnd(front, -side);
-        var tip = walls.Where(r => r.Horizontal == front.Horizontal && r.Wall.Width < front.Wall.Width &&
-                Coincident(RunEnd(r, -side), opposite) && r.Max - r.Min < FacadeDepth)
-            .Select(r => OuterFace(r, sign).Station)
-            .Where(s => (s.Value - row.Last().Value) * sign > Tolerance &&
-                (infill.Station.Value - s.Value) * sign > Tolerance)
-            .OrderByDescending(s => s.Value * sign).FirstOrDefault();
-        if (tip != null) row.Add(tip);
+        var capValue = row.Last().Value;
+        // A thin end plate may terminate a few millimetres short of
+        // the adjacent wall axis. Test its physical end face instead.
+        var plates = walls.Where(r => r.Horizontal == front.Horizontal && r.Wall.Width < front.Wall.Width &&
+            r.Max - r.Min < FacadeDepth && (r.Axis - capValue) * sign > Tolerance &&
+            (r.Axis - capValue) * sign < FacadeDepth && byWall[r.Wall.Id].Any(f =>
+                f.Horizontal == front.Horizontal && Coincident(f.Station.Value, opposite) && OnFace(f, r.Axis)))
+            .Select(r => OuterFace(r, sign).Station).ToList();
+        if (plates.Count != 1) return;
+        var tip = plates[0];
+        var limit = RunEnd(end, sign);
+        if ((limit - tip.Value) * sign <= Tolerance) return;
+        // A window bay can contain more than one coplanar wall. Start
+        // with the panel over the bearing end, not the adjacent spandrel.
+        var edge = RunEnd(front, side);
+        var infill = walls.Where(r => r.Horizontal == front.Horizontal && perimeterWalls.Contains(r.Wall.Id) &&
+                Coincident(OuterFace(r, -sign).Station.Value, limit))
+            .OrderBy(r => Math.Max(0, Math.Max(r.Min - edge, edge - r.Max)))
+            .Select(r => OuterFace(r, -sign)).FirstOrDefault(f => sections.Any(x => OnFace(f, x)));
+        if (infill == null) return;
+        sections.RemoveAll(x => !OnFace(infill, x) || Math.Abs(x - edge) > 0.8 * (front.Max - front.Min));
+        row.Add(tip);
         row.Add(infill.Station);
-        sections.RemoveAll(x => !OnFace(infill, x));
     }
 
     // Follow the exposed face of a sheet beside the shaft, picking
@@ -250,6 +266,11 @@ internal sealed partial class PlanDimensions
                 var count = Math.Min(160, Math.Max(40, (int)Math.Ceiling(length / (0.25 * plan.Paper))));
                 var span = Enumerable.Range(1, count - 1).Select(i => start + length * i / count)
                     .Where(Clear).Concat(sections).Distinct().ToList();
+                if (row.Count > recess.Count && TrySection(row, !sheet.Horizontal, axis, label, span))
+                {
+                    foreach (var r in aligned) measuredWalls.Add(r.Wall.Id);
+                    continue;
+                }
                 if (!TrySection(recess.Skip(1), !sheet.Horizontal, axis,
                     $"Перегородки до фасада · стена {near.Wall.Id}", span) &&
                     !Create(recess.Skip(1).Take(4), !sheet.Horizontal, axis,

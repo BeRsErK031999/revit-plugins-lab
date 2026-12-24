@@ -1214,6 +1214,36 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
             if (fixedSection && through && witnessCount == 0 && widths.Count >= 3 &&
                 (SecondRow(row + side * 6.5 * paper, true) ||
                  SecondRow(-row - side * 6.5 * paper, true))) continue;
+            // A recess can leave a narrow strip at the outside tick of a
+            // long section. The text extends to one side of its anchor.
+            // On that side even a small shift can clear the end of the wall.
+            if (fixedSection && through && witnessCount == 0 && widths.Count >= 5)
+            {
+                bool BesideSection()
+                {
+                    if (i == 0 && to - from < width)
+                        for (int step = 1; step <= 8; step++)
+                            for (int k = 0; k <= 9; k++)
+                                if (Place(centre - k * paper / 2, side * step * paper / 2, false, 0.18))
+                                    return true;
+                    // Search in half-millimetre increments only after the
+                    // normal rows have failed. Respect other labels, leaders,
+                    // grids and the space reserved for an opening.
+                    for (int step = 0; step < 15; step++)
+                    foreach (var direction in new[] { side, -side })
+                    {
+                        var offset = direction * (height + (0.4 + step * 0.5) * paper);
+                        for (int k = 0; k <= 18; k++)
+                        {
+                            var delta = k * paper / 2;
+                            if (Place(centre - delta, offset, true) ||
+                                k > 0 && Place(centre + delta, offset, true)) return true;
+                        }
+                    }
+                    return false;
+                }
+                if (BesideSection()) continue;
+            }
             // A short return can share a witness with the next dimension.
             // Centre its leader between the ticks, keeping the whole text
             // clear of the grid and both neighbouring labels.

@@ -92,6 +92,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             InteriorSections(shafts: true);
             TiePenetrations(shaftRows: false);
             InteriorSections(shafts: false);
+            RecessSections();
             ShaftReturns(shortFolds: true);
             if (corridorEnds.Count > 0)
             {
