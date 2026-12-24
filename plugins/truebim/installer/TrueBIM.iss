@@ -1,5 +1,5 @@
 #define AppName "TrueBIM"
-#define AppVersion "0.2.118"
+#define AppVersion "0.2.120"
 #define Publisher "TrueBIM"
 
 #ifndef ExcludeRevit2019
@@ -27,8 +27,8 @@
   #endif
 #endif
 #ifndef ExcludeRevit2022
-  #if !FileExists("..\..\..\dist\revit\2022\Modules\KR.Rebar\KR.Rebar.Revit2022.dll") || !FileExists("..\..\..\dist\revit\2022\Modules\KR.Rebar\KR.Rebar.Pdf.exe")
-    #error Missing KR.Rebar for Revit 2022. Run build-installer.ps1 first.
+  #if !FileExists("..\..\..\dist\revit\2022\Modules\Structures\TrueBIM.Structures.Revit2022.dll") || !FileExists("..\..\..\dist\revit\2022\Modules\Structures\TrueBIM.Structures.Pdf.exe")
+    #error Missing Structures for Revit 2022. Run build-installer.ps1 first.
   #endif
   #if !FileExists("..\..\..\dist\revit\2022\TrueBIM.App.dll")
     #error Missing dist\revit\2022\TrueBIM.App.dll. Run build-installer.ps1 first.
@@ -46,8 +46,8 @@
   #endif
 #endif
 #ifndef ExcludeRevit2024
-  #if !FileExists("..\..\..\dist\revit\2024\Modules\KR.Rebar\KR.Rebar.Revit2024.dll") || !FileExists("..\..\..\dist\revit\2024\Modules\KR.Rebar\KR.Rebar.Pdf.exe")
-    #error Missing KR.Rebar for Revit 2024. Run build-installer.ps1 first.
+  #if !FileExists("..\..\..\dist\revit\2024\Modules\Structures\TrueBIM.Structures.Revit2024.dll") || !FileExists("..\..\..\dist\revit\2024\Modules\Structures\TrueBIM.Structures.Pdf.exe")
+    #error Missing Structures for Revit 2024. Run build-installer.ps1 first.
   #endif
   #if !FileExists("..\..\..\dist\revit\2024\TrueBIM.App.dll")
     #error Missing dist\revit\2024\TrueBIM.App.dll. Run build-installer.ps1 first.
@@ -126,13 +126,13 @@ Name: "revit2020"; Description: "Revit 2020"; Types: full
 Name: "revit2021"; Description: "Revit 2021"; Types: full
 #endif
 #ifndef ExcludeRevit2022
-Name: "revit2022"; Description: "Revit 2022 (включая KR.Rebar)"; Types: full
+Name: "revit2022"; Description: "Revit 2022"; Types: full
 #endif
 #ifndef ExcludeRevit2023
 Name: "revit2023"; Description: "Revit 2023"; Types: full
 #endif
 #ifndef ExcludeRevit2024
-Name: "revit2024"; Description: "Revit 2024 (включая KR.Rebar)"; Types: full
+Name: "revit2024"; Description: "Revit 2024"; Types: full
 #endif
 #ifndef ExcludeRevit2025
 Name: "revit2025"; Description: "Revit 2025"; Types: full
@@ -423,8 +423,6 @@ begin
   end;
 end;
 
-#include "KrRebar.iss"
-
 procedure SaveManifest(Year: String);
 var
   AddinDir: String;
@@ -440,13 +438,9 @@ begin
   ManifestPath := AddinDir + '\TrueBIM.addin';
   ForceDirectories(AddinDir);
 
-  if (Year = '2022') or (Year = '2024') then
-  begin
-    SaveKrRebarManifest(Year, ExpandConstant('{app}\') + Year, AddinDir,
-      ExpandConstant('{commonappdata}\Autodesk\Revit\Addins\') + Year);
-    exit;
-  end;
-
+  StringChangeEx(AssemblyPath, '&', '&amp;', True);
+  StringChangeEx(AssemblyPath, '<', '&lt;', True);
+  StringChangeEx(AssemblyPath, '>', '&gt;', True);
   SetArrayLength(ManifestLines, 11);
   ManifestLines[0] := '<?xml version="1.0" encoding="utf-8" standalone="no"?>';
   ManifestLines[1] := '<RevitAddIns>';

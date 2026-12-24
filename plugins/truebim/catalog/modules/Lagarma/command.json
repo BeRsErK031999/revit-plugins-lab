@@ -1,0 +1,11 @@
+{
+  "id": "Lagarma",
+  "text": "ЛАГАРМА · Нарезать трубы",
+  "icon": "RebarSplit",
+  "module": "Lagarma",
+  "command": "LagarmaCommand",
+  "guid": "7B4A4580-E501-4859-A119-BDBA636E13E3",
+  "revitYears": [
+    "2021"
+  ]
+}

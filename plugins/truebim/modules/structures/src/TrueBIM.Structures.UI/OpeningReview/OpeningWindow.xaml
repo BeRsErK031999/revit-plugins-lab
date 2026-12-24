@@ -1,0 +1,175 @@
+<Window x:Class="TrueBIM.Structures.UI.OpeningReview.OpeningWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="clr-namespace:TrueBIM.Structures.UI" xmlns:review="clr-namespace:TrueBIM.Structures.UI.OpeningReview"
+    Title="TrueBIM · КР · Обрамление отверстий" Width="1150" Height="775" MinWidth="916" MinHeight="554"
+    FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13" Foreground="#182433" Background="#F5F7FA"
+    WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Language="ru-RU"
+    UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <Window.Resources>
+    <ResourceDictionary Source="/TrueBIM.Structures.UI;component/Controls.xaml"/>
+  </Window.Resources>
+  <Border Background="#F5F7FA" Padding="16,12,16,14">
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <DockPanel Margin="0,0,0,12">
+      <Border Width="44" Height="44" CornerRadius="12" Background="{StaticResource BlueWash}" Margin="0,0,12,0">
+        <Canvas Width="28" Height="28">
+          <Path Stroke="{StaticResource Primary}" StrokeThickness="1.8" StrokeLineJoin="Round"
+                Data="M3 5H25 M3 9H25 M3 19H25 M3 23H25 M5 3V25 M9 3V25 M19 3V25 M23 3V25"/>
+          <Rectangle Canvas.Top="11" Canvas.Left="11" Width="6" Height="6" Fill="{StaticResource FrameInk}"/>
+        </Canvas>
+      </Border>
+      <Border DockPanel.Dock="Right" VerticalAlignment="Center" CornerRadius="6" Background="{StaticResource BlueWash}" Padding="12,7" Margin="12,0,0,0">
+        <DockPanel>
+          <ui:HelpMark DockPanel.Dock="Right" Title="Как объединяются отверстия"
+             Text="При просвете меньше 150 мм отверстия объединяются, в том числе цепочкой. Стержни нужны, если хотя бы один габарит группы больше 300 мм. Каркас в узком перешейке проверяется и у меньших групп."/>
+          <TextBlock Name="Counts" VerticalAlignment="Center" Foreground="{StaticResource Primary}" FontWeight="SemiBold"/>
+        </DockPanel>
+      </Border>
+      <StackPanel>
+        <TextBlock Text="Обрамление отверстий" FontSize="22" FontWeight="SemiBold"/>
+        <TextBlock Name="Subtitle" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}"/>
+      </StackPanel>
+    </DockPanel>
+    <Grid Grid.Row="1">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="416"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <Border Style="{StaticResource Card}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16,12,16,14">
+          <StackPanel Name="Fields">
+            <TextBlock Text="Привязки, мм" Style="{StaticResource Heading}"/>
+            <StackPanel Name="Distances">
+              <DockPanel Margin="0,8,0,0">
+                <TextBox Name="OffsetA" DockPanel.Dock="Right" Width="98" Text="50" AutomationProperties.Name="От грани до первой оси, мм"/>
+                <ui:HelpLabel Text="От грани до первой оси, a" Help="Расстояние от грани отверстия до оси ближайшего стержня обрамления. Учтите защитный слой и половину модельного диаметра."/>
+              </DockPanel>
+              <DockPanel Margin="0,6,0,0">
+                <TextBox Name="PitchB" DockPanel.Dock="Right" Width="98" Text="100" AutomationProperties.Name="Между осями, мм"/>
+                <ui:HelpLabel Text="Между осями, b" Help="Расстояние между двумя рядами на одной стороне отверстия. Между близкими отверстиями шаг может уменьшиться с одной стороны с сохранением a."/>
+              </DockPanel>
+            </StackPanel>
+            <DockPanel Margin="0,6,0,0">
+              <TextBox Name="Cover" DockPanel.Dock="Right" Width="98" Text="30" AutomationProperties.Name="Защитный слой, мм"/>
+              <ui:HelpLabel Text="Защитный слой" Help="От поверхности стержня до края плиты или отверстия в плане. Для верха и низа задайте расстояния до осей отдельно. У погонного каркаса свой боковой отступ."/>
+            </DockPanel>
+            <StackPanel Name="Anchors" Margin="0,14,0,0">
+              <TextBlock Text="Расчётные сопротивления, МПа" Style="{StaticResource Heading}"/>
+              <DockPanel Margin="0,8,0,0">
+                <TextBox Name="Steel" DockPanel.Dock="Right" Width="98" Text="435" AutomationProperties.Name="Rs арматуры, МПа"/>
+                <ui:HelpLabel Text="Арматура, Rs" Help="Сопротивление арматуры растяжению для вычисления длины анкеровки. Проверьте значение для принятого класса и условий проекта."/>
+              </DockPanel>
+              <DockPanel Margin="0,6,0,0">
+                <TextBox Name="Concrete" DockPanel.Dock="Right" Width="98" AutomationProperties.Name="Rbt бетона, МПа"/>
+                <ui:HelpLabel Text="Бетон, Rbt" Help="Сопротивление бетона растяжению с учётом условий работы. Для В40 подсказано 1,40 МПа. Проверьте по проекту до расчёта."/>
+              </DockPanel>
+            </StackPanel>
+            <StackPanel Name="LayerPanel" Margin="0,14,0,0">
+              <TextBlock Text="Стержни по слоям, мм" Style="{StaticResource Heading}"/>
+              <Grid Name="Layers" Margin="0,5,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="106"/><ColumnDefinition/><ColumnDefinition Width="1.2*"/>
+                  <ColumnDefinition Name="SourceColumn" Width="116"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <ui:HelpLabel Text="Слой" Help="Направление «буквы» параллельно указанной кромке. Направление «цифры» перпендикулярно ей в плоскости плиты."/>
+                <ui:HelpLabel Grid.Column="1" Text="Ø" Title="Диаметр обрамления" Help="Номинальный диаметр для подбора типа стержня данного слоя. Для общей П-скобы укажите одинаковые диаметры верха и низа."/>
+                <ui:HelpLabel Grid.Column="2" Text="До оси" Help="Расстояние от верхней поверхности плиты до оси верхнего стержня или от нижней поверхности до оси нижнего."/>
+                <ui:HelpLabel x:Name="SourceHeader" Grid.Column="3" Text="Из фона" Help="Заполняет диаметр и расстояние до оси из выбранного образца фоновой арматуры на плите. Влияет только на эту строку. Оба значения можно изменить."/>
+              </Grid>
+            </StackPanel>
+            <StackPanel Name="Piers" Margin="0,14,0,0">
+              <DockPanel HorizontalAlignment="Left">
+                <ui:HelpMark DockPanel.Dock="Right" Title="Погонный каркас" Text="Выберите погонный тип для новых каркасов в перешейках уже 150 мм. Высота и диаметры задаются семейством. Длина уточняется по бетону с боковым слоем 20 мм. Проверьте детали в результате."/>
+                <TextBlock Text="Каркасы в перешейках" Style="{StaticResource Heading}"/>
+              </DockPanel>
+              <ComboBox Name="FrameType" DisplayMemberPath="Name" SelectedValuePath="Key" IsTextSearchEnabled="True"
+                        TextSearch.TextPath="Name" AutomationProperties.Name="Тип погонного каркаса" Margin="0,8,0,0"
+                        ToolTip="{Binding SelectedItem.Name,RelativeSource={RelativeSource Self}}"/>
+              <TextBlock Name="NoFrame" Margin="0,5,0,0" Style="{StaticResource Caption}" Foreground="{StaticResource Caution}"
+                         TextWrapping="Wrap" Visibility="Collapsed" Text="Загрузите погонный каркас, например «(Сборка) Каркас • 201п», и повторите выбор плиты."/>
+            </StackPanel>
+            <TextBlock Name="Note" Margin="0,12,0,0" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+      <Border Style="{StaticResource Card}" Grid.Column="1" Margin="12,0,0,0">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource Line}" Padding="12,8">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                <Button Name="Smaller" Style="{StaticResource Square}" ToolTip="Уменьшить" AutomationProperties.Name="Уменьшить">
+                  <Path Style="{StaticResource Glyph}" Margin="0" Data="M3 9H15"/>
+                </Button>
+                <Button Name="Larger" Style="{StaticResource Square}" ToolTip="Увеличить" AutomationProperties.Name="Увеличить">
+                  <Path Style="{StaticResource Glyph}" Margin="0" Data="M3 9H15 M9 3V15"/>
+                </Button>
+                <Button Name="Fit" Content="Вписать" ToolTip="Вернуть исходный масштаб двойным щелчком по плану"/>
+              </StackPanel>
+              <WrapPanel VerticalAlignment="Center">
+                <CheckBox Name="ShowTop" Content="Верх" Background="{StaticResource TopInk}" IsChecked="True" Margin="0,0,12,0"/>
+                <CheckBox Name="ShowBottom" Content="Низ" Background="{StaticResource BottomInk}" IsChecked="True" Margin="0,0,12,0"/>
+                <CheckBox Name="ShowBends" Content="П-скобы" Background="{StaticResource FrameInk}" IsChecked="True" Margin="0,0,12,0"/>
+                <CheckBox Name="ShowFrames" Content="Каркасы" Background="#8040A7" IsChecked="True"/>
+                <ui:HelpMark Title="Видимость на плане" Text="Флажки меняют только отображение. Совпадающие проекции верха и низа можно проверить по отдельности. Колесо меняет масштаб, перетаскивание двигает план."/>
+              </WrapPanel>
+            </DockPanel>
+          </Border>
+          <review:OpeningCanvas x:Name="Plan" Grid.Row="1" Margin="1,0" AutomationProperties.Name="Обрамление на плане плиты"/>
+          <DockPanel Grid.Row="2" Margin="14,4,14,8">
+            <TextBlock DockPanel.Dock="Right" Name="Scale" Margin="8,0,0,0" Style="{StaticResource Caption}"/>
+            <TextBlock Name="Pick" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Style="{StaticResource Caption}"/>
+          </DockPanel>
+          <Border Grid.Row="3" Padding="14,9" Background="#F7F9FD" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}">
+            <UniformGrid Rows="1">
+              <StackPanel>
+                <TextBlock Text="Прямые" Style="{StaticResource Caption}"/>
+                <TextBlock Name="Straight" FontSize="19" FontWeight="SemiBold" Text="—"/>
+              </StackPanel>
+              <StackPanel>
+                <TextBlock Text="П-скобы" Style="{StaticResource Caption}"/>
+                <TextBlock Name="Bends" FontSize="19" FontWeight="SemiBold" Text="—"/>
+              </StackPanel>
+              <StackPanel>
+                <TextBlock Text="Каркасы" Style="{StaticResource Caption}"/>
+                <TextBlock Name="Frames" FontSize="19" FontWeight="SemiBold" Text="—"/>
+              </StackPanel>
+              <StackPanel>
+                <TextBlock Text="К замене" Style="{StaticResource Caption}"/>
+                <TextBlock Name="Replaced" FontSize="19" FontWeight="SemiBold" Text="—"/>
+              </StackPanel>
+            </UniformGrid>
+          </Border>
+          <StackPanel Name="Results" Grid.Row="4" Margin="14,6,14,9">
+            <ScrollViewer Name="SummaryScroll" MaxHeight="56" VerticalScrollBarVisibility="Auto">
+              <TextBlock Name="Summary" TextWrapping="Wrap"/>
+            </ScrollViewer>
+            <TextBox Name="Warnings" Style="{x:Null}" Background="Transparent" BorderThickness="0"
+                     IsReadOnly="True" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"
+                     Foreground="{StaticResource Caution}" AutomationProperties.Name="Замечания к раскладке"
+                     MaxHeight="86" Margin="0,4,0,0" Visibility="Collapsed"/>
+            <CheckBox Name="Confirm" Margin="0,3,0,0" Visibility="Collapsed" Content="Подтверждаю указанные изменения"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+    </Grid>
+    <Grid Grid.Row="2" Margin="0,12,0,0">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <Button Name="Calculate" Content="Проверить раскладку" Height="36" Padding="16,4" Style="{StaticResource PrimaryButton}"
+              ToolTip="Пробная запись в Revit с откатом. В совместной модели может потребоваться заимствование элементов."/>
+      <ScrollViewer Grid.Column="1" Margin="14,0,12,0" MaxHeight="54" VerticalAlignment="Center" VerticalScrollBarVisibility="Auto">
+        <TextBlock Name="Status" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
+      </ScrollViewer>
+      <StackPanel Grid.Column="2" Orientation="Horizontal">
+        <Button IsCancel="True" Height="36" Foreground="{StaticResource Ink}" Content="Отмена" Margin="0,0,8,0"/>
+        <Button Name="Write" Content="Записать в Revit" Height="36" MinWidth="144" Style="{StaticResource PrimaryButton}" IsEnabled="False"/>
+      </StackPanel>
+    </Grid>
+  </Grid>
+  </Border>
+</Window>
