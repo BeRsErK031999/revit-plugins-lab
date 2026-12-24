@@ -257,6 +257,11 @@ internal sealed partial class PlanDimensions
             var r = cut[i];
             if (l.Face.FaceNormal.DotProduct(axis) < 0.99999 || r.Face.FaceNormal.DotProduct(axis) > -0.99999) continue;
             withOpenings.Add(id);
+            // This jamb shares its short return with a shaft. Reserve the
+            // clear width on the room side before drawing the long section.
+            if (sillDoorSides.TryGetValue(id, out var roomSide) &&
+                Create([l.Station, r.Station], run.Horizontal, run.Axis + roomSide * offset,
+                    $"Ширина проёма у подоконника · стена {id}", run.Axis, keepSide: true)) continue;
             var ties = returns.Where(t => Math.Abs(t.Limit - l.Station.Value) <= Tolerance ||
                     Math.Abs(t.Limit - r.Station.Value) <= Tolerance)
                 .Where(t => !supports.Any(s => s.Horizontal == run.Horizontal &&

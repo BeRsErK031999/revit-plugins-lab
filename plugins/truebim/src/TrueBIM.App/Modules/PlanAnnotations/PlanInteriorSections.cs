@@ -1,3 +1,5 @@
+using Autodesk.Revit.DB;
+
 namespace TrueBIM.App.Modules.PlanAnnotations;
 
 public sealed partial class PlanLayout
@@ -181,7 +183,25 @@ internal sealed partial class PlanDimensions
         if (plates.Count != 1) return;
         var tip = plates[0];
         var limit = RunEnd(end, sign);
-        if ((limit - tip.Value) * sign <= Tolerance) return;
+        if ((limit - tip.Value) * sign <= Tolerance)
+        {
+            var other = walls.FirstOrDefault(r => r.Horizontal != front.Horizontal &&
+                Coincident(OuterFace(r, side).Station.Value, opposite) &&
+                (RunEnd(r, sign) - tip.Value) * sign > Tolerance &&
+                OnFace(OuterFace(r, side), front.Axis + sign * front.Wall.Width));
+            if (other == null) return;
+            var facade = walls.Where(r => r.Horizontal == front.Horizontal && perimeterWalls.Contains(r.Wall.Id))
+                .Select(r => OuterFace(r, -sign).Station.Value)
+                .Where(x => (x - tip.Value) * sign > Tolerance && Math.Abs(x - RunEnd(other, sign)) < FacadeDepth)
+                .OrderBy(x => (x - tip.Value) * sign).ToList();
+            if (facade.Count == 0 || facade.Any(x => Coincident(x, RunEnd(other, sign)))) return;
+            // Leave the remaining bays free for the slab opening shelves.
+            sections.RemoveAll(x => Math.Abs(x - RunEnd(front, side)) > 0.2 * (front.Max - front.Min));
+            if (ShaftSill(!front.Horizontal, sign, tip.Value, facade[0], sections) is not { } sill) return;
+            row.Add(tip);
+            row.Add(sill);
+            return;
+        }
         // A window bay can contain more than one coplanar wall. Start
         // with the panel over the bearing end, not the adjacent spandrel.
         var edge = RunEnd(front, side);
@@ -193,6 +213,44 @@ internal sealed partial class PlanDimensions
         sections.RemoveAll(x => !OnFace(infill, x) || Math.Abs(x - edge) > 0.8 * (front.Max - front.Min));
         row.Add(tip);
         row.Add(infill.Station);
+    }
+
+    // Keep the instance reference from the original symbol geometry.
+    // A copy transformed into project coordinates is not a dimension datum.
+    private Station? ShaftSill(bool horizontal, int sign, double value,
+        double limit, List<double> sections)
+    {
+        var candidates = new List<(Station Stop, double Min, double Max)>();
+        foreach (var item in plan.Visible.OfType<FamilyInstance>().Where(f =>
+            PlanContext.CategoryOf(f) == BuiltInCategory.OST_Windows &&
+            PlanLayout.MatchesFilter(f.Symbol.FamilyName, "подокон")))
+        {
+            if (item.get_BoundingBox(null) is not { } box ||
+                box.Max.Z < View.GenLevel.ProjectElevation - Tolerance || box.Min.Z > cutHeight) continue;
+            using var options = new Options { ComputeReferences = true };
+            if (item.get_Geometry(options) is not { } geometry) continue;
+            foreach (var instance in geometry.OfType<GeometryInstance>())
+            foreach (var body in instance.GetSymbolGeometry().OfType<Solid>())
+            foreach (var face in body.Faces.OfType<PlanarFace>())
+            {
+                var tr = instance.Transform;
+                if (face.Reference == null ||
+                    Along(plan.Project(tr.OfVector(face.FaceNormal)), horizontal) * sign > -0.999999) continue;
+                var stop = Along(plan.Project(tr.OfPoint(face.Origin)), horizontal);
+                if ((stop - value) * sign <= Tolerance || (limit - stop) * sign < -Tolerance) continue;
+                var pts = face.Triangulate().Vertices.Select(p =>
+                    Across(plan.Project(tr.OfPoint(p)), horizontal)).ToList();
+                if (pts.Count == 0) continue;
+                var min = pts.Min();
+                var max = pts.Max();
+                if (sections.Any(x => x > min && x < max))
+                    candidates.Add((new Station(stop, face.Reference), min, max));
+            }
+        }
+        if (candidates.Count != 1) return null;
+        var found = candidates[0];
+        sections.RemoveAll(x => x <= found.Min || x >= found.Max);
+        return found.Stop;
     }
 
     // Follow the exposed face of a sheet beside the shaft, picking

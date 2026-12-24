@@ -316,6 +316,13 @@ public sealed partial class PlanLayout
             return Near(a.End, b) || Near(a.Bend, b) || Near(b.End, a) || Near(b.Bend, a);
         }
 
+        public bool Touching(IReadOnlyList<Choice> routes, int index)
+        {
+            for (int j = 0; j < routes.Count; j++)
+                if (j != index && Touch(routes[index], routes[j])) return true;
+            return false;
+        }
+
         private bool AtCut(Choice c)
         {
             var room = c.Label.Expand(0.29 * paper);
@@ -408,9 +415,10 @@ public sealed partial class PlanLayout
             // Limit the depth and the total work when several shelves
             // compete for a slot. Try the most constrained routes first.
             int budget;
-            bool Fit(int i, int depth)
+            bool Fit(int i, int depth, bool checkInk = false)
             {
                 if (--budget < 0) return false;
+                bool Clash(Choice a, Choice b) => checkInk ? Touch(a, b) : a.Conflicts(b);
                 active.Add(i);
                 try
                 {
@@ -420,13 +428,13 @@ public sealed partial class PlanLayout
                     {
                         bool rejected = false;
                         foreach (var j in active)
-                            if (j != i && current[j].Conflicts(c)) { rejected = true; break; }
+                            if (j != i && Clash(current[j], c)) { rejected = true; break; }
                         if (rejected) continue;
                         var conflicts = new List<int>();
                         for (int j = 0; j < marks.Count; j++)
                         {
                             if (j == i || current[j] == default || active.Contains(j)) continue;
-                            if (current[j].Conflicts(c)) conflicts.Add(j);
+                            if (Clash(current[j], c)) conflicts.Add(j);
                         }
                         if (conflicts.Count == 0)
                         {
@@ -441,7 +449,7 @@ public sealed partial class PlanLayout
                         if (budget <= 0) break;
                         current[i] = pair.C;
                         foreach (var k in pair.Conflicts) current[k] = default;
-                        if (pair.Conflicts.All(k => Fit(k, depth - 1))) return true;
+                        if (pair.Conflicts.All(k => Fit(k, depth - 1, checkInk))) return true;
                         Array.Copy(before, current, marks.Count);
                     }
                     return false;
@@ -486,6 +494,15 @@ public sealed partial class PlanLayout
                 }
             } while (changed);
             Separate(marks, current);
+            // A group of closely spaced holes may have no single free shelf.
+            // Move neighbours together, checking stroke widths on each branch.
+            for (int i = 0; i < current.Length; i++)
+            {
+                if (!Touching(current, i)) continue;
+                if (fine.Add(i)) options[i] = Options(marks[i], true);
+                budget = 1200;
+                Fit(i, 3, checkInk: true);
+            }
             return current;
         }
     }

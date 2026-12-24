@@ -54,7 +54,11 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         if (pick != null) PickedChain(pick);
         if (settings.WallChains)
         {
+#if REVIT2022_OR_GREATER
+            PlanOpeningGraphics.ReadSlabSymbols(plan);
+#endif
             IndexWalls();
+            IndexSillDoors();
             TiePenetrations(shaftRows: true);
         }
         foreach (var horizontal in new[] { true, false })
@@ -90,6 +94,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             ReturnPanels();
             StructuralShaftTies();
             InteriorSections(shafts: true);
+            foreach (var draw in afterSillSections) draw();
             TiePenetrations(shaftRows: false);
             InteriorSections(shafts: false);
             RecessSections();
@@ -303,7 +308,12 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                      Math.Abs(s.Station.Value - pair.Right.Station.Value) < Tolerance)))
                 perimeterWalls.Add(run.Wall.Id);
             void Draw() => Openings(run, perimeter, run.Axis - low < high - run.Axis ? -1 : 1);
-            if (corridorCuts.Contains(run.Wall.Id)) corridorOpenings.Add(Draw);
+            if (afterSillDoors.Contains(run.Wall.Id))
+            {
+                withOpenings.Add(run.Wall.Id);
+                afterSillSections.Add(Draw);
+            }
+            else if (corridorCuts.Contains(run.Wall.Id)) corridorOpenings.Add(Draw);
             else Draw();
         }
     }

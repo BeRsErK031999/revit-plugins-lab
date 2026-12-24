@@ -7,7 +7,7 @@ namespace TrueBIM.App.Modules.PlanAnnotations;
 // callback supplies the actual witness ends, ticks and label positions
 // for the active style. It writes no files and needs no reference plan.
 internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMap map,
-    HashSet<ElementId> tags) : IExportContext2D
+    HashSet<ElementId> tags, bool slabSymbols = false) : IExportContext2D
 {
     private readonly Dictionary<ElementId, double> widths = [];
     private readonly HashSet<ElementId> measured = [];
@@ -16,6 +16,31 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     private bool linkedFloor;
     private Element? current;
     private double Paper => plan.Paper;
+
+    // The corner of a slab opening is symbolic linework in the link.
+    // Its bounding box includes the entire empty shaft. Only the visible
+    // sloping edges obstruct dimension text inside that area.
+    private static readonly PlanRule Slab = PlanRules.All.Single(r => r.Role == PlanRole.SlabOpening);
+    internal static void ReadSlabSymbols(PlanContext plan)
+    {
+        if (plan.Links.Count == 0) return;
+        var context = new PlanOpeningGraphics(plan, new(plan.Paper), [], slabSymbols: true);
+        try
+        {
+            using var exporter = new CustomExporter(plan.Document, context)
+            {
+                IncludeGeometricObjects = true,
+                Export2DIncludingAnnotationObjects = true,
+                ShouldStopOnError = true
+            };
+            exporter.Export(plan.View);
+        }
+        catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+        catch (Exception ex)
+        {
+            plan.Issues.Add($"Не удалось проверить графику отверстий в плитах связи · {ex.Message}");
+        }
+    }
 
     internal static void Arrange(PlanContext plan,
         List<(IndependentTag Tag, PlanBox Hole, OpeningLeader Route)> items,
@@ -101,7 +126,7 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
         for (int i = 0; i < items.Count; i++)
         {
             var choice = result![i];
-            if (!field!.Clear(choice))
+            if (!field!.Clear(choice) || field.Touching(result, i))
                 plan.Issues.Add($"Проверьте пересечение выноски или полки марки отверстия · ID {items[i].Tag.Id}.");
             if (choice.Route == items[i].Route) continue;
             plan.Layout.Reserve(choice.Label);
@@ -135,6 +160,13 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     public RenderNodeAction OnElementBegin(ElementId id)
     {
         current = plan.Document.GetElement(id);
+        if (slabSymbols)
+        {
+            if (current != null || id == ElementId.InvalidElementId) return RenderNodeAction.Skip;
+            links ??= plan.Links.Select(l => l.GetLinkDocument()).OfType<Document>().Distinct().ToArray();
+            return links.Any(d => d.GetElement(id) is FamilyInstance item && Slab.Matches(item, Slab.Filter))
+                ? RenderNodeAction.Proceed : RenderNodeAction.Skip;
+        }
         // Revit's 2D pass can emit a linked stair flight as an independent
         // element, with the id in the linked document. Use the actual 2D
         // strokes so the number can still fit between adjacent treads.
@@ -165,7 +197,12 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     {
         var a = plan.Project(from);
         var b = plan.Project(to);
-        if (linkedFloor)
+        if (slabSymbols)
+        {
+            if (Math.Abs(a.X - b.X) > 0.1 * Paper && Math.Abs(a.Y - b.Y) > 0.1 * Paper)
+                plan.Layout.Boundary(a, b);
+        }
+        else if (linkedFloor)
         {
             map.Edge(a, b);
         }
@@ -200,7 +237,8 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     public void OnElementEnd(ElementId id) { current = null; linkedFloor = false; }
     public RenderNodeAction OnInstanceBegin(InstanceNode node) => RenderNodeAction.Proceed;
     public void OnInstanceEnd(InstanceNode node) { }
-    public RenderNodeAction OnLinkBegin(LinkNode node) => RenderNodeAction.Skip;
+    public RenderNodeAction OnLinkBegin(LinkNode node) =>
+        slabSymbols ? RenderNodeAction.Proceed : RenderNodeAction.Skip;
     public void OnLinkEnd(LinkNode node) { }
     public RenderNodeAction OnFaceBegin(FaceNode node) => RenderNodeAction.Skip;
     public void OnFaceEnd(FaceNode node) { }
