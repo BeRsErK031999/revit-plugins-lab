@@ -2,16 +2,15 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using Autodesk.Revit.DB;
 using Microsoft.Win32;
-using TrueBIM.App.Services;
 using TrueBIM.App.UI;
 using TrueBIM.App.UI.DesignSystem;
 using ComboBox = System.Windows.Controls.ComboBox;
 using Grid = System.Windows.Controls.Grid;
-using View = Autodesk.Revit.DB.View;
 
 namespace TrueBIM.App.Modules.LinkedOpenings;
+
+internal enum OpeningAction { Open, Refresh, Link, Create }
 
 internal sealed class OpeningWindow : TrueBimWindow
 {
@@ -24,19 +23,26 @@ internal sealed class OpeningWindow : TrueBimWindow
     private readonly StackPanel categories = new();
     private readonly TextBlock message = new() { TextWrapping = TextWrapping.Wrap, Foreground = TrueBimBrushes.Danger };
     private readonly Dictionary<Slot, ComboBox> selectors = new();
-    private readonly FamilySymbol[] types;
-    private readonly Dictionary<ElementId, List<(Category Category, int Count)>> cache = new();
-    private sealed record Item(Element Element, string Label)
+    private readonly TextBox pipe = Input("20");
+    private readonly TextBox duct = Input("0");
+    private readonly TextBox step = Input("10");
+    private readonly CheckBox insulation = new()
     {
-        public override string ToString() => Label;
-    }
+        Content = "Учитывать наружную изоляцию", Style = TrueBimStyles.CreateCheckBoxStyle()
+    };
+    private readonly OpeningSettings settings;
+    private readonly Action<OpeningAction> request;
+    private string? loadedLink;
+    private bool updating;
+    public string? LinkId => (links.SelectedItem as OpeningItem)?.Id;
+    public OpeningSizes? Sizes { get; private set; }
 
-    public OpeningRequest? Request { get; private set; }
-
-    public OpeningWindow(Document doc)
+    public OpeningWindow(OpeningSettings settings, Action<OpeningAction> request)
     {
+        this.settings = settings;
+        this.request = request;
         Title = "TrueBIM · Отверстия по связи ИОС";
-        Width = 990; Height = 750; MinWidth = 790; MinHeight = 540;
+        Width = 1020; Height = 820; MinWidth = 840; MinHeight = 540;
         MaxHeight = Math.Max(MinHeight, SystemParameters.WorkArea.Height - 28);
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var grid = new Grid();
@@ -49,57 +55,55 @@ internal sealed class OpeningWindow : TrueBimWindow
         var rightCard = TrueBimUi.CreateSectionCard("Семейства отверстий", right);
         Grid.SetColumn(rightCard, 1);
         grid.Children.Add(leftCard); grid.Children.Add(rightCard);
-        var models = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>()
-            .Where(l => l.GetLinkDocument() != null).OrderBy(l => l.Name).ToList();
-        if (models.Count == 0) throw new InvalidOperationException("В проекте нет загруженных связей Revit.");
-        foreach (var link in models) links.Items.Add(new Item(link, $"{link.GetLinkDocument().Title}  (ID {link.Id})"));
         Field(left, "Связь Revit", links);
-        var views = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(v =>
-            !v.IsTemplate && (v is ViewPlan || v is View3D || v is ViewSection) &&
-            FilteredElementCollector.IsViewValidForElementIteration(doc, v.Id)).OrderBy(v => v.Name);
-        foreach (var level in new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().OrderBy(l => l.ProjectElevation))
-            scopes.Items.Add(new Item(level, "Этаж — " + level.Name));
-        foreach (var v in views)
-        {
-            var item = new Item(v, $"Вид — {v.Name}  (ID {v.Id})");
-            scopes.Items.Add(item);
-            if (v.Id == doc.ActiveView?.Id) scopes.SelectedItem = item;
-        }
-        if (scopes.SelectedIndex < 0 && scopes.Items.Count > 0) scopes.SelectedIndex = 0;
         Field(left, "Вид или этаж основной модели", scopes);
         Field(left, "Поиск по категориям связи", search);
         search.TextChanged += (_, _) => FilterCategories();
         left.Children.Add(new ScrollViewer
         {
-            Height = 166, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = categories,
+            Height = 130, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = categories,
             Background = TrueBimBrushes.SurfaceAlt, Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 10)
         });
-        Field(left, "Зазор с каждой стороны, мм", gap);
-        left.Children.Add(Hint("Без изоляции. Трубы меньше 20 мм пропускаются. Размер округляется вверх до 10 мм."));
-        types = new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>()
-            .Where(t => t.Family.FamilyPlacementType == FamilyPlacementType.OneLevelBasedHosted)
-            .OrderBy(t => t.FamilyName).ThenBy(t => t.Name).ToArray();
+        gap.Text = settings.Gap;
+        pipe.Text = settings.MinimumPipe;
+        duct.Text = settings.MinimumDuct;
+        step.Text = settings.Step;
+        insulation.IsChecked = settings.IncludeInsulation;
+        Pair(left, "Трубы от, мм", pipe, "Воздуховоды от, мм", duct);
+        Pair(left, "Зазор на сторону, мм", gap, "Шаг округления, мм", step);
+        left.Children.Add(insulation);
+        left.Children.Add(Hint("Для труб — номинальный диаметр, для воздуховодов — диаметр или большая сторона. Округление вверх. 0 отключает порог или округление."));
+        foreach (var input in new[] { pipe, duct, gap, step })
+            input.TextChanged += (_, _) => Status("", false);
         foreach (Slot slot in Enum.GetValues(typeof(Slot))) AddSelector(right, slot);
         right.Children.Add(Hint("Кнопка RFA загружает семейство при создании. Если тип не выбран, такие проходы будут пропущены."));
         Field(right, "Раздел связи", section);
         parameter.IsEditable = true;
-        parameter.Items.Add(OpeningPlacement.Comments);
-        foreach (var name in new FilteredElementCollector(doc).OfClass(typeof(ParameterElement)).Cast<ParameterElement>()
-            .Where(p => p.GetDefinition()?.GetDataType() == SpecTypeId.String.Text)
-            .Select(p => p.Name).Distinct().OrderBy(n => n))
-            parameter.Items.Add(name);
-        parameter.SelectedIndex = 0;
+        parameter.Text = settings.Parameter;
         Field(right, "Текстовый параметр экземпляра для раздела", parameter);
         right.Children.Add(Hint("Можно ввести имя параметра вручную. Если запись невозможна, отверстие не создаётся."));
-        links.SelectionChanged += (_, _) => UpdateLink();
-        links.SelectedIndex = 0;
-        var cancel = TrueBimUi.CreateSecondaryButton("Отмена", TrueBimIcon.Close, (_, _) => DialogResult = false);
-        cancel.IsCancel = true;
+        links.SelectionChanged += (_, _) =>
+        {
+            if (updating || LinkId == null) return;
+            RememberLink();
+            loadedLink = null;
+            categories.Children.Clear();
+            section.Clear();
+            search.Clear();
+            request(OpeningAction.Link);
+        };
+        var refresh = TrueBimUi.CreateSecondaryButton("Обновить списки", TrueBimIcon.Refresh, (_, _) =>
+        {
+            Capture();
+            request(OpeningAction.Refresh);
+        });
+        refresh.ToolTip = "Заново прочитать связи, категории, виды, уровни и семейства проекта.";
+        var cancel = TrueBimUi.CreateSecondaryButton("Закрыть", TrueBimIcon.Close, (_, _) => Close());
         var apply = TrueBimUi.CreatePrimaryButton("Создать отверстия", TrueBimIcon.Cut, (_, _) => Accept());
         ApplyTrueBimShell(TrueBimUi.CreateHeader("Отверстия по связи ИОС",
-            "Команда сразу вырежет стены и перекрытия. Отмена в Revit вернёт все изменения за один шаг.", TrueBimIcon.Cut),
+            "Можно работать в модели, оставив окно открытым. Создание отверстий отменяется в Revit за один шаг.", TrueBimIcon.Cut),
             null, new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = grid },
-            null, TrueBimUi.CreateFooter(message, cancel, apply));
+            null, TrueBimUi.CreateFooter(message, refresh, cancel, apply));
     }
 
     private static ComboBox Combo() => new() { Style = TrueBimStyles.CreateComboBoxStyle(), MinWidth = 0, MaxDropDownHeight = 340 };
@@ -113,30 +117,26 @@ internal sealed class OpeningWindow : TrueBimWindow
         panel.Children.Add(control);
     }
 
+    private static void SelectFile(ComboBox combo, FamilyChoice choice)
+    {
+        var items = (IList<FamilyChoice>)combo.ItemsSource;
+        if (combo.SelectedItem is FamilyChoice { File: not null } previous) items.Remove(previous);
+        items.Add(choice);
+        combo.SelectedItem = choice;
+    }
+
     private void AddSelector(StackPanel panel, Slot slot)
     {
-        bool wall = slot is Slot.WallRound or Slot.WallRect;
-        bool round = slot is Slot.WallRound or Slot.FloorRound;
         var combo = selectors[slot] = Combo();
-        combo.Items.Add(new FamilyChoice("Не создавать"));
-        foreach (var type in types.Where(t => t.Family.get_Parameter(BuiltInParameter.FAMILY_HOSTING_BEHAVIOR)?.AsInteger() == (wall ? 1 : 2)))
-        {
-            var choice = new FamilyChoice(type.Name == "•" ? type.FamilyName : $"{type.FamilyName} — {type.Name}", type.Id);
-            combo.Items.Add(choice);
-            string expected = $"(Отверстие) {(wall ? "Стена" : "Перекрытие")} • {(round ? "Круглое" : "Прямоугольное")}";
-            if (type.FamilyName == expected && (combo.SelectedIndex < 0 || type.Name == "Без заполнения"))
-                combo.SelectedItem = choice;
-        }
-        if (combo.SelectedIndex < 0) combo.SelectedIndex = 0;
         combo.SelectionChanged += (_, _) => combo.ToolTip = combo.SelectedItem?.ToString();
-        combo.ToolTip = combo.SelectedItem.ToString();
         var row = new DockPanel();
         var browse = TrueBimUi.CreateSecondaryButton("RFA", TrueBimIcon.Open, (_, _) =>
         {
+            if (combo.ItemsSource == null) { Status("Обновите списки проекта."); return; }
             var dialog = new OpenFileDialog { Filter = "Семейство Revit (*.rfa)|*.rfa", CheckFileExists = true };
             if (dialog.ShowDialog(this) != true) return;
             var choice = new FamilyChoice(Path.GetFileName(dialog.FileName), File: dialog.FileName);
-            combo.Items.Add(choice); combo.SelectedItem = choice;
+            SelectFile(combo, choice);
         }, minWidth: 75);
         DockPanel.SetDock(browse, Dock.Right);
         browse.Margin = new Thickness(6, 0, 0, 0);
@@ -144,30 +144,112 @@ internal sealed class OpeningWindow : TrueBimWindow
         Field(panel, OpeningPlacement.Label(slot), row);
     }
 
-    private void UpdateLink()
+    private static void Pair(StackPanel panel, string a, TextBox first, string b, TextBox second)
     {
-        var link = (RevitLinkInstance)((Item)links.SelectedItem).Element;
-        var doc = link.GetLinkDocument();
-        section.Text = doc.Title.EndsWith(".rvt", StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(doc.Title) : doc.Title;
-        search.Clear(); categories.Children.Clear();
-        if (!cache.TryGetValue(link.GetTypeId(), out var groups))
+        var row = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
+        var left = new StackPanel { Margin = new Thickness(0, 0, 5, 0) };
+        var right = new StackPanel { Margin = new Thickness(5, 0, 0, 0) };
+        Field(left, a, first);
+        Field(right, b, second);
+        row.Children.Add(left);
+        row.Children.Add(right);
+        panel.Children.Add(row);
+    }
+
+    public void ShowCatalog(OpeningCatalog catalog)
+    {
+        updating = true;
+        try
         {
-            groups = new FilteredElementCollector(doc).WhereElementIsNotElementType().WhereElementIsViewIndependent()
-                .Where(e => e.Category?.CategoryType == CategoryType.Model && e.Category.Parent == null
-                    && e is not (View or BasePoint or InternalOrigin or RevitLinkInstance)
-                    && (BuiltInCategory)RevitElementIds.GetValue(e.Category.Id) != BuiltInCategory.OST_Cameras
-                    && e is not InsulationLiningBase && e is not Material && e is not MEPSystem)
-                .GroupBy(e => e.Category.Id).Where(g => g.Any(e => e.get_BoundingBox(null) != null))
-                .Select(g => (g.First().Category, g.Count())).OrderBy(t => t.Category.Name).ToList();
-            cache.Add(link.GetTypeId(), groups);
+            links.ItemsSource = catalog.Links;
+            links.SelectedItem = catalog.Links.FirstOrDefault(l => l.Id == settings.Link)
+                ?? (settings.Link == null ? catalog.Links.FirstOrDefault() : null);
+            scopes.ItemsSource = catalog.Scopes;
+            scopes.SelectedItem = catalog.Scopes.FirstOrDefault(s => s.Id == (settings.Scope ?? catalog.ActiveView))
+                ?? (settings.Scope == null ? catalog.Scopes.FirstOrDefault() : null);
+            parameter.ItemsSource = catalog.Parameters;
+            parameter.Text = settings.Parameter;
+            foreach (var pair in selectors)
+            {
+                var combo = pair.Value;
+                combo.ItemsSource = new System.Collections.ObjectModel.ObservableCollection<FamilyChoice>(catalog.Families[pair.Key]);
+                combo.SelectedIndex = 0;
+                if (settings.Families.TryGetValue(pair.Key, out var saved))
+                {
+                    var existing = catalog.Families[pair.Key].FirstOrDefault(c => c.SymbolId == saved.SymbolId);
+                    if (saved.File != null)
+                    {
+                        SelectFile(combo, saved);
+                    }
+                    else if (existing != null) combo.SelectedItem = existing;
+                    else Status("Выбранный тип удалён. Проверьте семейства.");
+                }
+                else if (catalog.Defaults.TryGetValue(pair.Key, out var preferred)) combo.SelectedItem = preferred;
+            }
+            loadedLink = null;
+            categories.Children.Clear();
+            if (LinkId == null) Status("Сохранённая связь недоступна. Выберите другую.");
+            else if (scopes.SelectedItem == null) Status("Выберите вид или этаж заново.");
         }
-        foreach (var (category, count) in groups)
+        finally { updating = false; }
+    }
+
+    public void ShowLink(LinkContents contents)
+    {
+        loadedLink = LinkId!;
+        settings.Links.TryGetValue(loadedLink, out var saved);
+        section.Text = saved?.Section ?? contents.Title;
+        search.Text = saved?.Search ?? "";
+        categories.Children.Clear();
+        foreach (var item in contents.Categories)
+            categories.Children.Add(new CheckBox
+            {
+                Content = item.Label, Tag = item.Id, IsChecked = saved?.Categories?.Contains(item.Id) ?? item.Default,
+                Style = TrueBimStyles.CreateCheckBoxStyle(), Margin = new Thickness(0, 3, 0, 3)
+            });
+        FilterCategories();
+    }
+
+    public void UseLoadedFamilies(OpeningReport report)
+    {
+        foreach (var pair in report.Loaded)
         {
-            var id = (BuiltInCategory)RevitElementIds.GetValue(category.Id);
-            categories.Children.Add(new CheckBox { Content = $"{category.Name} ({count})", Tag = category.Id,
-                IsChecked = id is BuiltInCategory.OST_PipeCurves or BuiltInCategory.OST_DuctCurves or BuiltInCategory.OST_CableTray,
-                Style = TrueBimStyles.CreateCheckBoxStyle(), Margin = new Thickness(0, 3, 0, 3) });
+            var combo = selectors[pair.Key];
+            var previous = (FamilyChoice)combo.SelectedItem;
+            if (previous.SymbolId == pair.Value.SymbolId) continue;
+            var loaded = pair.Value with { File = previous.File };
+            SelectFile(combo, loaded);
         }
+    }
+
+    private long[] SelectedCategories() => categories.Children.Cast<CheckBox>()
+        .Where(c => c.IsChecked == true).Select(c => (long)c.Tag).ToArray();
+
+    private void RememberLink()
+    {
+        if (loadedLink != null)
+            settings.Links[loadedLink] = new LinkSettings(section.Text, search.Text, SelectedCategories());
+    }
+
+    public void Capture()
+    {
+        RememberLink();
+        if (LinkId != null) settings.Link = LinkId;
+        if (scopes.SelectedItem is OpeningItem item) settings.Scope = item.Id;
+        settings.Gap = gap.Text;
+        settings.MinimumPipe = pipe.Text;
+        settings.MinimumDuct = duct.Text;
+        settings.Step = step.Text;
+        settings.IncludeInsulation = insulation.IsChecked == true;
+        settings.Parameter = parameter.Text;
+        foreach (var pair in selectors)
+            if (pair.Value.SelectedItem is FamilyChoice choice) settings.Families[pair.Key] = choice;
+    }
+
+    public void Status(string text, bool error = true)
+    {
+        message.Foreground = error ? TrueBimBrushes.Danger : TrueBimBrushes.TextSecondary;
+        message.Text = text;
     }
 
     private void FilterCategories()
@@ -179,19 +261,20 @@ internal sealed class OpeningWindow : TrueBimWindow
 
     private void Accept()
     {
-        var selected = categories.Children.Cast<CheckBox>().Where(c => c.IsChecked == true).Select(c => (ElementId)c.Tag).ToList();
-        if (selected.Count == 0) { message.Text = "Отметьте хотя бы одну категорию связи."; return; }
-        if (!OpeningRules.TryGap(gap.Text, out var clearance)) { message.Text = "Укажите неотрицательный зазор в миллиметрах."; return; }
-        if (scopes.SelectedItem is not Item scope) { message.Text = "Выберите вид или этаж."; return; }
+        if (loadedLink == null || LinkId != loadedLink) { Status("Выберите связь и обновите списки."); return; }
+        if (SelectedCategories().Length == 0) { Status("Отметьте хотя бы одну категорию связи."); return; }
+        if (!OpeningRules.TryGap(gap.Text, out var clearance)) { Status("Укажите зазор от 0 мм."); return; }
+        if (!OpeningRules.TryGap(pipe.Text, out var pipeMm)) { Status("Укажите диаметр трубы от 0 мм."); return; }
+        if (!OpeningRules.TryGap(duct.Text, out var ductMm)) { Status("Укажите размер воздуховода от 0 мм."); return; }
+        if (!OpeningRules.TryGap(step.Text, out var stepMm)) { Status("Укажите шаг округления от 0 мм."); return; }
+        if (scopes.SelectedItem == null) { Status("Выберите вид или этаж."); return; }
         if (string.IsNullOrWhiteSpace(section.Text) || string.IsNullOrWhiteSpace(parameter.Text))
-        { message.Text = "Задайте раздел и параметр для записи."; return; }
-        var families = selectors.ToDictionary(p => p.Key, p => (FamilyChoice)p.Value.SelectedItem);
-        if (families.Values.All(f => f.File == null && f.SymbolId == null))
-        { message.Text = "Выберите хотя бы одно семейство."; return; }
-        Request = new OpeningRequest((RevitLinkInstance)((Item)links.SelectedItem).Element, scope.Element,
-            selected, families.Where(p => p.Value.SymbolId != null || p.Value.File != null).ToDictionary(p => p.Key, p => p.Value),
-            clearance, section.Text.Trim(), parameter.Text.Trim());
-        DialogResult = true;
+        { Status("Задайте раздел и параметр для записи."); return; }
+        Capture();
+        if (settings.Families.Values.All(f => f.File == null && f.SymbolId == null))
+        { Status("Выберите хотя бы одно семейство."); return; }
+        Sizes = new OpeningSizes(clearance, pipeMm, ductMm, stepMm, settings.IncludeInsulation);
+        request(OpeningAction.Create);
     }
 }
 #endif

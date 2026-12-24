@@ -15,8 +15,11 @@ internal static class OpeningPlacement
     public static OpeningReport Run(Document doc, OpeningRequest options, Action<string> progress)
     {
         var report = new OpeningReport();
+        var timer = System.Diagnostics.Stopwatch.StartNew();
         var passages = Find(doc, options, report, progress);
+        report.SearchTime = timer.Elapsed;
         if (passages.Count == 0) return report;
+        timer.Restart();
         using var group = new TransactionGroup(doc, "Отверстия по связи ИОС");
         group.Start();
         try
@@ -44,6 +47,8 @@ internal static class OpeningPlacement
                     if (tx.Commit() != TransactionStatus.Committed)
                         throw new InvalidOperationException(failures.Message);
                     loaded[passage.Slot] = symbol;
+                    if (choice.File != null)
+                        report.Loaded[passage.Slot] = new FamilyChoice($"{symbol.FamilyName} — {symbol.Name}", symbol.UniqueId);
                     report.Created.Add(id);
                 }
                 catch (Exception ex) when (ex is not Autodesk.Revit.Exceptions.RegenerationFailedException)
@@ -62,6 +67,7 @@ internal static class OpeningPlacement
             if (group.GetStatus() == TransactionStatus.Started) group.RollBack();
             throw;
         }
+        report.PlacementTime = timer.Elapsed;
         return report;
     }
 
