@@ -52,11 +52,13 @@ internal static class IsoInspectionUiTests
             File.WriteAllText(previous,IsoCsv.Cells+"\n0;0;500;500;0;2;3;2;1\n500;0;1000;500;0;6;3;2;1\n");
             Await(w.CompareRevision(previous));
             var revision=w.Raster.Revision;
+            var rendered=w.Raster.Png;
             Check(revision!=null && revision.Matched==2 && !calculate.IsEnabled,"revision read or write gate");
             Check(w.InspectAt(240,200) && info.Text.Contains("Δ +2"),"rise at cursor");
             Check(w.InspectAt(750,200) && info.Text.Contains("Δ −2"),"fall at cursor");
             Check(w.InspectAt(1250,200) && info.Text.Contains("только сейчас"),"unpaired cell");
             Await(w.ToggleBand(2));
+            Check(!System.Linq.Enumerable.SequenceEqual(rendered,w.Raster.Png),"legend filter did not change image");
             Check(w.Raster.Filtered && w.Raster.Points.At(240,200)==null &&
                 w.Raster.Points.At(750,200)!=null,"masked cell still visible");
             var reviewed=(CheckBox)w.FindName("Reviewed");

@@ -143,10 +143,22 @@ namespace TrueBIM.Structures.UI.IsoFields
             }
             cancel.ThrowIfCancellationRequested();
             var bitmap=new RenderTargetBitmap(nx,ny,96,96,PixelFormats.Pbgra32);
-            bitmap.Render(visual);bitmap.Freeze();Image=bitmap;
+            bitmap.Render(visual);
+            // Even a completely filtered field has an opaque legend. On a
+            // disconnected desktop WPF may silently return all transparent pixels.
+            VerifyRendered(bitmap,nx/2,(int)(ny-2.5*size));
+            bitmap.Freeze();Image=bitmap;
             var enc=new PngBitmapEncoder();
             enc.Frames.Add(BitmapFrame.Create(bitmap));
             using(var stream=new MemoryStream()){enc.Save(stream);Png=stream.ToArray();}
+        }
+
+        internal static void VerifyRendered(BitmapSource bitmap,int x,int y)
+        {
+            var pixel=new byte[4];
+            bitmap.CopyPixels(new Int32Rect(x,y,1,1),pixel,4,0);
+            if(pixel[3]==0)throw new InvalidOperationException(
+                "Не удалось отрисовать карту. Проверьте подключение экрана и повторите просмотр.");
         }
 
         FormattedText Text(string value,double height,Brush color)

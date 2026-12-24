@@ -167,6 +167,11 @@ namespace TrueBIM.Structures.UI.IsoFields
             var colors=dark?new[]{Colors.DeepSkyBlue,Colors.Orange,Colors.SpringGreen}:
                 new[]{Color.FromRgb(14,100,168),Color.FromRgb(195,68,16),Color.FromRgb(0,131,82)};
             using(var dc=visual.RenderOpen())
+            {
+                // A comparison with no differences is legitimately empty.
+                // Keep one pixel of the canvas background as a render check.
+                var background=dark?Color.FromRgb(24,36,51):Color.FromRgb(244,247,250);
+                dc.DrawRectangle(new SolidColorBrush(background),null,new Rect(0,0,1,1));
                 for(int i=0;i<files.Length;i++)
                 {
                     if(files[i]==null)continue;
@@ -193,9 +198,12 @@ namespace TrueBIM.Structures.UI.IsoFields
                     }
                     if(i==0 && alpha<1)dc.Pop();
                 }
+            }
             cancel.ThrowIfCancellationRequested();
             var bitmap=new RenderTargetBitmap(1280,960,96,96,PixelFormats.Pbgra32);
-            bitmap.Render(visual);bitmap.Freeze();return new Frame{Image=bitmap,Center=center,Scale=scale};
+            bitmap.Render(visual);
+            IsoRender.VerifyRendered(bitmap,0,0);
+            bitmap.Freeze();return new Frame{Image=bitmap,Center=center,Scale=scale};
         }
     }
 }
