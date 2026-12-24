@@ -70,6 +70,7 @@ namespace KR.Rebar.Revit2024.Sheets
         internal IssueWindow(string title, string project, Job[] modes, Settings settings,
                              List<IssueRow> sheetList, List<IssueRow> views, List<IssueRow> annotations)
         {
+            WindowResources.EnsureLoaded();
             InitializeComponent();
             Options = settings;
             choices = modes;

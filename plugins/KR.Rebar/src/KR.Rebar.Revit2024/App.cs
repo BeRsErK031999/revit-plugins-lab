@@ -236,7 +236,9 @@ namespace KR.Rebar.Revit2024
         static readonly object Gate=new object();
         internal static void Error(string op,Exception ex)
         {
-            Write(op,"error="+ex.GetType().FullName+" hr="+ex.HResult);
+            var cause=ex.GetBaseException();
+            Write(op,"error="+ex.GetType().FullName+" hr="+ex.HResult+
+                (cause==ex ? "" : " cause="+cause.GetType().FullName+" causeHr="+cause.HResult));
         }
         internal static void Write(string op,string entry)
         {

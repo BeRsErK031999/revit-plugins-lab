@@ -57,6 +57,9 @@ try {
     $output = Join-Path $PSScriptRoot 'src\KR.Rebar.Revit2024\bin\Release'
     if ($RevitYear -eq '2022') { $output = Join-Path $output 'Revit2022' }
     $bin = Join-Path $output 'net48'
+    if ($TestUI -and $RevitYear -eq '2024') {
+        & '.\tests\Integration\ColdWindowChecks.ps1' -Bin $bin -RevitDir $RevitDir
+    }
     $pdf = Join-Path $bin 'KR.Rebar.Pdf.exe'
     Copy-Item -LiteralPath 'src\KR.Rebar.Pdf\bin\Release\net48\KR.Rebar.Pdf.exe' -Destination $pdf -Force
     $check = Start-Process -FilePath $pdf -ArgumentList '--test' -PassThru -WindowStyle Hidden -Wait
