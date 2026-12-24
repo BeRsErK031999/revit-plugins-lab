@@ -1,0 +1,82 @@
+using TrueBIM.App.Modules.Iszh;
+using TrueBIM.App.Modules.PlanAnnotations;
+using Xunit;
+
+namespace TrueBIM.App.Tests;
+
+public sealed class PipeDimensionTests
+{
+    private const double Paper = 100 / 304.8;
+
+    [Fact]
+    public void EndChoiceUsesDistanceInThePlanAndIgnoresSmallDrift()
+    {
+        Assert.False(PipeDimensionRules.NeedsEnd(3, 3));
+        Assert.False(PipeDimensionRules.NeedsEnd(-1, -1.0 + 0.49 / 304.8));
+        Assert.True(PipeDimensionRules.NeedsEnd(-1, -1.0 + 0.51 / 304.8));
+        Assert.True(PipeDimensionRules.NeedsEnd(-1, 1));
+    }
+
+    [Fact]
+    public void AdjacentLengthsOfOnePipeDoNotProduceTwoIdenticalDimensions()
+    {
+        double[] row = [0, 5];
+        Assert.True(PipeDimensionRules.Covered(row, [0, 5 + 0.2 / 304.8], 0, Paper, false));
+        Assert.True(PipeDimensionRules.Covered(row, [0, 5], 12 * Paper, Paper, true));
+        Assert.False(PipeDimensionRules.Covered(row, [-5, 0], 0, Paper, false));
+        Assert.False(PipeDimensionRules.Covered(row, [0, 5.01], 0, Paper, false));
+        Assert.True(PipeDimensionRules.OnTop(row, [0, 2, 6], 0.5 * Paper, Paper));
+        Assert.False(PipeDimensionRules.OnTop(row, [-5, 0], 0, Paper));
+    }
+
+    [Fact]
+    public void TwoRowsCanShareReferencesInEitherOrder()
+    {
+        double[] longer = [-1, 0, 1, 2, 5], shorter = [0, 1, 2];
+        foreach (var (a, b) in new[] { (longer, shorter), (shorter, longer) })
+        {
+            Assert.False(PipeDimensionRules.Covered(a, b, 8 * Paper, Paper, true));
+            Assert.False(PipeDimensionRules.OnTop(a, b, 8 * Paper, Paper));
+        }
+        Assert.True(PipeDimensionRules.Covered(shorter, longer, 0, Paper, false));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public void TenRisersFanOutInOrderAndLeaveRoomForEveryNumber(int side)
+    {
+        var spans = Enumerable.Range(0, 10).Select(i => new PipeLabel(1.5 * i, 1.5, 5.6)).ToArray();
+        var result = PipeLabelLayout.Arrange(spans, 3.6, side, _ => true, _ => true);
+        Assert.NotNull(result);
+        Assert.Equal(10, result.Length);
+        Assert.All(result.Take(5), p => Assert.True(p.X < -0.75));
+        Assert.All(result.Skip(5), p => Assert.True(p.X > 14.25));
+        for (int i = 1; i < 5; i++)
+        {
+            Assert.True((result[i].Y - result[i - 1].Y) * side > 3.6);
+            Assert.True((result[9 - i].Y - result[10 - i].Y) * side > 3.6);
+        }
+    }
+
+    [Fact]
+    public void ShortOuterSpansMovePastTheTicksAndLongSpansStayInside()
+    {
+        PipeLabel[] labels = [new(0.5, 1, 4), new(11, 20, 6), new(21.5, 1, 4)];
+        var points = PipeLabelLayout.Arrange(labels, 3.6, 1, _ => true, _ => true);
+        Assert.NotNull(points);
+        Assert.True(points[0].X < -2);
+        Assert.Equal(new PlanPoint(11, 0), points[1]);
+        Assert.True(points[2].X > 24);
+    }
+
+    [Fact]
+    public void ExistingNumberIsProtectedEvenIfBothOutsideSlotsAreBlocked()
+    {
+        PipeLabel[] labels = [new(0, 1, 6)];
+        var area = new PlanBox(-12, -0.1, 12, 3.8);
+        var point = Assert.Single(PipeLabelLayout.Arrange(labels, 3.6, -1, b => !area.Intersects(b), _ => true)!);
+        Assert.True(point.Y < -3.8);
+        Assert.Null(PipeLabelLayout.Arrange(labels, 3.6, 1, _ => false, _ => true));
+    }
+}

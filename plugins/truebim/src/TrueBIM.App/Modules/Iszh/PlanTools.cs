@@ -9,9 +9,9 @@ namespace TrueBIM.App.Modules.Iszh;
 
 internal static class PlanTools
 {
-    private sealed class Pick<T> : ISelectionFilter where T : Element
+    private sealed class Pick<T>(Func<Element, bool> allow) : ISelectionFilter where T : Element
     {
-        public bool AllowElement(Element e) => e is T;
+        public bool AllowElement(Element e) => e is T && allow(e);
         public bool AllowReference(Reference r, XYZ p) => false;
     }
 
@@ -23,17 +23,17 @@ internal static class PlanTools
         var doc = ui.Document;
         var ids = ui.Selection.GetElementIds();
         var plan = new PlanContext(view, ids);
-        var selected = ids.Select(doc.GetElement).OfType<Pipe>().ToList();
+        var selected = ids.Select(doc.GetElement).Where(PipeWitness.Supports).ToList();
         var axes = plan.Visible.OfType<Grid>().Where(g => g.Curve is Line).ToList();
         Grid? grid = null;
         XYZ? position = null;
         if (pipes)
         {
             if (selected.Count == 0)
-                selected = ui.Selection.PickObjects(ObjectType.Element, new Pick<Pipe>(), "Выберите трубы и нажмите «Готово»")
-                    .Select(r => doc.GetElement(r.ElementId)).OfType<Pipe>().ToList();
+                selected = ui.Selection.PickObjects(ObjectType.Element, new Pick<Element>(PipeWitness.Supports), "Выберите трубы, фитинги, арматуру или сантехнические приборы и нажмите «Готово»")
+                    .Select(r => doc.GetElement(r.ElementId)).Where(PipeWitness.Supports).ToList();
             if (selected.Count == 0) return Result.Cancelled;
-            var picked = ui.Selection.PickObject(ObjectType.Element, new Pick<Grid>(), "Укажите прямую ось параллельно трубам");
+            var picked = ui.Selection.PickObject(ObjectType.Element, new Pick<Grid>(e => ((Grid)e).Curve is Line), "Укажите прямую ось для привязки");
             grid = axes.FirstOrDefault(g => g.Id == picked.ElementId);
             if (grid == null) return IszhAction.Explain(title, "Выберите прямую видимую ось основной модели.");
             position = ui.Selection.PickPoint("Укажите место размерной линии");
@@ -46,15 +46,16 @@ internal static class PlanTools
             if (!PlanProgress.Run(owner, plan, () =>
             {
                 if (grid == null) Outside(plan);
-                else PipeChain(plan, selected, grid, position!);
+                else new PipeDimensions(plan, grid, position!).Create(selected, ChooseEnd);
             })) return false;
             ui.RefreshActiveView();
             var info = $"Уже есть: {plan.Existing}. Замечаний: {plan.Issues.Count}.";
             var notes = string.Join("\n", plan.Issues.Take(70));
+            if (pipes && plan.Issues.Count != 0) info += "\n" + string.Join("\n", plan.Issues.Take(3));
             if (plan.Chains == 0)
             {
                 new TaskDialog(title) { MainInstruction = "Новых цепочек нет", MainContent = info +
-                    "\nПроверьте видимость, параллельность и привязки.", ExpandedContent = notes }.Show();
+                    "\nПроверьте видимость и привязки.", ExpandedContent = notes }.Show();
                 return false;
             }
             return IszhAction.Confirm(title, $"Создано цепочек: {plan.Chains}. Оставить размеры?",
@@ -66,63 +67,24 @@ internal static class PlanTools
         PlanAnnotationsCommand.Apply(plan, new PlanSettings([], "", false, true, false, false, null,
             10, 6, null, false, false, ""), null);
 
-    internal static void PipeChain(PlanContext plan, List<Pipe> pipes, Grid grid, XYZ point)
+    private static int ChooseEnd(Pipe pipe, double first, double second)
     {
-        var doc = plan.Document;
-        var view = plan.View;
-        var direction = ((Line)grid.Curve).Direction;
-        var normal = view.ViewDirection.CrossProduct(direction).Normalize();
-        var origin = grid.Curve.GetEndPoint(0);
-        var visible = new HashSet<ElementId>(new FilteredElementCollector(doc, view.Id)
-            .OfClass(typeof(Pipe)).ToElementIds());
-        var used = new HashSet<ElementId>();
-        foreach (var dim in plan.Dimensions.Where(d => d is not SpotDimension && d.Curve is Line))
+        var line = ((LocationCurve)pipe.Location).Curve;
+        string End(int i, double offset) =>
+            $"Конец {i + 1} · от оси {Math.Abs(offset) * 304.8:0.##} мм · Z {line.GetEndPoint(i).Z * 304.8:0.##} мм";
+        var dialog = new TaskDialog("Размеры на плане")
         {
-            var refs = dim.References.Cast<Reference>().Select(r => r.ElementId).ToArray();
-            if (refs.Contains(grid.Id)) used.UnionWith(refs);
-        }
-        var values = new List<(double Distance, Element Target)> { (0, grid) };
-        foreach (var pipe in pipes)
+            MainInstruction = $"Какой конец трубы {pipe.Id} привязать к оси?",
+            MainContent = "Расстояния на плане различаются. Z указана от внутреннего начала координат.",
+            CommonButtons = TaskDialogCommonButtons.Cancel
+        };
+        dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, End(0, first));
+        dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, End(1, second));
+        return dialog.Show() switch
         {
-            plan.Progress?.Invoke($"Проверка трубы {pipe.Id}");
-            if (!visible.Contains(pipe.Id) || pipe.Location is not LocationCurve { Curve: Line line } ||
-                !Parallel(line.Direction.DotProduct(direction)))
-            {
-                plan.Issues.Add($"Труба {pipe.Id} недоступна на виде или не параллельна оси.");
-                continue;
-            }
-            double distance = (line.GetEndPoint(0) - origin).DotProduct(normal);
-            if (used.Contains(pipe.Id)) { plan.Existing++; continue; }
-            if (values.Any(v => Math.Abs(v.Distance - distance) <= 0.5 / 304.8))
-            {
-                plan.Issues.Add($"Труба {pipe.Id} совпадает с другой привязкой.");
-                continue;
-            }
-            values.Add((distance, pipe));
-        }
-        if (values.Count < 2) return;
-        var ordered = values.OrderBy(v => v.Distance).ToList();
-        var basePoint = point - normal * (point - origin).DotProduct(normal);
-        var dimensionLine = Line.CreateBound(basePoint + normal * ordered.First().Distance, basePoint + normal * ordered.Last().Distance);
-        IszhAction.Write(doc, "Привязки труб", () =>
-        {
-            if (plan.TryCreate($"Цепочка от оси {grid.Name}", () =>
-            {
-                var references = new ReferenceArray();
-                foreach (var pair in ordered) references.Append(new Reference(pair.Target));
-                var dimension = doc.Create.NewDimension(view, dimensionLine, references);
-                doc.Regenerate();
-                if (dimension == null) throw new InvalidOperationException("Revit не принял ссылки на трубы.");
-                var actual = dimension.NumberOfSegments == 0 ? new[] { dimension.Value } :
-                    dimension.Segments.Cast<DimensionSegment>().Select(s => s.Value).ToArray();
-                var expected = ordered.Zip(ordered.Skip(1), (a, b) => b.Distance - a.Distance).ToArray();
-                if (actual.Length != expected.Length || !(actual.Zip(expected, PlanLayout.Matches).All(ok => ok) ||
-                    actual.Reverse().Zip(expected, PlanLayout.Matches).All(ok => ok)))
-                    throw new InvalidOperationException("Размер не совпал с расстоянием между осями.");
-            })) plan.Chains++;
-        });
-        plan.CheckResult();
+            TaskDialogResult.CommandLink1 => 0,
+            TaskDialogResult.CommandLink2 => 1,
+            _ => throw new OperationCanceledException()
+        };
     }
-
-    private static bool Parallel(double cosine) => Math.Abs(cosine) >= 1 - 1e-10;
 }
