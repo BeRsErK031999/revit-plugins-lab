@@ -21,7 +21,7 @@ internal sealed partial class PlanDimensions
     // Measure the projection of a shaft return from the partition to
     // the outer face of its lining. Never mistake the sheet thickness
     // for the depth or invent an endpoint at the wall centre line.
-    private void ShaftReturns(bool shortFolds)
+    private void ShaftReturns(bool shortFolds, bool atLining = false)
     {
         var frames = runs.Where(r => sides.ContainsKey(r.Wall.Id) &&
             PlanLayout.IsSheetFacing(r.Wall.Name, r.Wall.Width * 304.8)).ToList();
@@ -51,6 +51,25 @@ internal sealed partial class PlanDimensions
                 bool early = corridorReturns.Contains(run.Wall.Id) ||
                     enclosing && Math.Abs(tip.Value - contact.Value) <= 3 * plan.Paper;
                 if (shortFolds != early) break;
+                if (atLining)
+                {
+                    var bay = openingBays.FirstOrDefault(b => b.Lining == fold);
+                    if (bay == null) break;
+                    var side = bay.Direction;
+                    var origin = RunEnd(bay.Side, -side);
+                    var distance = (RunEnd(fold, -side) - origin) * side;
+                    var axis = origin + side * PlanLayout.FoldSection(distance, plan.Paper);
+                    var options = new[] { axis, axis + side * plan.Paper, axis + side * 2 * plan.Paper }
+                        .Where(x => x > fold.Min && x < fold.Max).ToList();
+                    plan.Layout.AboveShelves = true;
+                    try
+                    {
+                        if (options.Count != 0)
+                            TrySection([contact, tip], run.Horizontal, axis, $"Выступ зашивки · стена {run.Wall.Id}", options);
+                    }
+                    finally { plan.Layout.AboveShelves = false; }
+                    break;
+                }
                 var sign = (fold.Min + fold.Max) / 2 < run.Axis ? 1 : -1;
                 Create([contact, tip], run.Horizontal, run.Axis + sign * 4 * plan.Paper,
                     $"Выступ зашивки · стена {run.Wall.Id}", run.Axis);

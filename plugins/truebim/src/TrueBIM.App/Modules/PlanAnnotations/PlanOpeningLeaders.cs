@@ -59,7 +59,7 @@ public sealed partial class PlanLayout
         return null;
     }
 
-    public sealed class OpeningMap(double paper)
+    public sealed partial class OpeningMap(double paper)
     {
         private readonly List<PlanBox> grids = [];
         public void Grid(PlanBox grid) { grids.Add(grid); Block(grid); }
@@ -77,10 +77,12 @@ public sealed partial class PlanLayout
             var dy = b.Y - a.Y;
             if (Math.Abs(dx) < 1e-7 || Math.Abs(dy) < 1e-7)
             {
+                ink.Add((a, b, 0));
                 Block(PlanBox.Span(a, b).Expand(0.12 * paper));
                 return;
             }
             var tick = Math.Abs(dx) < 1.1 * paper && Math.Abs(dy) < 1.1 * paper;
+            ink.Add((a, b, (tick ? 0.15 : 0) * paper));
             var pad = (tick ? 0.28 : 0.14) * paper;
             int n = (int)Math.Ceiling(Math.Min(Math.Abs(dx), Math.Abs(dy)) / (0.18 * paper));
             for (int i = 0; i < n; i++)
@@ -296,24 +298,17 @@ public sealed partial class PlanLayout
 
         // Centrelines can miss while the two strokes touch. Only try to
         // change such pairs after the dimension and grid constraints hold.
-        public bool Touch(Choice first, Choice second)
+        public bool Touch(Choice first, Choice second) => Touch(first, second, 0.12 * paper);
+
+        private bool Touch(Choice first, Choice second, double gap)
         {
             var a = first.Route;
             var b = second.Route;
-            var gap = 0.12 * paper;
             if (first.Conflicts(second) ||
-                first.Shelf.Expand(0.04 * paper).Intersects(second.Shelf) ||
-                Crosses(a.End, a.Bend, second.Shelf.Expand(0.08 * paper)) ||
-                Crosses(b.End, b.Bend, first.Shelf.Expand(0.08 * paper))) return true;
-            if (!PlanBox.Span(a.End, a.Bend).Expand(gap).Intersects(PlanBox.Span(b.End, b.Bend))) return false;
-            bool Near(PlanPoint p, OpeningLeader segment)
-            {
-                double x = segment.Bend.X - segment.End.X, y = segment.Bend.Y - segment.End.Y;
-                double u = p.X - segment.End.X, v = p.Y - segment.End.Y;
-                var t = Math.Min(1, Math.Max(0, (u * x + v * y) / Math.Max(1e-14, x * x + y * y)));
-                return (u - t * x) * (u - t * x) + (v - t * y) * (v - t * y) < gap * gap;
-            }
-            return Near(a.End, b) || Near(a.Bend, b) || Near(b.End, a) || Near(b.Bend, a);
+                first.Shelf.Expand(Math.Max(0.04 * paper, gap - 0.092 * paper)).Intersects(second.Shelf) ||
+                Crosses(a.End, a.Bend, second.Shelf.Expand(Math.Max(0.08 * paper, gap - 0.046 * paper))) ||
+                Crosses(b.End, b.Bend, first.Shelf.Expand(Math.Max(0.08 * paper, gap - 0.046 * paper)))) return true;
+            return Close(a.End, a.Bend, b.End, b.Bend, gap);
         }
 
         public bool Touching(IReadOnlyList<Choice> routes, int index)
@@ -503,6 +498,7 @@ public sealed partial class PlanLayout
                 budget = 1200;
                 Fit(i, 3, checkInk: true);
             }
+            Widen(marks, current);
             return current;
         }
     }

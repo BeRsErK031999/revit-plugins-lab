@@ -29,6 +29,40 @@ internal sealed partial class PlanDimensions
     private readonly HashSet<ElementId> afterSillDoors = [];
     private readonly List<Action> afterSillSections = [];
 
+    // The jamb opposite a sill can have a short return at the door.
+    // Keep this section on both faces of the return before the opening
+    // shelves occupy the only space for the two numbers.
+    private void SillReturns()
+    {
+        foreach (var jamb in runs.Where(r => afterSillDoors.Contains(r.Wall.Id)))
+        foreach (var run in runs.Where(r => r.Horizontal != jamb.Horizontal &&
+            mainWalls.Contains(r.Wall.Id) && sides.ContainsKey(r.Wall.Id) &&
+            !measuredWalls.Contains(r.Wall.Id) && r.Max - r.Min < FacadeDepth &&
+            jamb.Axis >= r.Min - Tolerance && jamb.Axis <= r.Max + Tolerance &&
+            Math.Min(Math.Abs(jamb.Min - r.Axis), Math.Abs(jamb.Max - r.Axis)) <= r.Wall.Width + Tolerance))
+        {
+            var pair = sides[run.Wall.Id];
+            var horizontal = !run.Horizontal;
+            var cross = jamb.Axis;
+            var opposite = OppositeReturn(run, cross, jamb);
+            if (opposite == null) continue;
+            // The joined solid can extend beyond the end of the wall's
+            // location curve. Test the actual trimmed faces on both sides.
+            var sections = new[] { 0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1, -1 }
+                .Select(d => cross + d * plan.Paper)
+                .Where(x => OnFace(pair.Left, x) && OnFace(pair.Right, x) &&
+                    !plan.Layout.OverGrid(PlanBox.Span(plan.Project(At(pair.Left.Station.Value, x, horizontal)),
+                        plan.Project(At(pair.Right.Station.Value, x, horizontal))).Expand(0.18 * plan.Paper)))
+                .ToList();
+            if (sections.Count == 0) continue;
+            int before = plan.Issues.Count;
+            if (Create([pair.Left.Station, pair.Right.Station, opposite], horizontal, cross,
+                $"Глубина у проёма · стена {run.Wall.Id}", cross, sections: sections, fixedSection: true))
+                measuredWalls.Add(run.Wall.Id);
+            else plan.Issues.RemoveRange(before, plan.Issues.Count - before);
+        }
+    }
+
     // Two close parallel doorways share a narrow room. One jamb meets
     // the end of a sill and starts on a short return at the shaft.
     // The opposite door can use the outside of its wall instead.

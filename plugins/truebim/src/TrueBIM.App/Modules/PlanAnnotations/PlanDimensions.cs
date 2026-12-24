@@ -59,6 +59,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
 #endif
             IndexWalls();
             IndexSillDoors();
+            IndexOpeningBays();
             TiePenetrations(shaftRows: true);
         }
         foreach (var horizontal in new[] { true, false })
@@ -107,6 +108,12 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             foreach (var draw in corridorPiers) draw();
             if (corridorPiers.Count > 0) CrossWalls(firstPass: false, early: true);
             SheetDepths();
+            SillReturns();
+            if (openingBays.Count > 0)
+            {
+                CrossWalls(firstPass: true, atLining: true);
+                ShaftReturns(shortFolds: false, atLining: true);
+            }
             beforeSections?.Invoke();
             foreach (var draw in localTies) draw();
             InteriorInsulation();

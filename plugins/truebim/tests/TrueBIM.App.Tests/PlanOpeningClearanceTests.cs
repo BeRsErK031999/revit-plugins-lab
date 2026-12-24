@@ -1,0 +1,108 @@
+using TrueBIM.App.Modules.PlanAnnotations;
+using Xunit;
+
+namespace TrueBIM.App.Tests;
+
+public sealed class PlanOpeningClearanceTests
+{
+    [Theory]
+    [InlineData(716.25, 100, 1050)]
+    [InlineData(900, 100, 1050)]
+    [InlineData(976.25, 100, 1426.25)]
+    [InlineData(488.125, 50, 713.125)]
+    public void ReturnLeavesRoomForWallThickness(double distance, double paper, double section)
+    {
+        Assert.Equal(section, PlanLayout.FoldSection(distance, paper), 6);
+    }
+
+    [Theory]
+    [InlineData(0.5)]
+    [InlineData(1)]
+    public void AdjacentShelvesMoveTogetherToClearTwoAxes(double paper)
+    {
+        var map = new PlanLayout.OpeningMap(paper);
+        PlanPoint Point(double x, double y) => new(x * paper, y * paper);
+        map.Grid(PlanBox.Around(default, 0.14 * paper, 60 * paper));
+        map.Grid(PlanBox.Around(default, 60 * paper, 0.14 * paper));
+        OpeningNote[] pair =
+        [
+            new(PlanBox.Around(Point(8.325, 0.85), 0.75 * paper, 1.7 * paper),
+                new(Point(8.325, 0.85), Point(5.7, 0.36), Point(2.2, 0.36)), "42", 2 * paper),
+            new(PlanBox.Around(Point(10.5, 5), 2.1 * paper, 2.1 * paper),
+                new(Point(10.5, 4.034), Point(8.75, 0.15), Point(5.25, 0.15)), "94", 2.5 * paper)
+        ];
+        var result = map.Solve(pair);
+        Assert.All(result, c => Assert.True(map.Clear(c)));
+        Assert.False(map.Touch(result[0], result[1]));
+        Assert.True(result[0].Route.Head.X - pair[0].Half > 0.2 * paper);
+        Assert.True(result[1].Route.Head.Y > 0.2 * paper);
+        Assert.True(result[0].Route.Head.Y - result[1].Route.Head.Y > 0.2 * paper);
+    }
+
+    [Theory]
+    [InlineData(0.25, 1)]
+    [InlineData(1, -1)]
+    [InlineData(2, 1)]
+    public void OpensSpaceBesideAParallelGridWithoutChangingTheShelfWidth(double paper, int side)
+    {
+        var map = new PlanLayout.OpeningMap(paper);
+        map.Grid(PlanBox.Around(default, 40 * paper, 0.14 * paper));
+        var end = new PlanPoint(0, 4 * paper);
+        var note = new OpeningNote(PlanBox.Around(end, paper, paper),
+            new(end, new(side * paper, 0.15 * paper), new(side * 4.5 * paper, 0.15 * paper)), "15", 2 * paper);
+        Assert.True(map.Clear(map.Original(note)));
+
+        var result = Assert.Single(map.Solve([note]));
+
+        Assert.True(map.Clear(result));
+        Assert.True(result.Route.Head.Y > 0.2 * paper);
+        Assert.Equal(result.Route.Head.Y, result.Route.Bend.Y);
+        Assert.Equal(note.Original.Head.X, result.Route.Head.X);
+        Assert.Equal(result.Route, Assert.Single(map.Solve([note with { Original = result.Route }])).Route);
+    }
+
+    [Theory]
+    [InlineData(0.5)]
+    [InlineData(1.0)]
+    public void UsesThePrintedEndOfTheDimensionTick(double paper)
+    {
+        var map = new PlanLayout.OpeningMap(paper);
+        var end = new PlanPoint(0, -4 * paper);
+        var note = new OpeningNote(PlanBox.Around(end, paper, paper),
+            new(end, new(2 * paper, 0), new(5.5 * paper, 0)), "3", 2 * paper);
+        map.Stroke(new(4 * paper, -1.085 * paper), new(4.75 * paper, -0.335 * paper));
+        Assert.True(map.Clear(map.Original(note)));
+
+        var result = Assert.Single(map.Solve([note]));
+
+        Assert.True(result.Route.Head.Y > 0.015 * paper);
+        Assert.True(map.Clear(result));
+    }
+
+    [Fact]
+    public void LeavesTheRouteIntactIfTheOnlyLargerGapWouldPutDigitsOnAWall()
+    {
+        var map = new PlanLayout.OpeningMap(1);
+        map.Grid(PlanBox.Around(default, 80, 0.14));
+        map.Wall(new(-40, 3.3, 40, 12));
+        var note = new OpeningNote(new(-1, 4, 1, 6), new(new(0, 5), new(1, 0.15), new(4.5, 0.15)), "32", 2);
+
+        var result = Assert.Single(map.Solve([note]));
+
+        Assert.Equal(note.Original, result.Route);
+        Assert.True(map.Clear(result));
+    }
+
+    [Theory]
+    [InlineData(3.30, true)]
+    [InlineData(3.46, false)]
+    [InlineData(-3.30, false)]
+    [InlineData(0.0, false)]
+    public void OnlyTheGridInsideTheBayLimitsTheShelf(double clearance, bool expected)
+    {
+        var layout = new PlanLayout(1);
+        layout.Grid(new(-10, -0.08, 10, 0.08));
+        Assert.Equal(expected, layout.TightLining(2, 9, clearance, -15));
+        Assert.False(layout.TightLining(11, 20, clearance, -15));
+    }
+}

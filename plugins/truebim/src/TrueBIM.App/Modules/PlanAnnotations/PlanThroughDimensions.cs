@@ -67,6 +67,17 @@ internal sealed partial class PlanDimensions
             int before = plan.Issues.Count;
             var row = new[] { pair.Left.Station, pair.Right.Station, opposite };
             var label = $"Глубина у проёма · стена {run.Wall.Id}";
+            var bay = openingBays.FirstOrDefault(b => b.Side == run);
+            if (bay != null)
+            {
+                var section = bay.Jamb.Axis - bay.Direction * 3.5 * plan.Paper;
+                if (OnFace(pair.Left, section) && OnFace(pair.Right, section) &&
+                    TrySection(row, !run.Horizontal, section, label, [section]))
+                {
+                    measuredWalls.Add(run.Wall.Id);
+                    continue;
+                }
+            }
             // Inside an L-shaped bay the second row has to cross the
             // first clear of the tick at the column. Leave that clearance
             // before falling back to the full range of solid sections.

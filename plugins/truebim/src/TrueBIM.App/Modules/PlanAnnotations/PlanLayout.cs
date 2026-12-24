@@ -1147,6 +1147,9 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
                     (Place(from - width / 2 - 4.5 * paper, 0, true) ||
                      Place(to + width / 2 + 4.5 * paper, 0, true));
             }
+            if (layout.AboveShelves && fixedSection && !horizontal && widths.Count == 1 && to - from < paper &&
+                Enumerable.Range(0, 21).Any(k => Place(centre + (9 + k * 0.5) * paper, 6.5 * paper, true) ||
+                    Place(centre + (9 + k * 0.5) * paper, 0, true))) continue;
             // In long rows a wide span leaves room to move its text off a grid.
             if ((to - from - width) / 2 > 0.2 * paper && Place(centre, 0, witnessCount >= 8)) continue;
             // At a solid jamb the adjacent number is already reserved

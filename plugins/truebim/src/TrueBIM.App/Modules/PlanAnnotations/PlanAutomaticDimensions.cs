@@ -342,6 +342,14 @@ internal sealed partial class PlanDimensions
                     plan.Issues.RemoveRange(before, plan.Issues.Count - before);
                 }
             }
+            var bay = openingBays.FirstOrDefault(b => b.Jamb == run);
+            if (bay != null && stations.Count == 3)
+            {
+                var before = plan.Issues.Count;
+                if (Create(stations, run.Horizontal, run.Axis + bay.Direction * Step,
+                    $"Проём · стена {id}", run.Axis, keepSide: true)) continue;
+                plan.Issues.RemoveRange(before, plan.Issues.Count - before);
+            }
             if (!Create(stations, run.Horizontal, run.Axis + (ties?.Key ?? sign) * offset, $"Проём · стена {id}", run.Axis, keepSide: ties != null) &&
                 stations.Count > 2)
                 Create([l.Station, r.Station], run.Horizontal, run.Axis + sign * offset, $"Ширина проёма · стена {id}", run.Axis);
@@ -369,9 +377,10 @@ internal sealed partial class PlanDimensions
     // At a door return the two inside faces also give the clear room depth.
     // Prefer a real partition face at the far end of the opening wall. Do
     // not use a remote wall beyond a shaft just because it is parallel.
-    private Station? OppositeReturn(Run run, double cross)
+    private Station? OppositeReturn(Run run, double cross, Run? jamb = null)
     {
-        var joins = runs.Where(other => other.Horizontal != run.Horizontal && withOpenings.Contains(other.Wall.Id) &&
+        var joins = runs.Where(other => (jamb == null || other == jamb) &&
+            other.Horizontal != run.Horizontal && withOpenings.Contains(other.Wall.Id) &&
             Math.Min(Math.Abs(other.Min - run.Axis), Math.Abs(other.Max - run.Axis)) <= run.Wall.Width + Tolerance &&
             other.Axis >= run.Min - Tolerance && other.Axis <= run.Max + Tolerance);
         foreach (var join in joins)
@@ -393,7 +402,7 @@ internal sealed partial class PlanDimensions
 
     private readonly HashSet<ElementId> measuredWalls = [];
 
-    private void CrossWalls(bool firstPass, bool early = false)
+    private void CrossWalls(bool firstPass, bool early = false, bool atLining = false)
     {
         foreach (bool horizontal in new[] { true, false })
         {
@@ -407,6 +416,7 @@ internal sealed partial class PlanDimensions
             foreach (var run in pending)
             {
                 if (done.Contains(run.Wall.Id)) continue;
+                if (atLining && !openingBays.Any(b => b.Jamb == run)) continue;
                 bool atOpening = withOpenings.Contains(run.Wall.Id) ||
                     OppositeReturn(run, (run.Min + run.Max) / 2) != null;
                 if (firstPass != atOpening) continue;
