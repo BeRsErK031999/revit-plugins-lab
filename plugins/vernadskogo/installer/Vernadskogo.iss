@@ -10,7 +10,7 @@ AppId={{58C1AEB9-88B9-4DFC-A8FA-93C632214B71}
 #else
 AppId=Vernadskogo.Revit.{#RevitYear}
 #endif
-AppName=Вернадского
+AppName=Вернадского (Revit {#RevitYear})
 AppVersion={#AppVersion}
 AppPublisher=Вернадского
 DefaultDirName={userappdata}\Vernadskogo\{#RevitYear}
@@ -24,7 +24,7 @@ OutputDir=..\..\..\dist\vernadskogo\installer
 OutputBaseFilename=Vernadskogo-Revit{#RevitYear}-Setup
 Compression=lzma2
 SolidCompression=yes
-CloseApplications=yes
+CloseApplications=no
 RestartApplications=no
 SetupLogging=yes
 UninstallDisplayName=Вернадского — Revit {#RevitYear}

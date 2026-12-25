@@ -1,27 +1,33 @@
-#if REVIT2024_OR_GREATER && NET48
+#if TRUEBIM_SLAB_OPENINGS && (REVIT2022_OR_GREATER || TRUEBIM_SLAB_LEGACY)
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Structure;
 using static TrueBIM.App.Modules.SlabReinforcement.SlabGeometry;
 
 namespace TrueBIM.App.Modules.SlabReinforcement;
 
-internal sealed class SlabBackground(Floor floor, SlabGeometry geometry, SlabOptions options, int direction)
+internal sealed partial class SlabBackground(Floor floor, SlabGeometry geometry, SlabOptions options, int direction)
 {
     private sealed record Layout(AreaReinforcement Area, double[] Stations, double Width, IList<Curve>? Outline = null)
     {
+#if TRUEBIM_SLAB_LEGACY
+        internal bool TopActive { get; init; } = true;
+        internal bool BottomActive { get; init; } = true;
+#else
         internal Dictionary<(AreaReinforcementLayerType Layer, double Row), int> Indices { get; } = new();
+#endif
     }
     private readonly Document doc = floor.Document;
     private XYZ Along => direction == 0 ? geometry.X : geometry.Y;
     private XYZ Across => geometry.N.CrossProduct(Along);
     private double Cover => options.EndCover * Mm;
+    internal SlabShortSpans ShortSpans { get; } = new(geometry, options, direction);
 
+#if REVIT2022_OR_GREATER
     private static readonly AreaReinforcementLayerType[] MajorLayers =
     {
         AreaReinforcementLayerType.TopOrFrontMajor,
         AreaReinforcementLayerType.BottomOrBackMajor
     };
-    internal SlabShortSpans ShortSpans { get; } = new(geometry, options, direction);
 
     internal IList<AreaReinforcement> Create()
     {
@@ -167,6 +173,7 @@ internal sealed class SlabBackground(Floor floor, SlabGeometry geometry, SlabOpt
         }
     }
 
+#endif
     private AreaReinforcement NewArea(IList<Curve>? outline)
     {
         var type = doc.GetDefaultElementTypeId(ElementTypeGroup.AreaReinforcementType);
@@ -184,12 +191,20 @@ internal sealed class SlabBackground(Floor floor, SlabGeometry geometry, SlabOpt
         foreach (var layout in layouts)
         {
             var area = layout.Area;
+#if TRUEBIM_SLAB_LEGACY
+            ActivateLegacyLayers(layout);
+            if (layout.TopActive)
+                area.get_Parameter(BuiltInParameter.REBAR_SYSTEM_BAR_TYPE_TOP_DIR_1).Set(options.Bars[direction].Id);
+            if (layout.BottomActive)
+                area.get_Parameter(BuiltInParameter.REBAR_SYSTEM_BAR_TYPE_BOTTOM_DIR_1).Set(options.Bars[direction + 2].Id);
+#else
             area.SetLayerActive(false, AreaReinforcementLayerType.TopOrFrontMinor);
             area.SetLayerActive(false, AreaReinforcementLayerType.BottomOrBackMinor);
             foreach (var layer in MajorLayers)
                 area.SetLayerActive(true, layer);
             area.get_Parameter(BuiltInParameter.REBAR_SYSTEM_BAR_TYPE_TOP_DIR_1).Set(options.Bars[direction].Id);
             area.get_Parameter(BuiltInParameter.REBAR_SYSTEM_BAR_TYPE_BOTTOM_DIR_1).Set(options.Bars[direction + 2].Id);
+#endif
             // The area layout rule uses its own integer values. 3 is maximum spacing.
             area.get_Parameter(BuiltInParameter.REBAR_SYSTEM_LAYOUT_RULE).Set(3);
         }
@@ -197,12 +212,27 @@ internal sealed class SlabBackground(Floor floor, SlabGeometry geometry, SlabOpt
         doc.Regenerate();
         foreach (var layout in layouts)
         {
+#if TRUEBIM_SLAB_LEGACY
+            double spacing = layout.Width / (layout.Stations.Length - 1);
+            if (layout.TopActive)
+            {
+                layout.Area.get_Parameter(BuiltInParameter.REBAR_SYSTEM_SPACING_TOP_DIR_1).Set(spacing);
+                layout.Area.AdditionalTopCoverOffset = Offset(BuiltInParameter.CLEAR_COVER_TOP, direction);
+            }
+            if (layout.BottomActive)
+            {
+                layout.Area.get_Parameter(BuiltInParameter.REBAR_SYSTEM_SPACING_BOTTOM_DIR_1).Set(spacing);
+                layout.Area.AdditionalBottomCoverOffset = Offset(BuiltInParameter.CLEAR_COVER_BOTTOM, direction + 2);
+            }
+#else
             SetSpacing(layout.Area, options.Step * Mm);
             layout.Area.AdditionalTopCoverOffset = Offset(BuiltInParameter.CLEAR_COVER_TOP, direction);
             layout.Area.AdditionalBottomCoverOffset = Offset(BuiltInParameter.CLEAR_COVER_BOTTOM, direction + 2);
+#endif
         }
 
         doc.Regenerate();
+#if REVIT2022_OR_GREATER
         var undersized = layouts.Where(l => MajorLayers.Any(layer => l.Area.GetNumberOfLines(layer) < l.Stations.Length)).ToList();
         foreach (var layout in undersized)
             SetSpacing(layout.Area, layout.Width / (layout.Stations.Length + 2));
@@ -212,12 +242,13 @@ internal sealed class SlabBackground(Floor floor, SlabGeometry geometry, SlabOpt
             foreach (var layer in MajorLayers)
                 PositionLines(layout, layer);
         doc.Regenerate();
+#endif
     }
 
     private double Offset(BuiltInParameter coverParameter, int index)
     {
         var cover = (RebarCoverType)doc.GetElement(floor.get_Parameter(coverParameter).AsElementId());
-        return options.Depths[index] * Mm - options.Bars[index].BarModelDiameter / 2 - cover.CoverDistance;
+        return options.Depths[index] * Mm - options.Bars[index].ModelDiameter() / 2 - cover.CoverDistance;
     }
 
     private static void SetSpacing(AreaReinforcement area, double spacing)
@@ -226,6 +257,7 @@ internal sealed class SlabBackground(Floor floor, SlabGeometry geometry, SlabOpt
         area.get_Parameter(BuiltInParameter.REBAR_SYSTEM_SPACING_BOTTOM_DIR_1).Set(spacing);
     }
 
+#if REVIT2022_OR_GREATER
     private void PositionLines(Layout layout, AreaReinforcementLayerType layer)
     {
         var area = layout.Area;
@@ -291,5 +323,6 @@ internal sealed class SlabBackground(Floor floor, SlabGeometry geometry, SlabOpt
 
         return null;
     }
+#endif
 }
 #endif

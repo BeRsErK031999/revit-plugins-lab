@@ -209,7 +209,7 @@ internal static class SlabOpeningService
                     }
                 }
                 var curves = detail.Points.Zip(detail.Points.Skip(1), (a,b) => (Curve)Line.CreateBound(a,b)).ToList();
-                var bar = Rebar.CreateFromCurvesAndShape(doc, shape, type, null, null, floor, detail.Normal, curves, RebarHookOrientation.Left, RebarHookOrientation.Left);
+                var bar = SlabApi.CreateBar(floor, shape, type, detail.Normal, curves);
                 if (bar == null) throw new InvalidOperationException($"Revit не принял обрамляющий стержень {shape.Name}.");
                 SlabReinforcementService.Tag(bar, schema, floor);
                 checks.Add((new(bar, new List<XYZ[]> { detail.Points }), shape));

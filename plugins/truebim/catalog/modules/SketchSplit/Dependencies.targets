@@ -1,4 +1,7 @@
 <Project>
+  <PropertyGroup Condition="$(RevitYear) &lt; 2022">
+    <DefineConstants>$(DefineConstants);TRUEBIM_SKETCH_PREVIEW</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(AppSource)/Modules/RebarSplit/Revit/RebarSplitAnnotationSnapshot.cs;$(AppSource)/Modules/RebarSplit/Revit/RebarSplitBar.cs;$(AppSource)/Modules/RebarSplit/Revit/RebarSplitElementMap.cs;$(AppSource)/Modules/RebarSplit/Revit/RebarSplitGeometry.cs" />
     <Compile Include="$(AppSource)/Modules/RebarSplit/Models/RebarSplitOptions.cs" />
