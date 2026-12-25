@@ -32,26 +32,37 @@ internal sealed record PipeWitness(Element Target, double Station, Reference Anc
             // Only view geometry exposes the dimensionable centreline of a riser.
             // A projected symbolic line can also be present, without a model reference.
             int end = choose ? chooseEnd(pipe, a, b) : 1;
-            using var options = new Options { View = view, ComputeReferences = true, IncludeNonVisibleObjects = true };
-            var geometry = pipe.get_Geometry(options);
-            if (geometry == null) return null;
-            foreach (var line in geometry.OfType<Line>())
-            {
-                if (!line.IsBound || line.Reference == null ||
-                    !line.GetEndPoint(0).IsAlmostEqualTo(axis.GetEndPoint(0)) ||
-                    !line.GetEndPoint(1).IsAlmostEqualTo(axis.GetEndPoint(1))) continue;
-                // Reject a symbolic reference with only an element id and no geometry path.
-                var stable = line.Reference.ConvertToStableRepresentation(view.Document);
-                if (stable.IndexOf(':') == stable.LastIndexOf(':')) continue;
-                if (line.GetEndPointReference(end) is { } reference)
-                    return new(e, end == 0 ? a : b, reference);
-            }
+            if (AxisEnd(pipe, view, axis, end) is { } reference)
+                return new(e, end == 0 ? a : b, reference);
         }
         if (e is FamilyInstance family)
         {
             var transform = family.GetTransform();
             if (Center(family, transform, normal) is { } center)
                 return new(e, Station(transform.Origin), center);
+        }
+        return null;
+    }
+
+    // LocationCurve describes the pipe, but its endpoints may not be dimensionable.
+    // Obtain a live reference from the view that will own the new dimension.
+    internal static Reference? AxisEnd(Pipe pipe, ViewPlan view, Line axis, int end, string? expected = null)
+    {
+        using var options = new Options { View = view, ComputeReferences = true, IncludeNonVisibleObjects = true };
+        var geometry = pipe.get_Geometry(options);
+        if (geometry == null) return null;
+        foreach (var line in geometry.OfType<Line>())
+        {
+            if (!line.IsBound || line.Reference == null ||
+                !line.GetEndPoint(0).IsAlmostEqualTo(axis.GetEndPoint(0)) ||
+                !line.GetEndPoint(1).IsAlmostEqualTo(axis.GetEndPoint(1))) continue;
+            // Reject a symbolic reference with only an element id and no geometry path.
+            var stable = line.Reference.ConvertToStableRepresentation(view.Document);
+            if (stable.IndexOf(':') == stable.LastIndexOf(':')) continue;
+            if (expected != null && PipePlanGeometry.EndIndex(expected, stable) != end) continue;
+            if (line.GetEndPointReference(end) is { } reference &&
+                (expected == null || reference.ConvertToStableRepresentation(view.Document) == expected))
+                return reference;
         }
         return null;
     }
