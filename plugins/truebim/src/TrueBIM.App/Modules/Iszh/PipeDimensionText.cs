@@ -151,7 +151,18 @@ internal static class PipeDimensionText
             }, box => runs.Free(Project(box)),
             box => symbols.Free(Project(box)), box => fixtures.Free(Project(box)));
         if (result == null) throw new InvalidOperationException("Для чисел нет места. Выберите другую линию.");
-        if (result.Any(p => Math.Abs(p.Y) > 0) && !dim.HasLeader) dim.HasLeader = true;
+        if (result.Any(p => Math.Abs(p.Y) > 0))
+        {
+#if REVIT2021_OR_GREATER
+            if (!dim.HasLeader) dim.HasLeader = true;
+#else
+            // Revit 2019 and 2020 expose the switch only as a dimension parameter.
+            var leader = dim.get_Parameter(BuiltInParameter.DIM_LEADER);
+            if (leader == null || leader.StorageType != StorageType.Integer ||
+                (leader.AsInteger() == 0 && (leader.IsReadOnly || !leader.Set(1))))
+                throw new InvalidOperationException("Не удалось включить выноски размерных чисел. Проверьте тип размера.");
+#endif
+        }
         for (int i = 0; i < labels.Count; i++)
         {
             var target = Point(result[i].X, result[i].Y);
