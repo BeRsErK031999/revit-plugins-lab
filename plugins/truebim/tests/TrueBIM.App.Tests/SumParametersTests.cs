@@ -9,6 +9,27 @@ public sealed class SumParametersTests
     private static ParameterValue Note(string text) => new("Комментарий", "text", "", null, text);
 
     [Fact]
+    public void ParametersMenuIncludesSumCommand()
+    {
+        var menu = Assert.Single(TrueBimRibbon.Buttons, b => b.Name == "TrueBIM_ParametersMenu");
+        var item = Assert.Single(menu.Items, i => i.Name == "TrueBIM_SumParameters");
+        Assert.Equal("Сумма параметров", item.Text);
+        Assert.Equal("TrueBIM.App.Commands.SumParametersCommand", item.CommandClassName);
+    }
+
+    [Fact]
+    public void ProjectLengthsAreSummedBeforeApplyingFactor()
+    {
+        ParameterTotals totals = new();
+        totals.AddElement(-2000011, [new("Длина", "length", "мм", 2000)]);
+        totals.AddElement(-2000011, [new("Длина", "length", "мм", 3000)]);
+        var result = Assert.Single(totals.Calculate(0, 0.001m));
+        Assert.Equal("5000", result.Value);
+        Assert.Equal("мм", result.Unit);
+        Assert.Equal("5", result.Product);
+    }
+
+    [Fact]
     public void CommonCategoriesIncludeOnlyMatchingQuantities()
     {
         ParameterTotals totals = new();
