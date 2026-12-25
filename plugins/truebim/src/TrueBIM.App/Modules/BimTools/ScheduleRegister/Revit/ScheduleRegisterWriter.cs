@@ -71,6 +71,44 @@ public sealed class ScheduleRegisterWriter
             warnings);
     }
 
+    public ScheduleRegisterCreationResult Update(
+        Document document,
+        ViewSchedule schedule,
+        IReadOnlyList<ScheduleRegisterRow> rows,
+        IReadOnlyList<string> warnings)
+    {
+        ScheduleRegisterTemplateValidation validation = inspector.Validate(schedule);
+        if (rows.Count == 0 || !ScheduleRegisterTemplateInspector.CanUpdate(schedule, validation))
+        {
+            throw new InvalidOperationException("Проверьте структуру ведомости и выбранные листы.");
+        }
+
+        using Transaction transaction = new(document, "TrueBIM: обновить ведомость спецификаций");
+        transaction.Start();
+        WriteRows(schedule, validation, rows);
+        document.Regenerate();
+        var written = ScheduleRegisterTemplateInspector.CreateSnapshot(schedule)
+            .HeaderRows.Skip(validation.DataStartRowIndex).ToArray();
+        if (written.Length != rows.Count || rows.Where((row, i) =>
+                Normalize(written[i][0]) != Normalize(row.SheetNumbers)
+                || Normalize(written[i][1]) != Normalize(row.ScheduleTitle)
+                || Normalize(written[i][2]) != Normalize(row.Note)).Any())
+        {
+            transaction.RollBack();
+            throw new InvalidOperationException("Revit изменил содержимое ячеек при записи. Обновление отменено.");
+        }
+
+        if (transaction.Commit() != TransactionStatus.Committed)
+        {
+            throw new InvalidOperationException("Revit не подтвердил обновление ведомости.");
+        }
+
+        return new ScheduleRegisterCreationResult(
+            RevitElementIds.GetValue(schedule.Id), schedule.Name, rows.Count, warnings);
+    }
+
+    private static string Normalize(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n');
+
     private static void WriteRows(
         ViewSchedule schedule,
         ScheduleRegisterTemplateValidation validation,
@@ -89,7 +127,7 @@ public sealed class ScheduleRegisterWriter
             int rowToRemove = header.LastRowNumber;
             if (!header.CanRemoveRow(rowToRemove))
             {
-                throw new InvalidOperationException("Revit не разрешил удалить лишнюю пустую строку шаблона.");
+                throw new InvalidOperationException("Revit не разрешил удалить лишнюю строку ведомости.");
             }
 
             header.RemoveRow(rowToRemove);
@@ -114,7 +152,7 @@ public sealed class ScheduleRegisterWriter
             ScheduleRegisterRow item = rows[index];
             header.SetCellText(row, firstColumn, item.SheetNumbers);
             header.SetCellText(row, firstColumn + 1, item.ScheduleTitle);
-            header.SetCellText(row, firstColumn + 2, string.Empty);
+            header.SetCellText(row, firstColumn + 2, item.Note);
         }
     }
 
