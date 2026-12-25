@@ -17,6 +17,29 @@ public sealed class PipePlanTests
         Assert.Equal(expected, PipePlanGeometry.EndIndex(stable));
     }
 
+    [Theory]
+    [InlineData("p:0:LINEAR/0", "p:0:LINEAR", 0)]
+    [InlineData("p:0:LINEAR/1", "p:0:LINEAR", 1)]
+    [InlineData("p:0:LINEAR/0", "q:0:LINEAR", null)]
+    [InlineData("p:0:LINEAR/0", "p:1:LINEAR", null)]
+    [InlineData("p:0:LINEAR/0", "p", null)]
+    [InlineData("p:0:LINEAR/0", "p:0:LINEAR/0", null)]
+    [InlineData("p:0:LINEAR", "p:0:LINEAR", null)]
+    [InlineData("p:0:LINEAR/10", "p:0:LINEAR", null)]
+    [InlineData("p:0:SURFACE/0", "p:0:SURFACE", null)]
+    public void EndpointRequiresTheExactViewGeometryPath(string reference, string axis, int? end)
+    {
+        Assert.Equal(end, PipePlanGeometry.EndIndex(reference, axis));
+    }
+
+    [Fact]
+    public void CoincidentRisersMustKeepBothAnchorsEvenWhenTheFirstSegmentIsZero()
+    {
+        var original = PipePlanGeometry.OrderedValues(["lower:0:LINEAR", "upper:0:LINEAR", "next:0:LINEAR/0"]);
+        var pasted = PipePlanGeometry.OrderedValues(["upper:0:LINEAR", "upper:0:LINEAR", "next:0:LINEAR/0"]);
+        Assert.NotEqual(original, pasted);
+    }
+
     [Fact]
     public void ReversedEndPointsMatchAfterRemovingLevelOffset()
     {

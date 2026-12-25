@@ -31,6 +31,12 @@ public readonly struct PipePlanGeometry
         return null;
     }
 
+    // A view can expose multiple lines on the same pipe. Match the entire
+    // geometry path before requesting the endpoint from a candidate line.
+    public static int? EndIndex(string stable, string axis) =>
+        stable.Length == axis.Length + 2 && stable.StartsWith(axis, StringComparison.Ordinal)
+            ? EndIndex(stable) : null;
+
     public static string OrderedValues(string[] values)
     {
         string direct = string.Join("/", values);
