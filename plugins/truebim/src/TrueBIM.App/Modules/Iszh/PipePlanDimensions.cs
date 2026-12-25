@@ -25,10 +25,12 @@ internal sealed partial class PipePlanTransfer
                     string stable = r.ConvertToStableRepresentation(doc);
                     if (PipePlanGeometry.EndIndex(stable) is int end)
                     {
-                        if (pipe.Location is not LocationCurve location || !location.Curve.IsBound ||
-                            location.Curve.GetEndPoint(end) == null)
+                        if (pipe.Location is not LocationCurve { Curve: Line { IsBound: true } axis })
                             throw new InvalidOperationException($"Не найден конец {end} трубы {pipe.Id}.");
-                        references.Append(location.Curve.GetEndPointReference(end) ?? r);
+                        var point = PipeWitness.AxisEnd(pipe, target, axis, end, stable);
+                        if (point == null)
+                            throw new InvalidOperationException($"На целевом плане нет привязки к концу {end} трубы {pipe.Id}.");
+                        references.Append(point);
                     }
                     else references.Append(stable.EndsWith(":0:LINEAR", StringComparison.Ordinal) ? new Reference(pipe) : r);
                 }
