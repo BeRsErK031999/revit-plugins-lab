@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="../Version.props" />
+  <Import Project="../../RevitStandalone.props" />
   <PropertyGroup>
-    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms Condition="'$(TargetFramework)' != 'net48'">true</UseWindowsForms>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <UseWPF>true</UseWPF>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
@@ -9,13 +11,13 @@
     <AssemblyName>TrueBIM.Catalog.$(CatalogId)</AssemblyName>
     <RootNamespace>TrueBIM.App</RootNamespace>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <RevitYear Condition="'$(RevitYear)' == ''">2024</RevitYear>
-    <DefineConstants>$(DefineConstants);REVIT2020_OR_GREATER;REVIT2021_OR_GREATER;TRUEBIM_SLAB_OPENINGS</DefineConstants>
-    <DefineConstants Condition="'$(RevitYear)' == '2024'">$(DefineConstants);REVIT2022_OR_GREATER;REVIT2023_OR_GREATER;REVIT2024_OR_GREATER</DefineConstants>
+    <DefineConstants>$(DefineConstants);TRUEBIM_SLAB_OPENINGS</DefineConstants>
+    <DefineConstants Condition="'$(CatalogId)' == 'SlabReinforcement' and $(RevitYear) &lt; 2022">$(DefineConstants);TRUEBIM_SLAB_LEGACY</DefineConstants>
+    <DefineConstants Condition="'$(CatalogId)' == 'SelectionBox'">$(DefineConstants);TRUEBIM_STANDALONE_SELECTION_BOX</DefineConstants>
     <AppSource>../src/TrueBIM.App</AppSource>
-    <RevitApiRoot Condition="'$(RevitApiRoot)' == ''">$(ProgramW6432)/Autodesk/Revit $(RevitYear)</RevitApiRoot>
   </PropertyGroup>
   <ItemGroup>
+    <Using Remove="System.Windows.Forms;System.Drawing" />
     <Reference Include="RevitAPI" HintPath="$(RevitApiRoot)/RevitAPI.dll" Private="false" />
     <Reference Include="RevitAPIUI" HintPath="$(RevitApiRoot)/RevitAPIUI.dll" Private="false" />
     <Compile Include="$(AppSource)/Guard.cs;$(AppSource)/Compatibility/*.cs;$(AppSource)/Services/RevitElementIds.cs;$(AppSource)/Services/Logging/*.cs" />
@@ -37,7 +39,7 @@
     <Reference Include="System.IO.Compression.FileSystem" />
   </ItemGroup>
   <ItemGroup Condition="'$(CatalogId)' != 'SystemDesignation' and '$(CatalogId)' != 'SlabReinforcement' and '$(CatalogId)' != 'SelectionBox'">
-    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+    <PackageReference Condition="'$(TargetFramework)' == 'net48'" Include="System.Text.Json" Version="8.0.5" />
   </ItemGroup>
   <Import Project="modules/$(CatalogId)/Dependencies.targets" Condition="Exists('modules/$(CatalogId)/Dependencies.targets')" />
   <Import Project="modules/Iszh.targets" Condition="'$(ModulePath)' == 'Iszh'" />
@@ -47,7 +49,7 @@
     <EmbeddedResource Include="$(AppSource)/Modules/Lagarma/LG_P11.csv" LogicalName="Lagarma.LG_P11.csv" />
     <EmbeddedResource Include="$(AppSource)/Modules/Lagarma/Shared.txt" LogicalName="Lagarma.Shared.txt" />
   </ItemGroup>
-  <Target Name="ValidateCatalogHost" BeforeTargets="ResolveReferences">
-    <Error Condition="'$(RevitYear)' != '2021' and '$(RevitYear)' != '2024'" Text="Supported catalog targets are Revit 2021 and 2024." />
-  </Target>
+  <ItemGroup Condition="'$(TargetFramework)' != 'net48'">
+    <Reference Remove="System.Windows.Forms;System.Drawing;System.IO.Compression;System.IO.Compression.FileSystem" />
+  </ItemGroup>
 </Project>

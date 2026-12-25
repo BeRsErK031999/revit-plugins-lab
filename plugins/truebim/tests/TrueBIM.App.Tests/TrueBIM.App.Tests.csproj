@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <DefineConstants>$(DefineConstants);TRUEBIM_SLAB_LEGACY</DefineConstants>
     <TestRevitYear Condition="'$(RevitVersion)' == ''">2025</TestRevitYear>
     <TestRevitYear Condition="'$(RevitVersion)' != ''">$(RevitVersion)</TestRevitYear>
     <TestRevitApiRoot Condition="'$(RevitApiRoot)' == ''">C:\Program Files\Autodesk\Revit $(TestRevitYear)</TestRevitApiRoot>
@@ -21,6 +22,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../../src/TrueBIM.App/Modules/SlabReinforcement/SlabLegacyRows.cs" Link="SlabLegacyRows.cs" />
     <Reference Include="RevitAPI">
       <HintPath>$(TestRevitApiRoot)\RevitAPI.dll</HintPath>
       <Private>false</Private>

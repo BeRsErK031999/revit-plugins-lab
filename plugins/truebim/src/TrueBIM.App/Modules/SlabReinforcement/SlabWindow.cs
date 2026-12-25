@@ -98,6 +98,15 @@ internal sealed class SlabWindow : TrueBimWindow
         panel.Children.Add(new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         Content = panel;
         Heading($"Плита {floor.Id} · {floor.Name}");
+#if TRUEBIM_SLAB_LEGACY
+        body.Children.Add(new TextBlock
+        {
+            Text = "Revit 2019–2021. Только прямоугольные плиты без вырезов. " +
+                "При изменении шага создаются отдельные области. Если Revit сместит ряды, операция отменится.",
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 8)
+        });
+#endif
         var types = new FilteredElementCollector(floor.Document).OfClass(typeof(RebarBarType)).Cast<RebarBarType>().OrderBy(t => t.Name).Select(t => new BarChoice(t)).ToList();
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(135) });

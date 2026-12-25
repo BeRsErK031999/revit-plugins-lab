@@ -10,6 +10,38 @@ public static class SelectionBoxService
 #if REVIT2023_OR_GREATER
         // GetElementIds loses the selected element inside a link, including mixed selections.
         return uiDocument.Selection.GetReferences();
+#elif TRUEBIM_STANDALONE_SELECTION_BOX
+        // Legacy GetElementIds cannot distinguish an entire link from its children.
+        // Never silently frame the link or reduce a mixed selection to just local IDs.
+        var ids = uiDocument.Selection.GetElementIds();
+        var local = new List<Reference>();
+        foreach (ElementId id in ids)
+        {
+            Element element = uiDocument.Document.GetElement(id);
+            if (element != null && element is not RevitLinkInstance)
+                local.Add(new Reference(element));
+        }
+        var dialog = new TaskDialog("Рамка выбора")
+        {
+            MainInstruction = "Выберите, по каким элементам построить рамку",
+            MainContent = "Revit 2019–2022 не передаёт предварительный выбор внутри связей. " +
+                "Для элементов связи потребуется повторный выбор. Объединить его с выбором в текущем проекте нельзя.",
+            CommonButtons = TaskDialogCommonButtons.Cancel,
+            DefaultButton = TaskDialogResult.Cancel
+        };
+        if (local.Count > 0 && local.Count == ids.Count)
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, $"Только выбранные элементы текущего проекта ({local.Count})");
+        dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Выбрать элементы внутри RVT-связи");
+        switch (dialog.Show())
+        {
+            case TaskDialogResult.CommandLink1:
+                return local;
+            case TaskDialogResult.CommandLink2:
+                return uiDocument.Selection.PickObjects(Autodesk.Revit.UI.Selection.ObjectType.LinkedElement,
+                    "Выберите элементы внутри связей и нажмите «Готово»");
+            default:
+                throw new System.OperationCanceledException();
+        }
 #else
         throw new InvalidOperationException("Предварительный выбор элементов внутри связей доступен этой команде начиная с Revit 2023. В Revit 2019–2022 API не передаёт такой выбор плагину.");
 #endif
