@@ -71,7 +71,7 @@ public static class TrueBimRibbon
             "Ставит шаги осей и общий габарит на плане этажа с просмотром результата."),
         new(IszhPanelName, "TrueBIM_IszhPipeDimensions", "Размеры на плане",
             $"{CommandNamespace}.{nameof(IszhPipeDimensionsCommand)}", TrueBimIcon.AutoDimensions,
-            "Привязывает выбранные параллельные трубы к оси на плане. Укажите место размерной линии."),
+            "Привязывает к оси трубы, стояки, фитинги, арматуру и сантехнические приборы. Укажите место линии и проверьте размеры."),
         new(IszhPanelName, "TrueBIM_IszhScheduleExcel", "Экспорт в Excel",
             $"{CommandNamespace}.{nameof(IszhScheduleExcelCommand)}", TrueBimIcon.Export,
             "Сохраняет отображаемые строки спецификации Revit в книге XLSX."),
