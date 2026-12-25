@@ -6,6 +6,97 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Theory]
+    [InlineData(-2175, -5680, 18799)]
+    [InlineData(19325, -5680, 18799)]
+    public void ShortenedJointCannotPutItsFirstNumberInTheNextBay(double axis, double bottom, double top)
+    {
+        var layout = new PlanLayout(100);
+        layout.Grid(new(-8, bottom, 8, top));
+        var lane = new DimensionLane(true, axis, 100);
+        Assert.True(lane.RefitJoint(layout, [280, 840, 2760], 0, [540, 705], 415,
+            [new(420, axis), new(1800, axis)]));
+        Assert.Equal(-390, lane.Labels[0].Anchor.X);
+        Assert.Equal(1800, lane.Labels[1].Anchor.X);
+    }
+
+    [Theory]
+    [InlineData(-470, 705, 420)]
+    [InlineData(280, 540, -390)]
+    public void RebindingTheFirstWitnessPreservesExistingLabelsAboveTagControls(
+        double start, double width, double expected)
+    {
+        var layout = new PlanLayout(100);
+        layout.Reserve(new(1600, 18115, 2150, 19315));
+        double[] ticks = [start, 840, 2760, 4440, 4560];
+        double[] widths = [width, 705, 705, 540];
+        PlanPoint[] previous = [new(0, 19325), new(1800, 19325), new(4020, 19325), new(4500, 19840)];
+        var lane = new DimensionLane(true, 19325, 100);
+        Assert.True(lane.RefitJoint(layout, ticks, 0, widths, 415, previous));
+        Assert.Equal(expected, lane.Labels[0].Anchor.X);
+        Assert.Equal(previous.Skip(1), lane.Labels.Skip(1).Select(l => l.Anchor));
+        Assert.Equal(2, lane.Lines.Count);
+        Assert.True(lane.Lines[0].Right > ticks.Last());
+        Assert.True(lane.Lines[1].Top > previous.Last().Y);
+        layout.Reserve(new(500, 19300, 700, 19400));
+        Assert.False(new DimensionLane(true, 19325, 100).RefitJoint(layout, ticks, 0, widths, 415, previous));
+    }
+
+    [Theory]
+    [InlineData(-20, 280, 280, 840, true)]
+    [InlineData(20, 280, 280, 840, false)]
+    [InlineData(-20, 260, 280, 840, false)]
+    [InlineData(-420, -120, -120, 840, false)]
+    [InlineData(-20, 280, 280, 2760, false)]
+    public void SectionJointRequiresACapAcrossTheGridMeetingTheShortFirstReturn(
+        double start, double end, double edge, double next, bool expected)
+    {
+        const double mm = 1 / 304.8;
+        const double grid = 50;
+        Assert.Equal(expected, PlanLayout.JointReturn(grid, grid + start * mm, grid + end * mm,
+            grid + edge * mm, grid + next * mm, 1000 * mm));
+    }
+
+    [Theory]
+    [InlineData(-470, -20, 18780, true)]
+    [InlineData(-460, -10, 18780, true)]
+    [InlineData(-885, -565, 18520, false)]
+    [InlineData(-470, -20, 18520, false)]
+    [InlineData(-470, -100, 18780, false)]
+    [InlineData(-1670, -20, 18780, false)]
+    [InlineData(-140, -20, 18780, false)]
+    public void NeighbouringCapMustMeetBothTheSeamAndTheProjectingTip(
+        double start, double end, double axis, bool expected) =>
+        Assert.Equal(expected, PlanLayout.JointCap(-20, 18675, start, end, axis, 120, 1000));
+
+    [Fact]
+    public void OnlyTheUpperJointMovesBelowCoincidentLinkedGridHeads()
+    {
+        var layout = new PlanLayout(100);
+        layout.Grid(new(-8, -5637, 8, 18807));
+        layout.GridContinuation(new(-608, -4535, -592, 20008));
+        Assert.Equal(20175, layout.JointAxis(20175, 18675, 0, 36000));
+        layout.GridContinuation(new(-8, -4535, 8, 20008));
+        Assert.Equal(19325, layout.JointAxis(20175, 18675, 0, 36000));
+        Assert.Equal(-2175, layout.JointAxis(-2175, -675, 0, 36000));
+        Assert.Equal(21275, layout.JointAxis(21275, 18675, 0, 36000));
+    }
+
+    [Theory]
+    [InlineData(280, 540, -390)]
+    [InlineData(-470, 705, 420)]
+    public void JointLabelClearsTheFirstGridAndKeepsTheNextBay(
+        double first, double width, double expected)
+    {
+        var layout = new PlanLayout(100);
+        var lane = new DimensionLane(true, -2175, 100);
+        double[] ticks = [first, 840, 2760, 4440, 6360, 7865];
+        Assert.True(lane.Fit(layout, ticks, lane.Axis, [width, 705, 705, 705, 705], 415, false));
+        lane.ClearPierText(layout, ticks, [0, 3600, 7200], jointGrid: 0);
+        Assert.Equal(new[] { expected, 1800, 4020, 5400, 6780 }, lane.Labels.Select(l => l.Anchor.X));
+        Assert.All(lane.Labels, l => Assert.Equal(lane.Axis, l.Anchor.Y));
+    }
+
+    [Theory]
     [InlineData("19", 1.0, 0.1)]
     [InlineData("103", 2.0, 1)]
     [InlineData("103", -2.0, 2)]
@@ -367,6 +458,36 @@ public sealed class PlanAnnotationLayoutTests
     {
         var layout = new PlanLayout(1);
         Assert.Equal(0, layout.OpenSide(new(0, 0), true));
+    }
+
+    [Theory]
+    [InlineData(4, 7, 0, 4, 4, 8, true)]
+    [InlineData(4, 2, 4, 8, 0, 4, true)]
+    [InlineData(-4, -7, -4, 0, -8, -4, true)]
+    [InlineData(4, 7, 0, 4, 4, 6, false)]
+    [InlineData(4, 7, 0, 3, 4, 8, false)]
+    [InlineData(4, 7, 0, 4, 3, 8, false)]
+    [InlineData(4, 2, 4, 8, 3, 4, false)]
+    [InlineData(4, 2, 4, 8, 0, 5, false)]
+    [InlineData(4, 4, 0, 4, 4, 8, false)]
+    public void SteppedFloorMustTurnAtTheJointAndReachTheRow(double joint, double line, double low,
+        double high, double nextLow, double nextHigh, bool expected)
+    {
+        Assert.Equal(expected, PlanLayout.FloorStep(joint, line, low, high, nextLow, nextHigh));
+    }
+
+    [Theory]
+    [InlineData(0, 0, 10, 5, 12, true)]
+    [InlineData(0, 0, 10, 5, -12, true)]
+    [InlineData(0, 0, 10, 5, 0, false)]
+    [InlineData(1, 0, 11, 5, 12, false)]
+    [InlineData(0, 1, 10, 6, 12, false)]
+    [InlineData(0, 0, 10, 4, 12, false)]
+    [InlineData(0, 0, 9, 5, 12, false)]
+    public void StackedFloorsRequireTheSameExtentsAtDifferentHeights(double left, double bottom,
+        double right, double top, double height, bool expected)
+    {
+        Assert.Equal(expected, PlanLayout.StackedFloors(new(0, 0, 10, 5), 0, new(left, bottom, right, top), height));
     }
 
     [Theory]
@@ -1369,6 +1490,93 @@ public sealed class PlanAnnotationLayoutTests
     [InlineData(false, 1400, false)]
     public void HighOpeningTiesBelongOnlyOnFacades(bool exterior, int height, bool expected) =>
         Assert.Equal(expected, PlanLayout.DimensionOpening(exterior, height / 304.8, 1200 / 304.8));
+
+    [Theory]
+    [InlineData(true, 75, 75, 3845, 3845, true)]
+    [InlineData(false, 75, 75, 3845, 3845, false)]
+    [InlineData(true, 0, 0, 3845, 3845, false)]
+    [InlineData(true, 75, 40, 3845, 3845, false)]
+    [InlineData(true, 75, 75, 3845, 3680, false)]
+    public void OnlyTheLowerSymmetricRecessesAreSpanned(bool bottom, double left, double right,
+        double firstBay, double lastBay, bool expected) =>
+        Assert.Equal(expected, PlanLayout.SpanRecessedCorners(bottom, left / 304.8, right / 304.8, 0,
+            firstBay / 304.8, lastBay / 304.8));
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FacadeNumbersFitBetweenGridAndWitnessWithoutMovingTicks(bool horizontal)
+    {
+        var layout = new PlanLayout(1);
+        var lane = new DimensionLane(horizontal, -21.65, 1);
+        double[] ticks = [-6.65, 3.3, 4.5, 31.5, 40.5, 67.5, 78.65];
+        Assert.True(lane.Fit(layout, ticks, lane.Axis, [5.4, 5.4, 7.05, 5.4, 7.05, 7.05], 4.15, false));
+        var thickness = lane.Labels[1];
+        var line = lane.Lines[0];
+        lane.ClearPierText(layout, ticks, [0, 36, 72]);
+        Assert.Equal(lane.Point(-3.325, lane.Axis), lane.Labels[0].Anchor);
+        Assert.Equal(thickness, lane.Labels[1]);
+        Assert.Equal(lane.Point(38.25, lane.Axis), lane.Labels[3].Anchor);
+        Assert.Equal(lane.Point(75.325, lane.Axis), lane.Labels[5].Anchor);
+        Assert.Equal(line, lane.Lines[0]);
+    }
+
+    [Fact]
+    public void RecessedPierShelfClearsItsOwnWitnessAndReservesTheNewLeader()
+    {
+        var layout = new PlanLayout(1);
+        var lane = new DimensionLane(true, -20.15, 1);
+        double[] ticks = [-5, 33.45, 38.55, 69.45];
+        layout.Grid(new(35.92, -30, 36.08, 10));
+        Assert.True(lane.Fit(layout, ticks, lane.Axis, [7.05, 5.4, 7.05], 4.15, false));
+        var before = lane.Labels[1];
+        var outer = lane.Labels[0];
+        Assert.True(before.Bounds.Right > ticks[1]);
+        lane.ClearPierText(layout, ticks, [0, 36]);
+        var after = lane.Labels[1];
+        Assert.Equal(ticks[1] - 1, after.Bounds.Right, 6);
+        Assert.Equal(before.Anchor.Y, after.Anchor.Y);
+        Assert.Equal(outer, lane.Labels[0]);
+        Assert.Equal(PlanBox.Span(new(36, lane.Axis), after.Anchor).Expand(0.18), lane.Lines[1]);
+    }
+
+    [Fact]
+    public void PierTextStaysPutWhenThereIsNoFreeHalf()
+    {
+        var layout = new PlanLayout(1);
+        var lane = new DimensionLane(true, 0, 1);
+        double[] ticks = [0, 9];
+        Assert.True(lane.Fit(layout, ticks, lane.Axis, [5.4], 4.15, false));
+        var before = lane.Labels.Single();
+        lane.ClearPierText(layout, ticks, [3, 6]);
+        Assert.Equal(before, lane.Labels.Single());
+        layout.Reserve(new(7, 0, 9, 3));
+        lane.ClearPierText(layout, ticks, [4.5]);
+        Assert.Equal(before, lane.Labels.Single());
+    }
+
+    [Fact]
+    public void CutPiersCanReplaceInsetSillsOnlyWithBothEndReturnsAndCompleteBays()
+    {
+        const double mm = 1 / 304.8;
+        var returns = new[] { 330, 3150, 3930, 6750, 7530, 10350 }
+            .Select(x => (Left: x * mm, Right: (x + 120) * mm, Tip: -505 * mm)).ToList();
+        List<int> Match(double firstSill = 840) =>
+            PlanLayout.SillPierReturns(returns, -665 * mm, 11465 * mm, firstSill * mm, 9960 * mm, 1000 * mm);
+        var cut = Match();
+        Assert.Equal(new[] { 0, 1, 2, 3, 4, 5 }, cut);
+        Assert.Equal(1115, returns[cut[0]].Right / mm + 665, 5);
+        Assert.Equal(995, returns[cut[0]].Left / mm + 665, 5);
+        Assert.Equal(2700, (returns[cut[1]].Left - returns[cut[0]].Right) / mm, 5);
+        Assert.Empty(Match(450));
+        returns[3] = (6760 * mm, 6880 * mm, -505 * mm);
+        returns[4] = (7540 * mm, 7660 * mm, -505 * mm);
+        Assert.Empty(Match());
+        returns[3] = (6750 * mm, 6870 * mm, -505 * mm);
+        returns[4] = (7530 * mm, 7650 * mm, -505 * mm);
+        returns.RemoveAt(0);
+        Assert.Empty(Match());
+    }
 
     [Fact]
     public void ReturnPairsUseOutsideFacesAndIgnoreIsolatedRevealsAndDifferentDepths()

@@ -22,8 +22,18 @@ internal static class PlanDimensionLayout
     private static double Width(Label label, double size) =>
         Math.Max(1.6, (label.Text.Length == 0 ? 4 : label.Text.Length) * 0.66 + 0.18) * size;
 
-    public static void ReserveExisting(PlanContext plan, Dimension dim)
+    public static void ReserveExisting(PlanContext plan, Dimension dim, bool release = false)
     {
+        void Text(PlanBox box)
+        {
+            if (release) plan.Layout.Release(box);
+            else plan.Layout.Reserve(box);
+        }
+        void LineBox(PlanBox box)
+        {
+            if (release) plan.Layout.ReleaseDimension(box);
+            else plan.Layout.Dimension(box);
+        }
         try
         {
             if (dim.Curve is Line line)
@@ -37,12 +47,12 @@ internal static class PlanDimensionLayout
                     {
                         var bounds = new PlanDimensionText(plan.Project(label.Position), Width(label, size),
                             size + 1.65 * plan.Paper, horizontal).Bounds;
-                        plan.Layout.Reserve(bounds.Expand(0.35 * plan.Paper));
+                        Text(bounds.Expand(0.35 * plan.Paper));
                         if (Math.Abs((label.Position - label.Origin).DotProduct(
                             horizontal ? plan.View.UpDirection : plan.View.RightDirection)) > 0.01 * plan.Paper)
-                            plan.Layout.Dimension(PlanBox.Span(plan.Project(label.Origin), plan.Project(label.Position))
+                            LineBox(PlanBox.Span(plan.Project(label.Origin), plan.Project(label.Position))
                                 .Expand(0.18 * plan.Paper));
-                        plan.Layout.Dimension(PlanBox.Span(plan.Project(label.Origin - along * (label.Length / 2)),
+                        LineBox(PlanBox.Span(plan.Project(label.Origin - along * (label.Length / 2)),
                             plan.Project(label.Origin + along * (label.Length / 2))).Expand(0.18 * plan.Paper));
                     }
                     return;
@@ -54,12 +64,12 @@ internal static class PlanDimensionLayout
         {
             // Locked, radial or equality dimensions may have no adjustable text point.
         }
-        if (plan.Bounds(dim) is { } box) plan.Layout.Reserve(box);
+        if (plan.Bounds(dim) is { } box) Text(box);
     }
 
     public static DimensionLane Arrange(PlanContext plan, Dimension dim, IReadOnlyList<double> stations,
         bool horizontal, double axis, double? wallAxis, bool keepSide, IReadOnlyList<double>? sections,
-        bool corridor, bool fixedSection = false)
+        bool corridor, bool fixedSection, bool clearPiers, double? jointGrid, Dimension? previousJoint)
     {
         double paper = plan.Paper;
         var size = TextSize(plan, dim);
@@ -85,6 +95,22 @@ internal static class PlanDimensionLayout
             candidates = candidates.Concat(new[] { wallAxis.Value + inset, wallAxis.Value - inset });
         }
         if (fixedSection) candidates = sections ?? new[] { axis };
+        if (previousJoint != null && jointGrid is { } grid)
+        {
+            // Only the first witness changes. Revit includes invisible
+            // family controls in existing tag bounds. Fitting the unchanged
+            // bays again can therefore reject an already clear printed row.
+            var old = Read(previousJoint).OrderBy(l => Along(plan.Project(l.Origin))).ToList();
+            if (previousJoint.GetTypeId() != dim.GetTypeId() || old.Count != labels.Count ||
+                old.Skip(1).Where((l, i) => l.Origin.DistanceTo(labels[i + 1].Origin) > 0.5 / 304.8 ||
+                    !PlanLayout.Matches(l.Length, labels[i + 1].Length)).Any())
+                throw new InvalidOperationException("Изменились тип или положение остальных участков стыка.");
+            var anchors = old.Select(l => plan.Project(l.Position)).ToList();
+            best = new DimensionLane(horizontal, axis, paper);
+            if (!best.RefitJoint(plan.Layout, stations, grid, widths, size + 1.65 * paper, anchors))
+                throw new InvalidOperationException("Нет места для первого размера стыка.");
+            candidates = [];
+        }
         foreach (var position in candidates)
         {
             // A long section must stay inside the range where the walls
@@ -94,8 +120,14 @@ internal static class PlanDimensionLayout
             if (keepSide && wallAxis.HasValue && (position - wallAxis.Value) * (axis - wallAxis.Value) < 0) continue;
             var lane = new DimensionLane(horizontal, position, paper);
             var origin = sections?.Contains(position) == true ? position : wallAxis ?? axis;
+            bool shortTie = !corridor && wallAxis == axis && sections != null && widths.Count is >= 2 and <= 4;
+            if (shortTie && !plan.Layout.FitsBesideMarkedOpening(lane.Point(stations[0], position),
+                lane.Point(stations[widths.Count], position), size + 1.65 * paper)) continue;
             if (!lane.Fit(plan.Layout, stations, origin, widths, size + 1.65 * paper, wallAxis.HasValue,
-                through: wallAxis == axis || fixedSection, corridor: corridor)) continue;
+                through: wallAxis == axis || fixedSection, corridor: corridor, fixedSection: fixedSection)) continue;
+            if (shortTie && lane.Labels.Any(label => !plan.Layout.FitsBesideMarkedOpening(
+                new(label.Bounds.Left, label.Bounds.Bottom), new(label.Bounds.Right, label.Bounds.Top),
+                label.Height + 0.35 * paper))) continue;
             // The longitudinal section is shared with the doorway rows.
             // Keep their clearance when the proposed position already fits.
             if (corridor && position == axis)
@@ -125,6 +157,14 @@ internal static class PlanDimensionLayout
             if (cost < 1) break;
         }
         if (best == null) throw new InvalidOperationException("Нет свободного ряда для всех чисел размера.");
+        if (previousJoint == null && (clearPiers || jointGrid != null))
+        {
+            var direction = horizontal ? plan.View.UpDirection : plan.View.RightDirection;
+            var grids = plan.Visible.OfType<Grid>().Select(g => g.Curve).OfType<Line>()
+                .Where(l => Math.Abs(l.Direction.DotProduct(direction)) > 0.999999)
+                .Select(l => Along(plan.Project(l.GetEndPoint(0)))).ToList();
+            best.ClearPierText(plan.Layout, stations, grids, jointGrid);
+        }
         if (wallAxis == axis && !corridor && widths.Count == 2 && sections != null &&
             Math.Min(stations[1] - stations[0], stations[2] - stations[1]) <= paper)
             best.ClearTieGrid(plan.Layout, stations);

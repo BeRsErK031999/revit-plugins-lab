@@ -13,7 +13,9 @@ internal sealed class PlanContext
     public IReadOnlyList<Element> Visible { get; }
     public IReadOnlyList<Wall> Walls { get; }
     public IReadOnlyList<RevitLinkInstance> Links { get; }
-    public IReadOnlyList<Dimension> Dimensions { get; }
+    private readonly List<Dimension> dimensions;
+    public IReadOnlyList<Dimension> Dimensions => dimensions;
+    private readonly HashSet<ElementId> newJoints = [];
     public List<(ElementId Host, ElementId Type, PlanPoint Point)> FloorPositions { get; } = [];
     public HashSet<ElementId> Selection { get; }
     public HashSet<(ElementId Host, ElementId Type)> Tagged { get; } = [];
@@ -30,6 +32,7 @@ internal sealed class PlanContext
     public int Created => Tags + Spots + Chains + Details;
     public Action<string>? Progress { get; set; }
     private readonly HashSet<ElementId> original;
+    private readonly HashSet<ElementId> markedOpenings = [];
     private readonly Dictionary<ElementId, PlanBox> footprints = [];
 
     public PlanContext(ViewPlan view, ICollection<ElementId> selection)
@@ -52,7 +55,7 @@ internal sealed class PlanContext
             (selection.Count == 0 || Selection.Contains(room.Id))).Select(room => room.Id).ToList();
         if (unresolved.Count != 0)
             Issues.Add($"Помещения без расчётной площади ({unresolved.Count}). Проверьте границы и связи. ID {string.Join(", ", unresolved)}.");
-        Dimensions = new FilteredElementCollector(Document, view.Id).OfClass(typeof(Dimension))
+        dimensions = new FilteredElementCollector(Document, view.Id).OfClass(typeof(Dimension))
             .Cast<Dimension>().ToList();
         foreach (var spot in Dimensions.OfType<SpotDimension>())
         {
@@ -161,7 +164,12 @@ internal sealed class PlanContext
             if (host.get_Geometry(options) is not { } geometry) return false;
             Read(geometry);
             if (points.Count == 0) return false;
-            if (CategoryOf(host) == BuiltInCategory.OST_GenericModel) footprints[host.Id] = Envelope(points);
+            if (CategoryOf(host) == BuiltInCategory.OST_GenericModel)
+            {
+                var bounds = Envelope(points);
+                footprints[host.Id] = bounds;
+                if (markedOpenings.Contains(host.Id)) Layout.MarkedOpening(bounds);
+            }
             return true;
         }
         catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
@@ -202,6 +210,12 @@ internal sealed class PlanContext
             Layout.Boundary(Project(points[i - 1]), Project(points[i]));
     }
 
+    public void TrackJoint(ElementId current, Dimension? previous)
+    {
+        if (previous != null) dimensions.Remove(previous);
+        newJoints.Add(current);
+    }
+
     private IEnumerable<Element> OwnedAnnotations() =>
         new FilteredElementCollector(Document).OwnedByView(View.Id)
             .Where(e => e is IndependentTag or RoomTag or Dimension || EntryNotes.Contains(e.Id));
@@ -214,6 +228,10 @@ internal sealed class PlanContext
         Progress?.Invoke("Проверка оформления на виде");
         var added = OwnedAnnotations().Where(e => !original.Contains(e.Id)).ToList();
         var visible = new HashSet<ElementId>(new FilteredElementCollector(Document, View.Id).ToElementIds());
+        // Revit resolves the linked references only after the parent transaction commits.
+        if (!newJoints.IsSubsetOf(visible) || newJoints.Any(id =>
+            Document.GetElement(id) is not Dimension d || !d.IsValid || !d.AreReferencesAvailable))
+            throw new InvalidOperationException("Размер стыка не виден или потерял опору. Изменения отменены.");
         var hidden = added.Where(e => !visible.Contains(e.Id)).Select(e => e.Id).ToList();
         if (hidden.Count != 0)
         {
@@ -242,9 +260,25 @@ internal sealed class PlanContext
         if (CategoryOf(tag) == BuiltInCategory.OST_GenericModelTags && tag.HasLeader && element != null)
         {
             // On a repeat run Revit's bounds may exclude the attached part
-            // of the leader or the projecting end of the horizontal shelf.
+            // of the leader or the projecting end of the shelf.
             var half = Math.Max(2.5, tag.TagText.TrimEnd('-').Length * 0.85) * Paper;
-            Layout.Reserve(new(head.X - half, head.Y - 1.2 * Paper, head.X + half, head.Y + 4.2 * Paper));
+            PlanBox Shelf() => PlanLayout.ShelfBounds(head, half, Paper, tag.TagOrientation == TagOrientation.Vertical);
+#if REVIT2022_OR_GREATER
+            if (tag.LeaderEndCondition == LeaderEndCondition.Free &&
+                Document.GetElement(tag.GetTypeId()) is FamilySymbol { Name: "(С полкой) Марка" } type &&
+                type.FamilyName is "(Марка) Отверстие" or "(Марка) Обобщенная модель")
+            {
+                var number = tag.TagText.TrimEnd('-');
+                half = PlanLayout.ExistingShelfHalfWidth(number, Paper);
+                if (number.Length is >= 1 and <= 3 && number.All(char.IsDigit) &&
+                    Dimensions.Any(d => d is not SpotDimension))
+                {
+                    markedOpenings.Add(host);
+                    Layout.MarkedOpening(Shelf());
+                }
+            }
+#endif
+            Layout.Reserve(Shelf());
 #if REVIT2022_OR_GREATER
             var reference = tag.GetTaggedReferences().FirstOrDefault(r => r.ElementId == host);
             if (reference != null && Bounds(element) is { } box)

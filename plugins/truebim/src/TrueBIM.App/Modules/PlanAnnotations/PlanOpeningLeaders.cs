@@ -1,0 +1,508 @@
+namespace TrueBIM.App.Modules.PlanAnnotations;
+
+public readonly record struct OpeningLeader(PlanPoint End, PlanPoint Bend, PlanPoint Head);
+public readonly record struct OpeningNote(PlanBox Hole, OpeningLeader Original, string Number, double Half);
+
+public sealed partial class PlanLayout
+{
+    private readonly HashSet<PlanBox> dimensionLabels = [];
+    private readonly List<PlanBox> markedOpenings = [];
+
+    public void MarkedOpening(PlanBox footprint) => markedOpenings.Add(footprint);
+
+    // Keep an extra short tie at least one printed label height from
+    // an already tagged cut. The free end can lie anywhere in the cut,
+    // so the bounding box of the tag alone is insufficient on repeat.
+    public bool FitsBesideMarkedOpening(PlanPoint start, PlanPoint end, double labelHeight) =>
+        !markedOpenings.Any(PlanBox.Span(start, end).Expand(labelHeight).Intersects);
+
+    // On repeat, leave a millimetre of paper beside the existing shelf.
+    // A rerouted shelf can otherwise open a narrow slot for a new dimension
+    // line right beside the end of the rule.
+    public static double ExistingShelfHalfWidth(string number, double paper)
+    {
+        var half = Math.Max(2.5, number.Length * 0.85);
+        return (half + (number.Length is >= 1 and <= 3 && number.All(char.IsDigit) ? 1 : 0)) * paper;
+    }
+
+    public OpeningMap OpeningObstacles(HashSet<PlanBox> slots, HashSet<(PlanPoint, PlanPoint)> replaced)
+    {
+        var map = new OpeningMap(paper);
+        foreach (var grid in tagGrids) map.Grid(grid.Expand(-0.01 * paper));
+        foreach (var box in occupied)
+            if (!slots.Contains(box) && !dimensionLabels.Contains(box)) map.Block(box);
+        foreach (var box in model) map.Wall(box);
+        foreach (var edge in boundaries) map.Edge(edge.From, edge.To);
+        foreach (var line in leaders)
+            if (!replaced.Contains(line)) map.Stroke(line.From, line.To);
+        return map;
+    }
+
+    // Only move the number of a new, short dimension if it straddles a
+    // parallel grid next to a blocked opening. Keep it on its own side
+    // of the dimension line. Neither the line nor its references move.
+    public PlanPoint? InsetNumber(PlanPoint p, PlanPoint origin, bool horizontal)
+    {
+        double offset = horizontal ? p.Y - origin.Y : p.X - origin.X;
+        if (Math.Abs(offset) < 4.8 * paper) return null;
+        foreach (var g in grids)
+        {
+            if (horizontal != (g.Right - g.Left > g.Top - g.Bottom)) continue;
+            if (horizontal ? p.X < g.Left || p.X > g.Right : p.Y < g.Bottom || p.Y > g.Top) continue;
+            var cross = horizontal ? (g.Top + g.Bottom) / 2 : (g.Left + g.Right) / 2;
+            var distance = (horizontal ? cross - p.Y : p.X - cross);
+            if (distance < 0.6 * paper || distance > 2.8 * paper) continue;
+            var shift = (distance + 0.4 * paper) * (horizontal ? 1 : -1);
+            if (Math.Abs(offset + shift) < 3.65 * paper || Math.Abs(offset + shift) >= Math.Abs(offset)) continue;
+            return horizontal ? p.Shift(0, shift) : p.Shift(shift, 0);
+        }
+        return null;
+    }
+
+    public sealed partial class OpeningMap(double paper)
+    {
+        private readonly List<PlanBox> grids = [];
+        public void Grid(PlanBox grid) { grids.Add(grid); Block(grid); }
+        private readonly List<PlanBox> blocks = [];
+        private readonly List<PlanBox> solid = [];
+        private readonly List<(PlanPoint From, PlanPoint To)> edges = [];
+        public void Block(PlanBox box) => blocks.Add(box);
+        public void Wall(PlanBox box) => solid.Add(box);
+        internal void Edge(PlanPoint a, PlanPoint b) => edges.Add((a, b));
+
+        // Preserve the slope of oblique text leaders and the width of ticks.
+        public void Stroke(PlanPoint a, PlanPoint b)
+        {
+            var dx = b.X - a.X;
+            var dy = b.Y - a.Y;
+            if (Math.Abs(dx) < 1e-7 || Math.Abs(dy) < 1e-7)
+            {
+                ink.Add((a, b, 0));
+                Block(PlanBox.Span(a, b).Expand(0.12 * paper));
+                return;
+            }
+            var tick = Math.Abs(dx) < 1.1 * paper && Math.Abs(dy) < 1.1 * paper;
+            ink.Add((a, b, (tick ? 0.15 : 0) * paper));
+            var pad = (tick ? 0.28 : 0.14) * paper;
+            int n = (int)Math.Ceiling(Math.Min(Math.Abs(dx), Math.Abs(dy)) / (0.18 * paper));
+            for (int i = 0; i < n; i++)
+                Block(PlanBox.Span(a.Shift(dx * i / n, dy * i / n),
+                    a.Shift(dx * (i + 1) / n, dy * (i + 1) / n)).Expand(pad));
+        }
+
+        internal void Text(PlanPoint p, double width, double size, bool horizontal)
+        {
+            var pad = size * 0.18;
+            var half = width / 2 - 0.06 * size;
+            Block(horizontal
+                ? new(p.X - half, p.Y + pad, p.X + half, p.Y + 1.34 * size)
+                : new(p.X - 1.34 * size, p.Y - half, p.X - pad, p.Y + half));
+        }
+
+        public readonly record struct Choice(OpeningLeader Route, PlanBox Label, PlanBox Shelf, double Cost)
+        {
+            public bool Vertical { get; init; }
+            public bool Conflicts(Choice other)
+            {
+                var a = Route; var b = other.Route;
+                return Label.Intersects(other.Label) || Label.Intersects(other.Shelf) ||
+                    Shelf.Intersects(other.Label) || Shelf.Intersects(other.Shelf) ||
+                    Crosses(a.End, a.Bend, other.Label) || Crosses(a.End, a.Bend, other.Shelf) ||
+                    Crosses(b.End, b.Bend, Label) || Crosses(b.End, b.Bend, Shelf) ||
+                    (Side(a.End, a.Bend, b.End) * Side(a.End, a.Bend, b.Bend) < 0 &&
+                     Side(b.End, b.Bend, a.End) * Side(b.End, b.Bend, a.Bend) < 0);
+            }
+        }
+
+        public Choice Original(OpeningNote note)
+        {
+            var route = note.Original;
+            var far = route.Head.Shift(route.Head.X < route.Bend.X ? -note.Half : note.Half, 0);
+            return new(route, Label(note).Shift(route.Head.X, route.Head.Y),
+                PlanBox.Span(route.Bend, far).Expand(0.046 * paper), 0);
+        }
+
+        private bool NearGrid(PlanPoint a, PlanPoint b)
+        {
+            foreach (var grid in grids)
+                if (Crosses(a, b, grid.Expand(0.04 * paper))) return true;
+            return false;
+        }
+
+        public bool Clear(Choice c) => !NearGrid(c.Route.End, c.Route.Bend) && !blocks.Any(b => b.Intersects(c.Shelf) || b.Intersects(c.Label) ||
+            Crosses(c.Route.End, c.Route.Bend, b));
+
+        private PlanBox Label(OpeningNote note)
+        {
+            var n = note.Number;
+            var half = (n.Sum(DigitWidth) + 0.45 * (n.Length - 1) + 0.065) * paper / 2;
+            return new(-half, 0.475 * paper, half, 3.09 * paper);
+        }
+
+        // Index only the neighbourhood of this opening. A section can
+        // cross the entire view, while a shelf uses a few millimetres.
+        private sealed class Space
+        {
+            private readonly Dictionary<long, List<PlanBox>> cells = [];
+            private readonly double size;
+            private int Index(double v) => (int)Math.Floor(v / size);
+            private static long Key(int x, int y) => ((long)x << 32) | (uint)y;
+            internal Space(IEnumerable<PlanBox> boxes, double step, PlanBox area)
+            {
+                size = step;
+                foreach (var b in boxes)
+                {
+                    if (!b.Intersects(area)) continue;
+                    for (int i = Index(Math.Max(b.Left, area.Left)); i <= Index(Math.Min(b.Right, area.Right)); i++)
+                        for (int j = Index(Math.Max(b.Bottom, area.Bottom)); j <= Index(Math.Min(b.Top, area.Top)); j++)
+                        {
+                            var k = Key(i, j);
+                            if (!cells.TryGetValue(k, out var values)) cells.Add(k, values = []);
+                            values.Add(b);
+                        }
+                }
+            }
+
+            internal bool Free(PlanBox target)
+            {
+                for (int i = Index(target.Left); i <= Index(target.Right); i++)
+                    for (int j = Index(target.Bottom); j <= Index(target.Top); j++)
+                    {
+                        if (!cells.TryGetValue(Key(i, j), out var values)) continue;
+                        foreach (var b in values) if (target.Intersects(b)) return false;
+                    }
+                return true;
+            }
+
+            internal bool Free(PlanPoint a, PlanPoint b)
+            {
+                int count = 1 + (int)(Math.Max(Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y)) / size);
+                var p = a;
+                for (int k = 1; k <= count; k++)
+                {
+                    var q = a.Shift((b.X - a.X) * k / count, (b.Y - a.Y) * k / count);
+                    for (int i = Index(Math.Min(p.X, q.X)); i <= Index(Math.Max(p.X, q.X)); i++)
+                        for (int j = Index(Math.Min(p.Y, q.Y)); j <= Index(Math.Max(p.Y, q.Y)); j++)
+                        {
+                            if (!cells.TryGetValue(Key(i, j), out var values)) continue;
+                            foreach (var box in values) if (Crosses(a, b, box)) return false;
+                        }
+                    p = q;
+                }
+                return true;
+            }
+        }
+
+        internal List<Choice> Options(OpeningNote note, bool fine = false)
+        {
+            var hole = note.Hole;
+            var centre = new PlanPoint((hole.Left + hole.Right) / 2, (hole.Bottom + hole.Top) / 2);
+            var prior = note.Original;
+            var area = hole.Expand(38 * paper);
+            var space = new Space(blocks, 4 * paper, area);
+            var walls = new Space(solid, 4 * paper, area);
+            var localEdges = edges.Where(e => Crosses(e.From, e.To, area)).ToList();
+            // Use the visible footprint, never the family's invisible controls.
+            // A grid can run between the centre and the near edge.
+            var ends = new List<PlanPoint> { prior.End };
+            ends.AddRange(OpeningEnds(hole, centre));
+            foreach (var e in OpeningEnds(hole, centre).Skip(1))
+                ends.Add(centre.Shift((e.X - centre.X) * 1.21, (e.Y - centre.Y) * 1.21));
+            ends = ends.Distinct().Where(p => space.Free(p, p)).ToList();
+            if (fine)
+            {
+                foreach (var sx in new[] { -0.49, 0.49 })
+                    foreach (var sy in new[] { -0.38, 0, 0.38 })
+                    {
+                        var p = centre.Shift(sx * (hole.Right - hole.Left), sy * (hole.Top - hole.Bottom));
+                        if (space.Free(p, p)) ends.Add(p);
+                    }
+            }
+            var result = new List<Choice>();
+            if (ends.Count == 0) return result;
+            var text = Label(note);
+            var rule = PlanBox.Around(default, 2 * note.Half, 0.18 * paper);
+            double Distance(PlanPoint a, PlanPoint b) =>
+                Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y)) / paper;
+            // Start at half-millimetre spacing on paper. In narrow places
+            // also sample the strips immediately above and below each grid.
+            var step = (fine ? 0.25 : 0.5) * paper;
+            var range = fine ? 92 : 36;
+            // Keep alternatives on opposite sides of the host. Even when
+            // the label fits, its elbow can trap the adjacent opening.
+            var seen = new Dictionary<(int X, int Y, int Side, int Turn), Choice>();
+            var rays = new Dictionary<PlanPoint, List<PlanPoint>>();
+            double[] lengths = fine ? [3.5, 2.85, 4.5, 6, 8, 10, 13, 16, 20] : [3.5, 2.85, 5, 7];
+            bool Available(PlanBox box)
+            {
+                if (!walls.Free(box) || !space.Free(box)) return false;
+                foreach (var e in localEdges) if (Crosses(e.From, e.To, box)) return false;
+                return true;
+            }
+            void TryHead(PlanPoint h)
+            {
+                var label = text.Shift(h.X, h.Y);
+                if (!Available(label with { Top = label.Top + 0.09 * paper })) return;
+                var margin = label.Expand(0.31 * paper);
+                bool tight = !walls.Free(margin) || localEdges.Any(e => Crosses(e.From, e.To, margin));
+                // The top of the printed number may be just below the
+                // centreline of a thick cut edge. Keep its ink off the edge.
+                if (tight && !grids.Any(g => g.Left < h.X && h.X < g.Right && Math.Abs(g.Top - h.Y) < 0.06 * paper))
+                {
+                    var padded = label with { Top = label.Top + 0.29 * paper, Bottom = label.Bottom - 0.28 * paper };
+                    if (!walls.Free(padded) || localEdges.Any(e => Crosses(e.From, e.To, padded))) return;
+                }
+                bool overWall = !Available(rule.Shift(h.X, h.Y));
+                if (!fine && (overWall || tight)) return;
+                double cost = (tight ? 50 : 0) + (overWall ? 6 : 0) + Distance(centre, h) + 0.55 * Distance(prior.Head, h);
+                for (int side = -1; side <= 1; side += 2)
+                    foreach (var length in lengths)
+                    {
+                        var b = h.Shift(side * length * paper, 0);
+                        var shelf = PlanBox.Span(b, h.Shift(-side * note.Half, 0)).Expand(0.046 * paper);
+                        if (!space.Free(shelf)) continue;
+                        if (!rays.TryGetValue(b, out var options))
+                        {
+                            rays[b] = options = [];
+                            foreach (var e in ends)
+                                if (space.Free(e, b) && !NearGrid(e, b)) options.Add(e);
+                        }
+                        foreach (var a in options)
+                        {
+                            var back = (b.X - a.X) * side;
+                            if (back > Math.Abs(b.Y - a.Y) || Crosses(a, b, label)) continue;
+                            var run = Distance(a, b);
+                            if (run < 0.8) continue;
+                            var total = cost + (a == prior.End ? 0 : 4) + run * 0.25 + Math.Abs(length - 3.5) + Math.Max(0, back / paper);
+                            var key = ((int)Math.Round((h.X - centre.X) / (fine ? paper * 0.1 : paper)), (int)Math.Round((h.Y - centre.Y) / (fine ? paper * 0.1 : paper)), side,
+                                Math.Sign(b.Y - centre.Y) * 10 + (fine ? Math.Sign(a.Y - centre.Y) : 0));
+                            if (!seen.TryGetValue(key, out var old) || total < old.Cost)
+                                seen[key] = new(new(a, b, h), label, shelf, total);
+                            if (!fine) break;
+                        }
+                    }
+            }
+            TryHead(prior.Head);
+            if (fine)
+            {
+                foreach (var wall in solid.Where(b => b.Intersects(area) && b.Right - b.Left > 6 * paper && Math.Abs(b.Bottom - centre.Y) < 8 * paper).Select(b => b.Bottom).Distinct())
+                    foreach (double dy in new[] { 3.5, 3.8, 4.1 })
+                        for (int k = -range; k <= range; k++) TryHead(new PlanPoint(centre.X + k * step, wall - dy * paper));
+                foreach (var block in grids.Where(b => b.Intersects(area) && b.Right - b.Left > 6 * paper && Math.Abs(b.Top - centre.Y) < 25 * paper).Distinct())
+                    foreach (double y in new[] { block.Top + 0.047 * paper, block.Top + 0.08 * paper, block.Top + 0.29 * paper, block.Bottom - 0.08 * paper, block.Bottom - 3.15 * paper })
+                        for (int k = -range * 2; k <= range * 2; k++) TryHead(new PlanPoint(centre.X + k * step / 2, y));
+            }
+            for (int i = -range; i <= range; i++)
+                for (int k = -range; k <= range; k++) TryHead(centre.Shift(i * step, k * step));
+            return seen.Values.OrderBy(c => c.Cost).ToList();
+        }
+
+        // Centrelines can miss while the two strokes touch. Only try to
+        // change such pairs after the dimension and grid constraints hold.
+        public bool Touch(Choice first, Choice second) => Touch(first, second, 0.12 * paper);
+
+        private bool Touch(Choice first, Choice second, double gap)
+        {
+            var a = first.Route;
+            var b = second.Route;
+            if (first.Conflicts(second) ||
+                first.Shelf.Expand(Math.Max(0.04 * paper, gap - 0.092 * paper)).Intersects(second.Shelf) ||
+                Crosses(a.End, a.Bend, second.Shelf.Expand(Math.Max(0.08 * paper, gap - 0.046 * paper))) ||
+                Crosses(b.End, b.Bend, first.Shelf.Expand(Math.Max(0.08 * paper, gap - 0.046 * paper)))) return true;
+            return Close(a.End, a.Bend, b.End, b.Bend, gap);
+        }
+
+        public bool Touching(IReadOnlyList<Choice> routes, int index)
+        {
+            for (int j = 0; j < routes.Count; j++)
+                if (j != index && Touch(routes[index], routes[j])) return true;
+            return false;
+        }
+
+        private bool AtCut(Choice c)
+        {
+            var room = c.Label.Expand(0.29 * paper);
+            return solid.Any(room.Intersects) || edges.Any(e => Crosses(e.From, e.To, room));
+        }
+
+        private void Separate(IReadOnlyList<OpeningNote> marks, Choice[] current)
+        {
+            bool Meets(int i, Choice c)
+            {
+                for (int j = 0; j < current.Length; j++)
+                    if (i != j && Touch(c, current[j])) return true;
+                return false;
+            }
+
+            // Keep the existing route if the number only needs to slide
+            // along the shelf to clear a thick cut edge.
+            // A neighbour shifted later in the list can free a slot for an earlier tag.
+            for (int pass = 0; pass < 2; pass++)
+                for (int i = 0; i < current.Length; i++)
+                {
+                    var old = current[i];
+                    var route = old.Route;
+                    var mark = marks[i] with { Original = route };
+                    var atEdge = AtCut(old);
+                    if (atEdge)
+                    {
+                        bool Shift(double offset)
+                        {
+                            var head = route.Head.Shift(offset * paper, 0);
+                            if (Math.Abs(head.X - route.Bend.X) < mark.Half + 0.2 * paper) return false;
+                            var trial = Original(mark with { Original = route with { Head = head } });
+                            if (AtCut(trial) || !Clear(trial) || Meets(i, trial)) return false;
+                            current[i] = trial;
+                            return true;
+                        }
+                        if (Shift(-0.4) || Shift(0.4) || Shift(-0.8) || Shift(0.8)) continue;
+                    }
+                    if (!Meets(i, old))
+                    {
+                        // A tread parallel to the shelf cannot be cleared
+                        // by sliding along it. Look in the gaps above and
+                        // below, keeping the other tags where they are.
+                        if (atEdge && edges.Any(e => Crosses(e.From, e.To, old.Label)))
+                        {
+                            var option = Options(mark).FirstOrDefault(c => !AtCut(c) && Clear(c) && !Meets(i, c));
+                            if (option != default) current[i] = option;
+                        }
+                        continue;
+                    }
+                    // Two leaders may touch near a corner of one opening.
+                    // Keep both numbers in place if another attachment fits.
+                    var centre = new PlanPoint((mark.Hole.Left + mark.Hole.Right) / 2,
+                        (mark.Hole.Bottom + mark.Hole.Top) / 2);
+                    bool Reattach(PlanPoint p)
+                    {
+                        var dx = p.X - route.Bend.X;
+                        var dy = p.Y - route.Bend.Y;
+                        if (dx * dx + dy * dy < 0.64 * paper * paper || Crosses(p, route.Bend, old.Label)) return false;
+                        var trial = Original(mark with { Original = route with { End = p } });
+                        if (!Clear(trial) || Meets(i, trial)) return false;
+                        current[i] = trial;
+                        return true;
+                    }
+                    if (OpeningEnds(mark.Hole, centre).Any(Reattach)) continue;
+                    foreach (var fine in new[] { false, true })
+                    {
+                        var best = Options(mark, fine).FirstOrDefault(c => !Meets(i, c) && !AtCut(c) && Clear(c));
+                        if (best == default) continue;
+                        current[i] = best;
+                        break;
+                    }
+                }
+        }
+
+        public Choice[] Solve(IReadOnlyList<OpeningNote> marks)
+        {
+            var saved = marks.Select(Original).ToArray();
+            var current = saved.ToArray();
+            var blocked = Enumerable.Range(0, marks.Count).Where(i => !Clear(saved[i])).ToArray();
+            var options = new Dictionary<int, List<Choice>>();
+            var active = new HashSet<int>();
+            var fine = new HashSet<int>();
+            List<Choice> Get(int i)
+            {
+                if (!options.TryGetValue(i, out var choices))
+                    options[i] = choices = Options(marks[i]);
+                return choices;
+            }
+            // Limit the depth and the total work when several shelves
+            // compete for a slot. Try the most constrained routes first.
+            int budget;
+            bool Fit(int i, int depth, bool checkInk = false)
+            {
+                if (--budget < 0) return false;
+                bool Clash(Choice a, Choice b) => checkInk ? Touch(a, b) : a.Conflicts(b);
+                active.Add(i);
+                try
+                {
+                    var choices = Get(i);
+                    var alternatives = new List<(Choice C, int[] Conflicts)>();
+                    foreach (var c in choices)
+                    {
+                        bool rejected = false;
+                        foreach (var j in active)
+                            if (j != i && Clash(current[j], c)) { rejected = true; break; }
+                        if (rejected) continue;
+                        var conflicts = new List<int>();
+                        for (int j = 0; j < marks.Count; j++)
+                        {
+                            if (j == i || current[j] == default || active.Contains(j)) continue;
+                            if (Clash(current[j], c)) conflicts.Add(j);
+                        }
+                        if (conflicts.Count == 0)
+                        {
+                            current[i] = c;
+                            return true;
+                        }
+                        if (depth > 0 && conflicts.Count <= 3) alternatives.Add((c, conflicts.ToArray()));
+                    }
+                    var before = current.ToArray();
+                    foreach (var pair in alternatives.OrderBy(t => t.Conflicts.Length).ThenBy(t => t.C.Cost).Take(900))
+                    {
+                        if (budget <= 0) break;
+                        current[i] = pair.C;
+                        foreach (var k in pair.Conflicts) current[k] = default;
+                        if (pair.Conflicts.All(k => Fit(k, depth - 1, checkInk))) return true;
+                        Array.Copy(before, current, marks.Count);
+                    }
+                    return false;
+                }
+                finally { active.Remove(i); }
+            }
+
+            foreach (var i in blocked) current[i] = default;
+            var order = blocked.OrderBy(i => Get(i).Count).ToArray();
+            foreach (var i in order)
+            {
+                budget = 25;
+                if (Fit(i, 1)) continue;
+                options[i] = Options(marks[i], true);
+                fine.Add(i);
+                foreach (var k in Enumerable.Range(0, marks.Count).Where(k => k != i && current[k] != default && options[i].Any(v => v.Conflicts(current[k]))))
+                    if (fine.Add(k)) options[k] = Options(marks[k], true);
+                budget = 500;
+                if (Fit(i, 2)) continue;
+                // A vertical stack of inserts may need a previously
+                // placed, unblocked shelf to move as well.
+                budget = 2200;
+                if (Fit(i, 3)) continue;
+                current[i] = saved[i];
+            }
+            // If a cluster cannot be resolved, leave its original marks
+            // intact. A replacement must never displace a retained shelf.
+            bool changed;
+            do
+            {
+                changed = false;
+                for (int i = 0; i < current.Length; i++)
+                {
+                    if (current[i] == saved[i]) continue;
+                    for (int j = 0; j < current.Length; j++)
+                        if (i != j && current[i].Conflicts(current[j]))
+                        {
+                            current[i] = saved[i];
+                            changed = true;
+                            break;
+                        }
+                }
+            } while (changed);
+            Separate(marks, current);
+            // A group of closely spaced holes may have no single free shelf.
+            // Move neighbours together, checking stroke widths on each branch.
+            for (int i = 0; i < current.Length; i++)
+            {
+                if (!Touching(current, i)) continue;
+                if (fine.Add(i)) options[i] = Options(marks[i], true);
+                budget = 1200;
+                Fit(i, 3, checkInk: true);
+            }
+            Widen(marks, current);
+            SeparateLiningNumbers(marks, current);
+            SpreadNumbers(marks, current);
+            return current;
+        }
+    }
+}
