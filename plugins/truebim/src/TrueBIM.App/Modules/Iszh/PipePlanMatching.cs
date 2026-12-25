@@ -37,6 +37,22 @@ public readonly struct PipePlanGeometry
         stable.Length == axis.Length + 2 && stable.StartsWith(axis, StringComparison.Ordinal)
             ? EndIndex(stable) : null;
 
+    // A group exposes the selected surface as an instance path. NewDimension
+    // accepts the same indices in group order. Verify the round trip in Revit.
+    internal static string? GroupSurface(string stable, string group, IEnumerable<string> members)
+    {
+        var path = stable.Split(':');
+        const string face = "SURFACE/";
+        if (path.Length != 5 || path[0] != group || path[1] != "INSTANCE" ||
+            !path[4].StartsWith(face, StringComparison.Ordinal)) return null;
+        var side = path[4].Substring(face.Length);
+        static bool Index(string s) => int.TryParse(s, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out _);
+        if (!Index(path[3]) || !Index(side) || !members.Contains(path[2], StringComparer.Ordinal))
+            return null;
+        return $"{group}:{path[3]}:INSTANCE:{path[2]}:{side}";
+    }
+
     public static string OrderedValues(string[] values)
     {
         string direct = string.Join("/", values);

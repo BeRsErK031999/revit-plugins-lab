@@ -28,13 +28,19 @@ internal sealed partial class PipePlanTransfer
 
     internal PipePlanResult Execute(bool dimensionsOnly = false)
     {
-        if (pipes.Count == 0 && !dimensionsOnly)
-        {
-            result.Issues.Add("На активном плане нет видимых труб основной модели.");
-            return result;
-        }
         var visible = new HashSet<ElementId>(new FilteredElementCollector(doc, target.Id)
             .WhereElementIsNotElementType().ToElementIds());
+        // Same-level annotations can reference only linked services. Other
+        // floors still require matching pipes in the host model.
+        if (pipes.Count == 0 && !dimensionsOnly && (!sameLevel ||
+            !new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>()
+                .Any(link => visible.Contains(link.Id) && link.GetLinkDocument() != null)))
+        {
+            result.Issues.Add(sameLevel
+                ? "Нет видимых труб и загруженных связей. Проверьте видимость сетей на плане."
+                : "Для переноса с другого этажа нужны видимые трубы основной модели. Для труб в связи выберите образец того же уровня.");
+            return result;
+        }
         var before = new FilteredElementCollector(doc).OwnedByView(target.Id).WhereElementIsNotElementType().ToList();
         var protectedHosts = new HashSet<string>(before.OfType<IndependentTag>().SelectMany(Hosts).Select(HostKey));
         var dimensionKeys = new HashSet<string>(before.OfType<Dimension>().Where(d => d is not SpotDimension)
@@ -52,7 +58,11 @@ internal sealed partial class PipePlanTransfer
             var ids = Hosts(tag);
             if (tag.IsOrphaned || ids.Count == 0 || ids.Any(id => Resolve(id) == null))
             {
-                result.Skip(tag, "Не найдена основа марки. Проверьте загруженные связи.");
+                var missingHost = ids.FirstOrDefault(id => id.LinkInstanceId != ElementId.InvalidElementId && Resolve(id) == null);
+                var link = missingHost == null ? null : doc.GetElement(missingHost.LinkInstanceId) as RevitLinkInstance;
+                result.Skip(tag, link == null ? "Не найдена основа марки. Проверьте привязку на образце."
+                    : link.GetLinkDocument() == null ? $"Не загружена связь «{link.Name}»."
+                    : $"В связи «{link.Name}» нет основы марки {missingHost!.LinkedElementId}.");
                 continue;
             }
             if (!ids.All(id => IsComponent(Resolve(id)))) continue;
@@ -112,13 +122,23 @@ internal sealed partial class PipePlanTransfer
                     (link.GetLinkDocument() == null || link.GetLinkDocument().GetElement(r.LinkedElementId) == null));
                 if (missing != null)
                 {
-                    result.Skip(dim, $"Не найдена связанная опора {missing.LinkedElementId}. Проверьте связь {missing.ElementId} · {doc.GetElement(missing.ElementId).Name}.");
+                    var link = (RevitLinkInstance)doc.GetElement(missing.ElementId);
+                    result.Skip(dim, link.GetLinkDocument() == null
+                        ? $"Связь «{link.Name}» не загружена. Загрузите её и повторите команду для опоры {missing.LinkedElementId}."
+                        : $"В связи «{link.Name}» не найдена опора {missing.LinkedElementId}. Проверьте версию модели.");
                     continue;
                 }
+                bool hasPipe = hosts.Any(h => h is Pipe);
                 if (hosts.Count < 2 || !references.All(r =>
                 {
                     var host = doc.GetElement(r.ElementId);
-                    if (host is RevitLinkInstance link) host = link.GetLinkDocument()?.GetElement(r.LinkedElementId);
+                    if (host is RevitLinkInstance link)
+                    {
+                        host = link.GetLinkDocument()?.GetElement(r.LinkedElementId);
+                        if (hasPipe && host is CurveElement boundary &&
+                            boundary.Category?.Id == new ElementId(BuiltInCategory.OST_RoomSeparationLines))
+                            return boundary.GeometryCurve is Line;
+                    }
                     return host is Grid || IsComponent(host);
                 })) continue;
                 if (dimensionKeys.Contains(DimensionKey(dim))) result.Existing++;
@@ -127,7 +147,7 @@ internal sealed partial class PipePlanTransfer
                     result.Skip(dim, "Размер в группе или видимость основы отличается от образца.");
                 else if (hosts.Any(h => h is Group group && hosts.Any(other => other.GroupId == group.Id)))
                 {
-                    if (!TryIsolatedCopy(dim))
+                    if (!TryIsolatedCopy(dim) && !TryGroupedSurface(dim))
                         result.Skip(dim, "Revit не сохранил привязку к группе и её компоненту.");
                 }
                 else units.Add(new List<Element> { dim });
