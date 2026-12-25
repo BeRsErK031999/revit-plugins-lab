@@ -18,6 +18,18 @@ public sealed class IszhBatchSheetsCommand : IExternalCommand
 }
 
 [Transaction(TransactionMode.Manual)]
+public sealed class IszhPipePlanCommand : IExternalCommand
+{
+    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
+    {
+        if (!IszhAction.Project(data, out var ui)) return Result.Cancelled;
+        try { return PipeAnnotationDialog.Run(ui, data.Application.MainWindowHandle); }
+        catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
+        catch (Exception ex) { message = "Оформление труб · " + ex.Message; return Result.Failed; }
+    }
+}
+
+[Transaction(TransactionMode.Manual)]
 public sealed class IszhCropViewCommand : IExternalCommand
 {
     public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)

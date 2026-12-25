@@ -72,6 +72,9 @@ public static class TrueBimRibbon
         new(IszhPanelName, "TrueBIM_IszhPipeDimensions", "Размеры на плане",
             $"{CommandNamespace}.{nameof(IszhPipeDimensionsCommand)}", TrueBimIcon.AutoDimensions,
             "Привязывает к оси трубы, стояки, фитинги, арматуру и сантехнические приборы. Укажите место линии и проверьте размеры."),
+        new(IszhPanelName, "TrueBIM_IszhPipePlan", "Оформление труб",
+            $"{CommandNamespace}.{nameof(IszhPipePlanCommand)}", TrueBimIcon.AutoTags,
+            "Оформляет трубы на активном плане по выбранному образцу. Показывает результат и позволяет отменить изменения."),
         new(IszhPanelName, "TrueBIM_IszhScheduleExcel", "Экспорт в Excel",
             $"{CommandNamespace}.{nameof(IszhScheduleExcelCommand)}", TrueBimIcon.Export,
             "Сохраняет отображаемые строки спецификации Revit в книге XLSX."),
@@ -615,6 +618,7 @@ public static class TrueBimRibbon
             InPanel("TrueBIM_IszhSheetExport", IszhPanelName),
             InPanel("TrueBIM_IszhGridDimensions", IszhPanelName),
             InPanel("TrueBIM_IszhPipeDimensions", IszhPanelName),
+            InPanel("TrueBIM_IszhPipePlan", IszhPanelName),
             InPanel("TrueBIM_IszhCropView", IszhPanelName),
             InPanel("TrueBIM_IszhPipeClashes", IszhPanelName),
             InPanel("TrueBIM_ColorByParameter", IszhPanelName) with
