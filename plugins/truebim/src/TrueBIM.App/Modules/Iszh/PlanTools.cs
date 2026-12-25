@@ -2,7 +2,6 @@ using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Plumbing;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Selection;
-using TrueBIM.App.Commands;
 using TrueBIM.App.Modules.PlanAnnotations;
 
 namespace TrueBIM.App.Modules.Iszh;
@@ -49,9 +48,10 @@ internal static class PlanTools
 
         return IszhAction.Preview(ui, title, () =>
         {
+            int moved = 0;
             if (!PlanProgress.Run(owner, plan, () =>
             {
-                if (grid == null) Outside(plan);
+                if (grid == null) moved = Outside(plan);
                 else new PipeDimensions(plan, grid, position!).Create(selected, ChooseEnd, linked,
                     (caption, options, many) => PipeSourceDialog.Pick(owner, caption, options, many));
             })) return false;
@@ -59,20 +59,19 @@ internal static class PlanTools
             var info = $"Уже есть: {plan.Existing}. Замечаний: {plan.Issues.Count}.";
             var notes = string.Join("\n", plan.Issues.Take(70));
             if (pipes && plan.Issues.Count != 0) info += "\n" + string.Join("\n", plan.Issues.Take(3));
-            if (plan.Chains == 0)
+            if (plan.Chains == 0 && moved == 0)
             {
                 new TaskDialog(title) { MainInstruction = "Новых цепочек нет", MainContent = info +
                     "\nПроверьте видимость и привязки.", ExpandedContent = notes }.Show();
                 return false;
             }
-            return IszhAction.Confirm(title, $"Создано цепочек: {plan.Chains}. Оставить размеры?",
+            var changes = moved == 0 ? "" : $" Возвращено внутрь осей: {moved}.";
+            return IszhAction.Confirm(title, $"Создано цепочек: {plan.Chains}.{changes} Оставить размеры?",
                 info + "\nПроверьте положение и значения. Отмена уберёт этот результат.", "Оставить размеры", notes);
         });
     }
 
-    internal static void Outside(PlanContext plan) =>
-        PlanAnnotationsCommand.Apply(plan, new PlanSettings([], "", false, true, false, false, null,
-            10, 6, null, false, false, ""), null);
+    internal static int Outside(PlanContext plan) => new ExteriorGridDimensions(plan).Place();
 
     private static int ChooseEnd(Pipe pipe, double first, double second)
     {
