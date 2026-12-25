@@ -11,6 +11,58 @@ internal sealed class PipeDimensions(PlanContext plan, Grid grid, XYZ point)
     private readonly XYZ normal = plan.View.ViewDirection.CrossProduct(((Line)grid.Curve).Direction).Normalize();
     private double Station(XYZ p) => (p - origin).DotProduct(normal);
 
+    // The automatic layout can create many rows on a single plan. Share the
+    // occupied space between them and validate every row before reserving it.
+    internal void CreateAutomatic(IEnumerable<Pipe> pipes)
+    {
+        var anchors = new List<PipeWitness> { new(grid, 0, new Reference(grid)) };
+        foreach (var pipe in pipes)
+        {
+            var anchor = PipeWitness.Resolve(pipe, plan.View, origin, normal, (_, a, b) =>
+                Math.Abs(a) <= Math.Abs(b) ? 0 : 1);
+            if (anchor != null && anchors.All(x => PipeDimensionRules.NeedsEnd(x.Station, anchor.Station)))
+                anchors.Add(anchor);
+        }
+        if (anchors.Count < 2) return;
+        anchors.Sort((a, b) => a.Station.CompareTo(b.Station));
+        var stations = anchors.Select(a => a.Station).ToArray();
+        if (Occupied(stations, anchors)) return;
+        var start = point - normal * Station(point);
+        bool horizontal = Math.Abs(normal.DotProduct(plan.View.RightDirection)) > 0.999999;
+        var along = horizontal ? plan.View.RightDirection : plan.View.UpDirection;
+        var across = horizontal ? plan.View.UpDirection : plan.View.RightDirection;
+        var axis = point.DotProduct(across);
+        var positions = stations.Select(s => (start + normal * s).DotProduct(along)).OrderBy(v => v).ToArray();
+        var offsets = new double[] { 0, 3, -3, 6, -12, -15, 9 };
+        var rows = offsets.Select(x => axis + x * plan.Paper).ToArray();
+        DimensionLane? lane = null;
+        bool Place(bool leaders) => plan.TryCreate($"Цепочка от оси {grid.Name}", () =>
+        {
+            using var references = new ReferenceArray();
+            foreach (var witness in anchors) references.Append(witness.Anchor);
+            var baseline = Line.CreateBound(start + normal * stations.First(), start + normal * stations.Last());
+            var dimension = plan.Document.Create.NewDimension(plan.View, baseline, references);
+            if (dimension == null) throw new InvalidOperationException("Revit не принял привязки труб.");
+            plan.Document.Regenerate();
+            Validate(dimension, stations);
+            if (leaders) PipeDimensionText.Arrange(plan, dimension);
+            else lane = PlanDimensionLayout.Arrange(plan, dimension, positions, horizontal, axis,
+                null, false, rows, false, fixedSection: true);
+            Validate(dimension, stations);
+        });
+        int first = plan.Issues.Count;
+        if (!Place(false))
+        {
+            // Retry a crowded row with leaders only after the subtransaction
+            // has rolled back. No additional witnesses are introduced.
+            plan.Issues.RemoveRange(first, plan.Issues.Count - first);
+            lane = null;
+            if (!Place(true)) return;
+        }
+        lane?.Reserve(plan.Layout, false);
+        plan.Chains++;
+    }
+
     public void Create(List<Element> selection, Func<Pipe, double, double, int> chooseEnd,
         IList<Reference> linked, Func<string, string[], bool, int[]> choose)
     {
