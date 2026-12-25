@@ -23,20 +23,26 @@ internal static class PipeAnnotationDialog
         // Avoid regenerating every plan in large projects to populate the picker.
         var marked = new HashSet<ElementId>(new FilteredElementCollector(doc)
             .OfClass(typeof(IndependentTag)).WherePasses(new ElementMulticategoryFilter(
-                new[] { BuiltInCategory.OST_PipeTags, BuiltInCategory.OST_MultiCategoryTags }))
+                new[] { BuiltInCategory.OST_PipeTags, BuiltInCategory.OST_MultiCategoryTags,
+                    BuiltInCategory.OST_MechanicalEquipmentTags, BuiltInCategory.OST_PipeFittingTags,
+                    BuiltInCategory.OST_PipeAccessoryTags, BuiltInCategory.OST_PlumbingFixtureTags }))
             .Select(t => t.OwnerViewId));
+        var dimensioned = new HashSet<ElementId>(new FilteredElementCollector(doc).OfClass(typeof(Dimension))
+            .Where(d => d is not SpotDimension).Select(d => d.OwnerViewId));
         var sources = new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>()
             .Where(s => s.Id != target.Id && s.ViewType == target.ViewType && PipePlanAnnotations.IsPlan(s) &&
                 s.Scale == target.Scale && s.RightDirection.IsAlmostEqualTo(target.RightDirection) &&
                 s.UpDirection.IsAlmostEqualTo(target.UpDirection))
+            .Where(s => marked.Contains(s.Id) || s.GenLevel.Id == target.GenLevel.Id && dimensioned.Contains(s.Id))
             .OrderByDescending(s => s.GenLevel.Id == target.GenLevel.Id)
             .ThenByDescending(s => marked.Contains(s.Id))
             .ThenByDescending(s => !string.IsNullOrEmpty(s.get_Parameter(BuiltInParameter.VIEWER_SHEET_NUMBER)?.AsString()))
             .ThenBy(s => s.Name).ToList();
         if (sources.Count == 0)
-            return IszhAction.Explain(Title, $"Нет другого плана такого же типа и поворота в масштабе 1:{target.Scale}. Откройте чистый дубликат оформленного плана.");
+            return IszhAction.Explain(Title, $"Нет другого плана с марками или размерами такого же типа и поворота в масштабе 1:{target.Scale}. Откройте чистый дубликат оформленного плана.");
         var source = Choose(owner, sources, target);
         if (source == null) return Result.Cancelled;
+        IszhAction.Log($"{Title} · образец {source.Id}, цель {target.Id}, уровни {source.GenLevel.Id} и {target.GenLevel.Id}");
         bool separate = false;
         PipePlanResult result = new();
         var status = IszhAction.Preview(ui, Title, () =>
@@ -44,6 +50,8 @@ internal static class PipeAnnotationDialog
             if (!WorkProgress.Run(owner, Title, report => IszhAction.Write(doc, Title, () =>
                 result = PipePlanAnnotations.Run(source, target, report)))) return false;
             ui.RefreshActiveView();
+            IszhAction.Log($"{Title} · добавлено {result.Created}, было {result.Existing}, пропущено {result.Skipped}. " +
+                string.Join(" | ", result.Issues.Take(3)));
             bool canRecover = result.MissingDimensions.Count > 0 &&
                 result.Skipped == result.MissingDimensions.Count && result.Existing == 0 &&
                 source.GenLevel.Id == target.GenLevel.Id;

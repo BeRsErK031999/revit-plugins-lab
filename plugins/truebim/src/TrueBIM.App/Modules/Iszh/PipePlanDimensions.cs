@@ -7,6 +7,53 @@ namespace TrueBIM.App.Modules.Iszh;
 
 internal sealed partial class PipePlanTransfer
 {
+    // Native paste may collapse the witness on a fitting in the same group.
+    // Reversing the dimension line selects the opposite tangent of a cylinder.
+    private bool TryGroupedSurface(Dimension sample)
+    {
+        var baseline = (Line)sample.Curve;
+        foreach (var direction in new[] { baseline, (Line)baseline.CreateReversed() })
+        {
+            using var step = new SubTransaction(doc);
+            if (step.Start() != TransactionStatus.Started) return false;
+            try
+            {
+                var anchors = new ReferenceArray();
+                foreach (Reference r in sample.References)
+                {
+                    var host = doc.GetElement(r.ElementId);
+                    if (host is Group group)
+                    {
+                        var path = PipePlanGeometry.GroupSurface(r.ConvertToStableRepresentation(doc),
+                            group.UniqueId, group.GetMemberIds().Select(doc.GetElement).OfType<Pipe>().Select(p => p.UniqueId));
+                        if (path == null) return false;
+                        anchors.Append(Reference.ParseFromStableRepresentation(doc, path));
+                    }
+                    else anchors.Append(host is Grid ? new Reference(host) : r);
+                }
+                var copy = doc.Create.NewDimension(target, direction, anchors, sample.DimensionType);
+                if (copy == null) continue;
+                doc.Regenerate();
+                if (copy.NumberOfSegments != sample.NumberOfSegments || DimensionKey(copy) != DimensionKey(sample))
+                    continue;
+                RestoreText(sample, copy, baseline);
+                doc.Regenerate();
+                if (copy.OwnerViewId != target.Id || Signature(copy) != Signature(sample)) continue;
+                if (step.Commit() != TransactionStatus.Committed) return false;
+                result.Created++;
+                return true;
+            }
+            catch (Autodesk.Revit.Exceptions.ArgumentException) { }
+            catch (Autodesk.Revit.Exceptions.InvalidOperationException) { }
+            finally
+            {
+                if (step.GetStatus() == TransactionStatus.Started && step.RollBack() != TransactionStatus.RolledBack)
+                    throw new InvalidOperationException("Не удалось отменить создание цепочки с привязкой к группе.");
+            }
+        }
+        return false;
+    }
+
     private void RestoreDimension(Dimension original)
     {
         Queue(original, () =>

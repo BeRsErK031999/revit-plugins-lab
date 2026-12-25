@@ -6,6 +6,21 @@ namespace TrueBIM.App.Tests;
 public sealed class PipePlanTests
 {
     [Theory]
+    [InlineData("g:INSTANCE:p:3:SURFACE/3001", "g:3:INSTANCE:p:3001")]
+    [InlineData("g:INSTANCE:p:10:SURFACE/12", "g:10:INSTANCE:p:12")]
+    [InlineData("other:INSTANCE:p:3:SURFACE/3001", null)]
+    [InlineData("g:INSTANCE:other:3:SURFACE/3001", null)]
+    [InlineData("g:INSTANCE:p:3:LINEAR/3001", null)]
+    [InlineData("g:INSTANCE:p:3:SURFACE", null)]
+    [InlineData("g:INSTANCE:p:3:SURFACE/3001:0", null)]
+    [InlineData("g:INSTANCE:p:-3:SURFACE/3001", null)]
+    [InlineData("g:INSTANCE:p:3:SURFACE/side", null)]
+    public void GroupWitnessRequiresTheExactPipeAndBothSurfaceIndices(string path, string? expected)
+    {
+        Assert.Equal(expected, PipePlanGeometry.GroupSurface(path, "g", ["p"]));
+    }
+
+    [Theory]
     [InlineData("element:0:LINEAR/0", 0)]
     [InlineData("element:0:LINEAR/1", 1)]
     [InlineData("element:0:LINEAR", null)]

@@ -20,11 +20,13 @@ internal static class ScheduleExcel
             Filter = "Книга Excel (*.xlsx)|*.xlsx", DefaultExt = ".xlsx", OverwritePrompt = true
         };
         if (save.ShowDialog() != true) return Result.Cancelled;
+        IszhAction.Log($"{Title} · чтение спецификации {schedule.Id}");
         int count = 0;
         if (!WorkProgress.Run(owner, Title, report =>
         {
             var grid = Read(schedule, report);
             count = grid.Rows.Count;
+            IszhAction.Log($"{Title} · запись XLSX, строк {count}, объединений {grid.Spans.Count}");
             OutputFile.Save(save.FileName, stream => ScheduleBook.Write(stream, grid, report));
         })) return Result.Cancelled;
         TaskDialog.Show(Title, $"Сохранено строк с заголовками: {count}. Значения записаны текстом.\n{save.FileName}");
