@@ -9,7 +9,7 @@ public sealed class IszhGuideTests
     public void EveryActualRibbonButtonHasItsOwnChapterAndImage()
     {
         var buttons = TrueBimRibbon.Panels.Single(p => p.Name == TrueBimRibbon.IszhPanelName).Buttons;
-        Assert.Equal(10, buttons.Count);
+        Assert.Equal(9, buttons.Count);
         var links = new HashSet<string>();
         foreach (var button in buttons)
         {

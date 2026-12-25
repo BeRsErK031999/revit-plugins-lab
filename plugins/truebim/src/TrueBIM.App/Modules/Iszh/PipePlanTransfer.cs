@@ -26,7 +26,7 @@ internal sealed partial class PipePlanTransfer
         return (doc.GetElement(id.LinkInstanceId) as RevitLinkInstance)?.GetLinkDocument()?.GetElement(id.LinkedElementId);
     }
 
-    internal PipePlanResult Execute()
+    internal PipePlanResult Execute(bool dimensionsOnly = false)
     {
         if (pipes.Count == 0)
         {
@@ -42,8 +42,8 @@ internal sealed partial class PipePlanTransfer
         var existingTexts = before.OfType<TextNote>().ToList();
         var originals = new FilteredElementCollector(doc, source.Id).OwnedByView(source.Id)
             .WhereElementIsNotElementType().ToList();
-        var tags = originals.OfType<IndependentTag>().Where(t => !t.IsMaterialTag).ToList();
-        var notes = sameLevel ? PairNotes(tags, originals.OfType<TextNote>()) : new Dictionary<ElementId, List<TextNote>>();
+        var tags = dimensionsOnly ? [] : originals.OfType<IndependentTag>().Where(t => !t.IsMaterialTag).ToList();
+        var notes = sameLevel && !dimensionsOnly ? PairNotes(tags, originals.OfType<TextNote>()) : new Dictionary<ElementId, List<TextNote>>();
         var units = new List<List<Element>>();
         var pendingTags = new List<(IndependentTag Tag, Pipe Pipe)>();
         foreach (var tag in tags)
@@ -107,6 +107,7 @@ internal sealed partial class PipePlanTransfer
             {
                 var references = dim.References.Cast<Reference>().ToList();
                 var hosts = references.Select(r => doc.GetElement(r.ElementId)).ToList();
+                if (dimensionsOnly && hosts.All(h => h is Grid)) continue;
                 var missing = references.FirstOrDefault(r => doc.GetElement(r.ElementId) is RevitLinkInstance link &&
                     (link.GetLinkDocument() == null || link.GetLinkDocument().GetElement(r.LinkedElementId) == null));
                 if (missing != null)

@@ -42,24 +42,12 @@ public sealed class IszhCropViewCommand : IExternalCommand
 }
 
 [Transaction(TransactionMode.Manual)]
-public sealed class IszhGridDimensionsCommand : IExternalCommand
-{
-    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
-    {
-        if (!IszhAction.Project(data, out var ui)) return Result.Cancelled;
-        try { return PlanTools.Run(ui, data.Application.MainWindowHandle, pipes: false); }
-        catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
-        catch (Exception ex) { message = "Наружные размеры на плане · " + ex.Message; return Result.Failed; }
-    }
-}
-
-[Transaction(TransactionMode.Manual)]
 public sealed class IszhPipeDimensionsCommand : IExternalCommand
 {
     public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
     {
         if (!IszhAction.Project(data, out var ui)) return Result.Cancelled;
-        try { return PlanTools.Run(ui, data.Application.MainWindowHandle, pipes: true); }
+        try { return PlanTools.Run(ui, data.Application.MainWindowHandle); }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
         catch (Exception ex) { message = "Размеры на плане · " + ex.Message; return Result.Failed; }
     }
