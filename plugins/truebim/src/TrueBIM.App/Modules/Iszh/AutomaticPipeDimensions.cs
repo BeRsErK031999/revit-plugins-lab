@@ -15,7 +15,7 @@ internal sealed class AutomaticPipeDimensions(PlanContext plan)
     {
         var visible = new FilteredElementCollector(Doc, View.Id).OfClass(typeof(Pipe))
             .Cast<Pipe>().OrderBy(x => RevitElementIds.GetValue(x.Id)).ToList();
-        if (visible.Count == 0) return;
+        if (visible.Count == 0 && plan.Links.Count == 0) return;
         plan.Progress?.Invoke("Поиск оформленного плана этого этажа");
         if (FindSource(visible) is { } source)
         {
@@ -50,6 +50,10 @@ internal sealed class AutomaticPipeDimensions(PlanContext plan)
     {
         if (!PipePlanAnnotations.IsPlan(View)) return null;
         var ids = new HashSet<ElementId>(visible.Select(p => p.Id));
+        var links = plan.Links.ToDictionary(link => link.Id);
+        bool PipeAnchor(Reference r) => ids.Contains(r.ElementId) ||
+            ids.Count == 0 && links.TryGetValue(r.ElementId, out var link) && r.LinkedElementId != ElementId.InvalidElementId &&
+            link.GetLinkDocument()?.GetElement(r.LinkedElementId) is Pipe;
         var sources = new FilteredElementCollector(Doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>()
             .Where(s => s.Id != View.Id && PipePlanAnnotations.IsPlan(s) && s.GenLevel.Id == View.GenLevel.Id &&
                 s.ViewType == View.ViewType && s.Scale == View.Scale && s.RightDirection.IsAlmostEqualTo(View.RightDirection) &&
@@ -60,7 +64,7 @@ internal sealed class AutomaticPipeDimensions(PlanContext plan)
             .GroupBy(d => d.OwnerViewId).Select(group =>
             {
                 var source = sources[group.Key];
-                int hits = group.Count(d => d.References.Cast<Reference>().Any(r => ids.Contains(r.ElementId)));
+                int hits = group.Count(d => d.References.Cast<Reference>().Any(PipeAnchor));
                 return (source, hits, rank: GridRows.Rank(true, source.Name, View.Name));
             }).Where(x => x.hits > 0).OrderByDescending(x => x.rank)
             .ThenByDescending(x => x.hits).ThenBy(x => RevitElementIds.GetValue(x.source.Id));
