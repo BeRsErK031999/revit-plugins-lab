@@ -28,7 +28,7 @@ internal sealed partial class PipePlanTransfer
 
     internal PipePlanResult Execute(bool dimensionsOnly = false)
     {
-        if (pipes.Count == 0)
+        if (pipes.Count == 0 && !dimensionsOnly)
         {
             result.Issues.Add("На активном плане нет видимых труб основной модели.");
             return result;
