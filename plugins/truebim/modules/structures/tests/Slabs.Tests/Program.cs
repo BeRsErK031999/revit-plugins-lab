@@ -73,6 +73,7 @@ namespace TrueBIM.Structures.Slabs.Tests
             Verify("Area geometry and preview integrity", AreaTests.Run);
             Verify("Vertical reinforcement", VerticalTests.Run);
             Verify("Wall layout and grouping", WallRevisionTests.Run);
+            Verify("Wall T joint: 18 opposing U-bars, 18 pylon ties and unchanged owner", WallJointTests.Run);
             Verify("Cage clearances, pins and release heights", CageReviewTests.Run);
             Verify("Opening rows, piers, spacing and anchorage", OpeningReviewTests.Run);
             Verify("Sheet numbering and output", SheetsTests.Run);

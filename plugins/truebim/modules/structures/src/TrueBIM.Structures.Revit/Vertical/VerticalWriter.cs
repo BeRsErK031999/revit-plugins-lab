@@ -146,7 +146,8 @@ namespace TrueBIM.Structures.Revit
                 }
                 Host = host;
                 Original = original;
-                Individual = bars;
+                // Symbolic pins are schedule entries, not physical bar paths.
+                Individual = symbolId == null ? bars : bars.Where(p => p.Group != "Pin").ToArray();
                 if (symbolId != null) Schedule = new PinSchedule(host, symbolId, bars);
                 if (!host.Cage && original.IdByPath.Keys.Any(IsPinKey))
                     throw new InvalidOperationException("На основании есть условные связи каркаса. Откройте «Колонны и пилоны».");

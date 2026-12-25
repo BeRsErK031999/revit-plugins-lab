@@ -157,12 +157,18 @@ namespace TrueBIM.Structures.Revit.Vertical
                     return Result.Succeeded;
                 }
                 string shapeCheck;
-                try { shapeCheck = RebarWriter.CheckVerticalShapes(doc, changes); }
-                catch (InvalidOperationException failure)
+                try
                 {
-                    using (var issue = new TaskDialog("TrueBIM · КР · Проверка форм"))
+                    foreach (var change in changes)
+                        if (change.Added + change.Remove.Count != 0)
+                            change.Host.CheckWallJoints(change.Individual);
+                    shapeCheck = RebarWriter.CheckVerticalShapes(doc, changes);
+                }
+                catch (Exception failure) when (failure is InvalidOperationException || failure is ArgumentException)
+                {
+                    using (var issue = new TaskDialog("TrueBIM · КР · Проверка раскладки"))
                     {
-                        issue.MainInstruction = "Проверьте форму и тип стержня";
+                        issue.MainInstruction = "Проверьте раскладку и формы стержней";
                         issue.MainContent = failure.Message;
                         issue.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Вернуться к настройкам без потери параметров");
                         issue.CommonButtons = TaskDialogCommonButtons.Cancel;

@@ -175,6 +175,7 @@ namespace TrueBIM.Structures.Revit.Vertical
             if (left) CheckEnd(false);
             if (right) CheckEnd(true);
             if (!Cage && contacts == null) ReadContacts(true);
+            CheckWallJoints(paths);
             VerticalLayout.CheckIncoming(paths, ReadIncoming());
         }
 
