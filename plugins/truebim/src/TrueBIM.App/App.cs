@@ -168,6 +168,19 @@ public sealed class App : IExternalApplication
 
     private static void InitializeButton(RibbonItem ribbonItem, TrueBimRibbonButtonDefinition button)
     {
+        if (button.PanelName == TrueBimRibbon.IszhPanelName && ribbonItem is PushButton command &&
+            Modules.Iszh.IszhGuide.ForButton(button.Name) is string help)
+        {
+            try
+            {
+                command.SetContextualHelp(new ContextualHelp(ContextualHelpType.Url, help));
+                command.ToolTip = button.Tooltip + "\nF1 — методичка со снимками экрана.";
+            }
+            catch (Autodesk.Revit.Exceptions.ArgumentException e)
+            {
+                System.Diagnostics.Trace.WriteLine("TrueBIM ИСЖ · " + e.Message);
+            }
+        }
         if (ribbonItem is not PulldownButton pulldown)
         {
             return;

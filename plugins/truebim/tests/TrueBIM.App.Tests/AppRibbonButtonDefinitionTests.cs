@@ -366,7 +366,7 @@ public sealed class AppRibbonButtonDefinitionTests
             [TrueBimRibbon.QuickAccessPanelName] = 3,
             [TrueBimRibbon.BimViewsPanelName] = 5,
             [TrueBimRibbon.ToolsPanelName] = 4,
-            [TrueBimRibbon.IszhPanelName] = 9,
+            [TrueBimRibbon.IszhPanelName] = 10,
             [TrueBimRibbon.HelpPanelName] = 2
         };
 
@@ -423,7 +423,7 @@ public sealed class AppRibbonButtonDefinitionTests
             Assert.Equal(stack.Name switch
             {
                 TrueBimRibbon.BimViewsPanelName => 5, TrueBimRibbon.HelpPanelName => 2,
-                TrueBimRibbon.IszhPanelName => 9, _ => 3
+                TrueBimRibbon.IszhPanelName => 10, _ => 3
             }, stack.Buttons.Count);
             Assert.All(stack.Buttons, button => Assert.DoesNotContain('\n', button.Text));
         }

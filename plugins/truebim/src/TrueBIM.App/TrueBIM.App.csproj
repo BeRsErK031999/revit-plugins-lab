@@ -114,6 +114,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="UI/truebim-shift.png" LogicalName="TrueBIM.TabLogo.png" />
+    <EmbeddedResource Include="Modules/Iszh/Guide/*.html;Modules/Iszh/Guide/*.png"
+                      LogicalName="TrueBIM.IszhGuide.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../standards/common/*.json" LogicalName="TrueBIM.Groups.common.%(Filename)" />
     <EmbeddedResource Include="../../standards/experimental/*.json" LogicalName="TrueBIM.Groups.experimental.%(Filename)" />
     <EmbeddedResource Include="../../standards/project/*.json" LogicalName="TrueBIM.Groups.project.%(Filename)" />
