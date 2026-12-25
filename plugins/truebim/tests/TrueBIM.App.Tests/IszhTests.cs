@@ -13,14 +13,17 @@ public sealed class IszhTests
         RibbonGroups.Filter(TrueBimRibbon.Panels, typeof(RibbonGroups).Assembly.GetManifestResourceNames(), choice).ToArray();
 
     [Fact]
-    public void SelectingIszhShowsAllNineAndNoOtherSection()
+    public void SelectingIszhShowsPipePlanAndNoOtherSection()
     {
         var panels = Filter(null);
         var section = Assert.Single(panels, p => p.Name == "ИСЖ");
-        Assert.Equal(new[] { "Дубликатор листов", "Нумератор листов", "Экспорт листов", "Наружные размеры на плане",
-            "Размеры на плане", "Обрезка вида", "Просмотр коллизий", "Раскраска элементов", "Экспорт в Excel" },
+        Assert.Equal(new[] { "Дубликатор листов", "Нумератор листов", "Экспорт листов",
+            "Размеры на плане", "Оформление труб", "Обрезка вида", "Просмотр коллизий", "Раскраска элементов", "Экспорт в Excel" },
             section.Buttons.Select(b => b.Text));
         Assert.Equal(9, section.Buttons.Select(b => b.CommandClassName).Distinct().Count());
+        Assert.Equal("TrueBIM.App.Commands.IszhPipePlanCommand",
+            Assert.Single(section.Buttons, b => b.Name == "TrueBIM_IszhPipePlan").CommandClassName);
+        Assert.Equal("TrueBIM_IszhPipeDimensions", Assert.Single(section.Buttons, b => b.Text.Contains("размеры", StringComparison.OrdinalIgnoreCase)).Name);
         var shortcuts = RibbonSections.Shortcuts(panels).ToList();
         Assert.Equal(new[] { "АР", "КР", "ИОС", "ЭОМ" }, shortcuts.Select(p => p.Name));
         var all = shortcuts.Append(section).ToList();

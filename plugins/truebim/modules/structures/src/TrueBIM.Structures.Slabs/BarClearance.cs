@@ -124,16 +124,15 @@ namespace TrueBIM.Structures.Slabs
                 left=new Tree(data,from,mid,cancel);
                 right=new Tree(data,mid,to,cancel);
             }
-            internal int Find(Box[] data,int index,IReadOnlyList<BarPath> bars,double gap)
+            internal int Find(Box[] data,in Box a,int start,IReadOnlyList<BarPath> bars,double gap)
             {
-                if(end<=index+1 || !bounds.Overlaps(data[index],gap))return -1;
+                if(end<=start || !bounds.Overlaps(a,gap))return -1;
                 if(left!=null)
                 {
-                    int hit=left.Find(data,index,bars,gap);
-                    return hit>=0?hit:right.Find(data,index,bars,gap);
+                    int hit=left.Find(data,a,start,bars,gap);
+                    return hit>=0?hit:right.Find(data,a,start,bars,gap);
                 }
-                Box a=data[index];
-                for(int i=Math.Max(index+1,first);i<end;i++)
+                for(int i=Math.Max(start,first);i<end;i++)
                 {
                     var b=data[i];
                     if(a.Id==b.Id)continue;
@@ -157,27 +156,59 @@ namespace TrueBIM.Structures.Slabs
             if(hit!=null)throw hit;
         }
 
-        static LayoutError Detect(IReadOnlyList<BarPath> bars,SlabSettings settings,CancellationToken token)
+        // Query a proposed layout with individual segments owned by other hosts.
+        // Do not compare incoming bars to each other or rebuild the tree per bar.
+        internal sealed class SegmentIndex
         {
-            token.ThrowIfCancellationRequested();
+            readonly IReadOnlyList<BarPath> bars;
+            readonly Box[] pieces;
+            readonly Tree tree;
+            internal readonly PointMm Min, Max;
+
+            internal SegmentIndex(IReadOnlyList<BarPath> paths, double? closedTieBend)
+            {
+                bars = paths;
+                pieces = Pieces(paths, null, true, closedTieBend);
+                tree = new Tree(pieces, 0, pieces.Length, CancellationToken.None);
+                var area = pieces[0];
+                for (int i = 1; i < pieces.Length; i++) area.Grow(pieces[i]);
+                Min = new PointMm(area.X0, area.Y0, area.Z0);
+                Max = new PointMm(area.X1, area.Y1, area.Z1);
+            }
+
+            internal BarPath Hit(PointMm a, PointMm b, double diameter)
+            {
+                var incoming = new Box(a, b, diameter / 2, -1);
+                int hit = tree.Find(pieces, incoming, 0, bars, 0);
+                return hit < 0 ? null : bars[pieces[hit].Id];
+            }
+        }
+
+        static Box[] Pieces(IReadOnlyList<BarPath> bars,SlabSettings settings,bool vertical,double? closedTieBend=null)
+        {
+            bool Closed(BarPath p) => vertical && p.Group=="Tie" && p.Points.Count==5;
             int size=0;
-            foreach(var b in bars)size+=2*b.Points.Count-3;
-            if(size<2)return null;
+            foreach(var b in bars)size+=2*b.Points.Count-3+(Closed(b)?1:0);
+            if(size<1)return Array.Empty<Box>();
             var pieces=new Box[size];int next=0;
             for(int i=0;i<bars.Count;i++)
             {
                 var bar=bars[i];
                 int hole=settings==null?-1:PierDesign.Hole(bar.Key);
-                bool rounded=settings!=null && bar.Points.Count==4;
-                double radius=(bar.Type.Diameter+bar.Type.BendDiameter)*.5;
+                bool rounded=bar.Points.Count==4 && (settings!=null || (vertical && bar.Group!="Main"));
+                // Revit may rotate the seam to any of the four corners. Include
+                // the closing corner and use the stirrup bend for its envelope.
+                bool closed=Closed(bar);
+                double bend=closed && closedTieBend.HasValue?closedTieBend.Value:bar.Type.BendDiameter;
+                double radius=(bar.Type.Diameter+bend)*.5;
                 for(int j=1;j<bar.Points.Count;j++)
                 {
                     var start=bar.Points[j-1];var end=bar.Points[j];
                     if(rounded && j>1)start=Toward(start,end,radius);
                     if(rounded && j+1<bar.Points.Count)end=Toward(end,start,radius);
                     pieces[next++]=new Box(start,end,bar.Type.Diameter*.5,i){Hole=hole};
-                    if(j+1>=bar.Points.Count)continue;
-                    var a=bar.Points[j-1];var corner=bar.Points[j];var b=bar.Points[j+1];
+                    if(j+1>=bar.Points.Count && !closed)continue;
+                    var a=bar.Points[j-1];var corner=bar.Points[j];var b=bar.Points[j+1<bar.Points.Count?j+1:1];
                     var inside=new PointMm(corner.X+radius*(Math.Sign(a.X-corner.X)+Math.Sign(b.X-corner.X)),
                         corner.Y+radius*(Math.Sign(a.Y-corner.Y)+Math.Sign(b.Y-corner.Y)),
                         corner.Z+radius*(Math.Sign(a.Z-corner.Z)+Math.Sign(b.Z-corner.Z)));
@@ -186,12 +217,21 @@ namespace TrueBIM.Structures.Slabs
                     pieces[next++]=new Box(corner,inside,bar.Type.Diameter*.5,i){Arc=rounded?j:0,Hole=hole,Diagonal=false,Prism=!rounded};
                 }
             }
+            return pieces;
+        }
+
+        static LayoutError Detect(IReadOnlyList<BarPath> bars,SlabSettings settings,CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            var pieces=Pieces(bars,settings,false);
+            int size=pieces.Length;
+            if(size<2)return null;
             var tree=new Tree(pieces,0,size,token);
             double gap=settings==null || settings.OpeningRules==null?0:settings.OpeningRules.Gap;
             for(int i=0;i<size;i++)
             {
                 if((i&127)==0)token.ThrowIfCancellationRequested();
-                int j=tree.Find(pieces,i,bars,gap);
+                int j=tree.Find(pieces,pieces[i],i+1,bars,gap);
                 if(j<0)continue;
                 var a=pieces[i];var b=pieces[j];
                 var location=new PointMm((Math.Max(a.X0,b.X0)+Math.Min(a.X1,b.X1))/2,

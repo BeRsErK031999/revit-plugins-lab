@@ -53,8 +53,78 @@ namespace TrueBIM.Structures.Slabs.Tests
             Check(packed.Select(b => b.Key).SequenceEqual(WallRows.Pack(host, bars).Select(b => b.Key)), "unstable rows");
         }
 
+        static void WallDetails()
+        {
+            var empty = new WallContacts(new WallContact[0]);
+            var cuts = Host(empty, new RectMm(600, 500, 1400, 2100), new RectMm(1700, 0, 2500, 2300));
+            var plain = Host(empty);
+            var sample = WallRows.Partition(new[] { plain, plain, cuts }, new double?[] { 30, 30, 30 });
+            Check(sample.SequenceEqual(new[] {0, 0, 1}) &&
+                WallRows.Difference(plain, cuts, 30, 30).Contains("проём"), "two plus one group ownership");
+            var p = Defaults();
+            p.OpeningU = new OpeningClosure { Type = detail, Leg = 100, Pitch = 200, Sides = OpeningEdges.All };
+            var bars = VerticalLayout.Build(cuts, p);
+            var side = bars.Where(b => b.Group == "JambU").ToArray();
+            var caps = bars.Where(b => b.Group == "LintelU").ToArray();
+            Check(side.Length > 0 && caps.Length > 0 && side.All(b => b.Type == detail && b.Points.Count == 4 &&
+                b.Points[0].Z == b.Points[3].Z), "jamb identity or orientation");
+            Check(caps.All(b => b.Type == p.Cross && b.Points.Count == 4 && b.Points[0].X == b.Points[3].X &&
+                (b.Points[0].X < 1700 || b.Points[0].Z > 2300)), "door has a bottom bar");
+            Check(WallRows.Pack(cuts, bars).Count(b => b.Group == "JambU") == side.Length, "packed U bars");
+            Check(VerticalLayout.Build(cuts, p).SelectMany(b => b.Points).SequenceEqual(bars.SelectMany(b => b.Points)),
+                "unstable closure geometry");
+            p.OpeningU.Leg = 160;
+            // The door has a different bottom and top. Its staggered bars need
+            // not clash just because the projections overlap in plan.
+            var aligned = Host(empty, cuts.Openings[0], new RectMm(1700, 500, 2500, 2100));
+            Check(Refused(() => VerticalLayout.Build(aligned, p)).Contains("пересекаются"), "opposed jambs clash");
+            p.OpeningU.Sides = OpeningEdges.Pier;
+            p.OpeningU.Second = 1;
+            var staggered = VerticalLayout.Build(cuts, p).Where(b => b.Group == "JambU").ToArray();
+            Check(staggered.Length > 4 && staggered.All(b => b.Points[1].X == 1434 || b.Points[1].X == 1666) &&
+                staggered.Select(b => b.Points[1].Z).Distinct().Count() == staggered.Length, "staggered pier");
+            for (int i = 2; i < staggered.Length; i++)
+                Check(staggered[i].Points[1].Z - staggered[i - 2].Points[1].Z <= 200.0001, "pitch exceeded");
+            p.OpeningU.Leg = 260;
+            Refused(() => VerticalLayout.Build(cuts, p));
+            p.OpeningU.Leg = 160;
+            p.OpeningU.Second = 2;
+            var split = Host(empty, cuts.Openings[0], cuts.Openings[1], new RectMm(2900, 600, 3500, 1800));
+            Check(Refused(() => VerticalLayout.Build(split, p)).Contains("соседних"), "nonadjacent openings selected as a pier");
+            p.OpeningU.Second = 1;
+            p.Border = true;
+            p.BorderTail = 100;
+            Refused(() => VerticalLayout.Build(cuts, p));
+            var tee = new WallContact(WallSide.Left, "A", "Т-стык", new RectMm(-240,-800,0,1200), identity:"a");
+            var other = new WallContact(WallSide.Right, "B", "Т-стык", new RectMm(4000,-800,4240,1200), identity:"b");
+            var host = Host(new WallContacts(new[] { tee, other }));
+            p = Defaults();
+            p.Tee = new TeeClosure { Type = detail, Leg = 300, Pitch = 180, Penetration = 150 };
+            Refused(() => VerticalLayout.Build(host, p));
+            p.Tee.Neighbour = "b";
+            var rows = VerticalLayout.Build(host, p).Where(b => b.Group == "TeeU").ToArray();
+            Check(rows.Length > 2 && rows.All(b => b.Points[1].X == 4150 && b.Points[0].X == 3700), "selected right T");
+            p.Tee.Neighbour = "a";
+            Check(VerticalLayout.Build(host, p).Any(b => b.Group == "TeeU" && b.Points[1].X == -150), "left T");
+            var blocked = new WallContact(WallSide.Left, "A", "Т-стык", tee.Plan, reason:"occupied", identity:"a");
+            Check(Refused(() => VerticalLayout.Build(Host(new WallContacts(new[] { blocked })), p)).Contains("occupied"),
+                "T into occupied host");
+            Refused(() => VerticalLayout.Build(Host(new WallContacts(new[] { tee, tee })), p));
+            Refused(() => VerticalLayout.Build(Host(new WallContacts(new[] { tee,
+                new WallContact(WallSide.Left, "C", "смещение", tee.Plan, identity:"c") })), p));
+            var changed = new WallContact(WallSide.Left, "A", "Т-стык", new RectMm(-210,-800,0,1200), identity:"a");
+            Check(!tee.SameAs(changed), "stale tee bounds");
+            p.Tee.Penetration = 207;
+            Refused(() => VerticalLayout.Build(host, p));
+            p.Tee.Penetration = 150;
+            p.Tee.Leg = 800;
+            Refused(() => VerticalLayout.Build(Host(new WallContacts(new[] { tee }), cuts.Openings[0]), p));
+            Console.WriteLine("PASS  Wall T selection, stale bounds, interference, U jambs, heads, doors and staggered pier");
+        }
+
         public static void Run()
         {
+            WallDetails();
             var empty = new WallContacts(new WallContact[0]);
             var plain = Host(empty);
             var near = new RectMm(200, 500, 1400, 1950);

@@ -100,11 +100,14 @@ namespace TrueBIM.Structures.Revit.Vertical
                         kind = !normal ? "примыкание" : corner ? "угол" : side == WallSide.Side ? "Т-стык" : "смещение";
                         if (atLeft && atRight) output.Add(Describe(wall, WallSide.Right, kind, bounds, 0, "Сложное примыкание."));
                     }
-                    string reason = run <= 0 ? "Нет совпадения полного сечения стен." :
+                    bool tee = kind == "Т-стык" && (side == WallSide.Left || side == WallSide.Right);
+                    string reason = tee && !fullHeight ? "Различаются отметки или высота стен." :
+                        run <= 0 && !tee ? "Нет совпадения полного сечения стен." :
                         adjacent.Shape.Openings.Count > 0 ? "В смежной стене есть проёмы." :
                         Occupied(wall) ? "В смежной стене уже есть армирование." : null;
                     output.Add(Describe(wall, side, kind, bounds, run, reason));
-                    if (checkIncoming && parallel && run > 0 && reason != null) CheckProjectingBars(wall);
+                    if (checkIncoming && ((parallel && run > 0 && reason != null) || (normal && side == WallSide.Side)))
+                        CheckProjectingBars(wall);
                 }
             }
             return new WallContacts(output.OrderBy(c => c.Identity, StringComparer.Ordinal).ThenBy(c => c.Side));
@@ -150,14 +153,16 @@ namespace TrueBIM.Structures.Revit.Vertical
                     var axis = bar.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeAllMultiplanarCurves, 0);
                     try
                     {
-                        if (axis.Count != 1 || !(axis[0] is Line)) continue;
+                        if (axis.Count != 1 && axis.Count != 3) continue;
+                        var segment = axis[axis.Count / 2];
+                        if (!(segment is Line)) continue;
                         for (int i = 0; i < 2; i++)
                         {
-                            var p = LocalPoint(axis[0].GetEndPoint(i));
+                            var p = LocalPoint(segment.GetEndPoint(i));
                             if (p.X <= JointTolerance || p.X >= Shape.Length - JointTolerance ||
                                 p.Y <= JointTolerance || p.Y >= Shape.Depth - JointTolerance ||
                                 p.Z <= JointTolerance || p.Z >= Shape.Height - JointTolerance) continue;
-                            throw new InvalidOperationException("В стену входит прямой стержень ID " + bar.Id.NumericValue() +
+                            throw new InvalidOperationException("В стену входит " + (axis.Count == 3 ? "П-деталь" : "прямой стержень") + " ID " + bar.Id.NumericValue() +
                                 " из соседней стены ID " + neighbour.Id.NumericValue() +
                                 ". Проверьте узел вручную. Автозапись не выполнялась.");
                         }

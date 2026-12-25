@@ -140,6 +140,9 @@
             </Grid>
             <DockPanel Grid.Row="2" Margin="0,12,0,0">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                    <Button Name="ToLira" Content="Сверить с ЛИРА" Visibility="Collapsed" Height="36" Margin="0,0,8,0"
+                            IsEnabled="{Binding IsEnabled,ElementName=ApplyButton}"
+                            ToolTip="Передать оси фоновых сеток текущего предпросмотра в «Изополя ЛИРА». Арматура пока не записывается."/>
                     <Button Content="Отмена" x:Name="Dismiss" MinWidth="96" Height="36" Margin="0,0,8,0" Foreground="{StaticResource Ink}"/>
                     <Button Content="Разместить" IsEnabled="False" x:Name="ApplyButton" Style="{StaticResource PrimaryButton}" MinWidth="136" Height="36"
                             ToolTip="Проверить изменения и перейти к подтверждению в Revit"/>

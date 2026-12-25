@@ -16,6 +16,15 @@ namespace TrueBIM.Structures.Revit.Area
     [Transaction(TransactionMode.Manual)]
     public sealed class AreaCommand : IExternalCommand
     {
+        internal static void RequireTypes(int bars, int systems)
+        {
+            if (bars > 0 && systems > 0) return;
+            throw new InvalidOperationException("Перед выбором плиты загрузите в проект " +
+                (bars == 0 && systems == 0 ? "тип стержня (RebarBarType) и тип системы (AreaReinforcementType)." :
+                bars == 0 ? "тип арматурного стержня (RebarBarType)." :
+                "тип системы армирования по площади (AreaReinforcementType). Для отдельных стержней откройте «Сетки плиты и торцы»."));
+        }
+
         private sealed class Filter : ISelectionFilter
         {
             public bool AllowElement(Element item) { return item is Floor; }
@@ -40,11 +49,7 @@ namespace TrueBIM.Structures.Revit.Area
                     foreach (AreaReinforcementType type in collector.OfClass(typeof(AreaReinforcementType)).WhereElementIsElementType())
                         systems.Add(new AreaChoice(((Element)type).Name, type.UniqueId));
                 }
-                if (types.Count == 0 || systems.Count == 0)
-                    throw new InvalidOperationException("Перед выбором плиты загрузите в проект " +
-                        (types.Count == 0 && systems.Count == 0 ? "тип стержня и тип системы армирования по площади." :
-                        types.Count == 0 ? "тип арматурного стержня (RebarBarType)." :
-                        "тип системы армирования по площади (AreaReinforcementType). Для отдельных стержней откройте «Плиты»."));
+                RequireTypes(types.Count, systems.Count);
                 var selection = ui.Selection.GetElementIds();
                 if (selection.Count > 1) throw new InvalidOperationException("Выберите только одну плиту.");
                 var id = selection.Count == 1 ? selection.First() :
@@ -52,7 +57,7 @@ namespace TrueBIM.Structures.Revit.Area
                 var floor = doc.GetElement(id) as Floor;
                 var slab = SlabReader.Read(floor);
                 if (!slab.IsRectangular)
-                    throw new InvalidOperationException("Для многоугольной плиты используйте команду «Плиты». Система по площади доступна для прямоугольника.");
+                    throw new InvalidOperationException("Для многоугольной плиты используйте команду «Сетки плиты и торцы». Система по площади доступна для прямоугольника.");
                 RequireEmpty(floor);
                 var raw = SlabReader.Covers(floor);
                 if (raw.Any(c => !c.HasValue || !(c.Value >= 0)))
@@ -192,7 +197,7 @@ namespace TrueBIM.Structures.Revit.Area
             var state = RebarWriter.Inspect(floor);
             if (!string.IsNullOrEmpty(state.BlockReason)) throw new InvalidOperationException(state.BlockReason);
             if (state.OwnedCount > 0) throw new InvalidOperationException(
-                "На плите уже есть стержни TrueBIM.Structures. Система по площади создаётся только на свободной плите.");
+                "На плите уже есть стержни TrueBIM · КР. Система по площади создаётся только на свободной плите.");
         }
 
         private static readonly Layer[] Layers = { Layer.TopOrFrontMajor, Layer.TopOrFrontMinor,

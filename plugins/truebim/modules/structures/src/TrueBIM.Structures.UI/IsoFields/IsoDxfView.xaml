@@ -33,7 +33,10 @@
             <TextBlock Name="Reference" Style="{StaticResource Caption}" Margin="0,3,0,10" TextWrapping="Wrap"/>
             <CheckBox Name="Crop" Content="Вписать по карте" Checked="Changed" Unchecked="Changed" Margin="0,0,0,8"
                       IsEnabled="{Binding IsChecked,ElementName=C}"/>
-            <Button Content="Светлый / тёмный фон" Click="Contrast" Margin="0,0,0,10"/>
+            <CheckBox Name="OnlyDifferences" Content="Только различия DXF" IsEnabled="False" Checked="Changed" Unchecked="Changed"
+                      ToolTip="Скрыть общие отрезки двух файлов, сохранив текущую карту. Совпадение проверяется в XYZ с округлением концов до 0,1 мм."/>
+            <TextBlock Name="DifferenceInfo" Style="{StaticResource Caption}" Margin="0,4,0,8" TextWrapping="Wrap"/>
+            <Button Name="SwitchContrast" Content="Светлый / тёмный фон" Click="Contrast" Margin="0,0,0,10"/>
             <TextBlock Text="Только просмотр. Тексты, блоки, внешние ссылки и заливки игнорируются. Цвета на экране различают источники. Значения As из DXF не извлекаются." TextWrapping="Wrap" Foreground="{StaticResource Caution}"/>
           </StackPanel>
         </ScrollViewer>
