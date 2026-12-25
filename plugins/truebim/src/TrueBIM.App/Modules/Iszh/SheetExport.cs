@@ -3,6 +3,10 @@ using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using Microsoft.Win32;
 using TrueBIM.App.Commands;
+using TrueBIM.App.Modules.Print.Models;
+using TrueBIM.App.Modules.Print.Services;
+using TrueBIM.App.Services;
+using TrueBIM.App.Services.Logging;
 
 namespace TrueBIM.App.Modules.Iszh;
 
@@ -18,35 +22,64 @@ internal static class SheetExport
         if (frames.Count < 2) return new OpenPrintCommand().Execute(data, ref message, elements);
         var ask = new TaskDialog(Title)
         {
-            MainInstruction = $"Основных надписей на листе: {frames.Count}",
-            MainContent = "Для разделения нужен одностраничный PDF этого листа, 100 % без полей и поворота. " +
-                "Проверьте соответствие исходного файла и рамок. Обрезка задаёт видимые границы страниц, " +
-                "содержимое за границами остаётся в файле.",
+            MainInstruction = $"Лист {sheet.SheetNumber} · рамок на листе: {frames.Count}",
+            MainContent = "Каждая рамка станет страницей одного PDF. Порядок сверху вниз, в ряду слева направо. " +
+                "Содержимое за границами страниц останется в файле.",
             CommonButtons = TaskDialogCommonButtons.Cancel
         };
-        ask.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Печать и экспорт листов");
-        ask.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Разделить готовый PDF на страницы по рамкам");
+#if REVIT2022_OR_GREATER
+        ask.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Экспортировать активный лист в PDF по рамкам",
+            "Выберите, куда сохранить файл. Revit выведет лист в масштабе 100 %.");
+#endif
+        ask.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Разделить готовый PDF по рамкам",
+            "Нужна одна страница этого листа, 100 % без полей и поворота.");
+        ask.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Печать и экспорт листов");
+        string? source = null;
         switch (ask.Show())
         {
-            case TaskDialogResult.CommandLink1: return new OpenPrintCommand().Execute(data, ref message, elements);
-            case TaskDialogResult.CommandLink2: break;
+#if REVIT2022_OR_GREATER
+            case TaskDialogResult.CommandLink1: break;
+#endif
+            case TaskDialogResult.CommandLink2:
+                var open = new OpenFileDialog { Filter = "Исходный PDF (*.pdf)|*.pdf" };
+                if (open.ShowDialog() != true) return Result.Cancelled;
+                source = open.FileName;
+                break;
+            case TaskDialogResult.CommandLink3: return new OpenPrintCommand().Execute(data, ref message, elements);
             default: return Result.Cancelled;
         }
-        var open = new OpenFileDialog { Filter = "Исходный PDF (*.pdf)|*.pdf" };
-        if (open.ShowDialog() != true) return Result.Cancelled;
-        var save = new SaveFileDialog { Filter = "Копия PDF (*.pdf)|*.pdf",
-            FileName = Path.GetFileNameWithoutExtension(open.FileName) + " — по рамкам.pdf", OverwritePrompt = true };
+        var save = new SaveFileDialog { Filter = "PDF (*.pdf)|*.pdf", OverwritePrompt = true,
+            FileName = source == null
+                ? PrintPdfExportService.BuildCombinedPdfFileName($"Лист {sheet.SheetNumber} — по рамкам")
+                : Path.GetFileNameWithoutExtension(source) + " — по рамкам.pdf" };
         if (save.ShowDialog() != true) return Result.Cancelled;
-        if (string.Equals(open.FileName, save.FileName, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(source, save.FileName, StringComparison.OrdinalIgnoreCase))
             return IszhAction.Explain(Title, "Выберите новое имя, чтобы сохранить исходный файл.");
+        if (!WorkProgress.Run(data.Application.MainWindowHandle, Title, report =>
+            Save(sheet, frames, source, save.FileName, report))) return Result.Cancelled;
+        TaskDialog.Show(Title, $"Страниц в PDF: {frames.Count}. Проверьте размер и положение рамок.\n{save.FileName}");
+        return Result.Succeeded;
+    }
+
+    internal static void Save(ViewSheet sheet, IReadOnlyList<SheetFrame> frames, string? source,
+        string destination, Action<string> report)
+    {
         var sheetBox = sheet.Outline;
         double width = (sheetBox.Max.U - sheetBox.Min.U) * 864;
         double height = (sheetBox.Max.V - sheetBox.Min.V) * 864;
-        if (!WorkProgress.Run(data.Application.MainWindowHandle, Title, report =>
-            OutputFile.Save(save.FileName, output => FramePdf.Split(open.FileName, output, width, height, frames, report))))
-            return Result.Cancelled;
-        TaskDialog.Show(Title, $"Страниц в копии: {frames.Count}. Проверьте размер и положение рамок.\n{save.FileName}");
-        return Result.Succeeded;
+        if (source != null)
+        {
+            OutputFile.Save(destination, output => FramePdf.Split(source, output, width, height, frames, report));
+            return;
+        }
+        FramePdf.Export(destination, width, height, frames, temporary =>
+        {
+            var item = new PrintPdfExportItem(RevitElementIds.GetValue(sheet.Id), Path.GetFileName(temporary));
+            var result = new PrintPdfExportService().Export(sheet.Document, Path.GetDirectoryName(temporary)!,
+                [item], new FileTrueBimLogger(new TrueBimLogPaths()));
+            if (!result.Succeeded)
+                throw new IOException("Не удалось вывести лист в PDF. " + result.Failures[0].Message);
+        }, report);
     }
 
     private static List<SheetFrame> Frames(ViewSheet sheet)
