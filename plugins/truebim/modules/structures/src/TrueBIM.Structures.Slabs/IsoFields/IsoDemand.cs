@@ -19,7 +19,7 @@ namespace TrueBIM.Structures.Slabs.IsoFields
 
         public static IsoBackground Read(SlabSnapshot slab,IsoSurvey observed)
         {
-            if(!observed.On(slab) || observed.Clash!=null || observed.Bars.Count==0)
+            if(!observed.On(slab) || observed.Clash!=null || observed.Bars.Count==0 || observed.Skipped!=0)
                 throw new InvalidDataException("Для переноса нужны проверенные прямые стержни этой плиты без пересечений.");
             var type=observed.Bars[0].Type;
             if(observed.Bars.Any(b=>b.Type.Key!=type.Key || b.Type.Version!=type.Version))
@@ -49,24 +49,52 @@ namespace TrueBIM.Structures.Slabs.IsoFields
     public sealed class IsoDemand
     {
         public readonly double Background;
+        public readonly int[] Unknown=new int[4];
+        public readonly int Skipped;
+        public readonly double[] ExtraPerMetre=new double[4];
         public readonly double[] PeakDeficit=new double[4],AreaM2=new double[4];
         public readonly double[] Required;
         public IsoDemand(IsoMap map,double nominal,double pitch,CancellationToken cancel)
+            : this(map,nominal,pitch,null,cancel) {}
+
+        // With a survey, the selected diameter is used only to express the
+        // shortage in equivalent additional bars per metre at the worst bay.
+        public IsoDemand(IsoMap map,double nominal,double pitch,IsoSurvey observed,CancellationToken cancel)
         {
             cancel.ThrowIfCancellationRequested();
             if(map==null || map.Slab.Key=="LIRA:All")
                 throw new InvalidDataException("Сначала выберите плиту и совместите с ней карту.");
             if(map.BlockReason!="")throw new InvalidDataException(map.BlockReason);
-            Background=IsoLayerScale.Area(nominal,pitch);
+            double section=SteelReference.Area(nominal);
+            Background=observed==null?IsoLayerScale.Area(nominal,pitch):double.NaN;
+            Skipped=observed==null?0:observed.Skipped;
             Required=(double[])map.Peaks.Clone();
             var slab=map.Slab;
             SlabValidator.CheckSlab(slab);
             var coverage=new IsoSteelMap(slab,map.Cells,cancel);
+            var mask=observed==null?null:new bool[map.Patches.Count];
             for(int k=0;k<4;k++)
             {
-                PeakDeficit[k]=Math.Max(0,Required[k]-Background);
+                if(observed==null)PeakDeficit[k]=Math.Max(0,Required[k]-Background);
+                else
+                {
+                    var values=observed.CompareLayer(map,k,0,cancel,true);
+                    Unknown[k]=values.Unknown;
+                    for(int i=0;i<map.Patches.Count;i++)
+                    {
+                        if((i&255)==0)cancel.ThrowIfCancellationRequested();
+                        var p=map.Patches[i];
+                        mask[i]=values.Bin(p)==2;
+                        if(!mask[i])continue;
+                        PeakDeficit[k]=Math.Max(PeakDeficit[k],p.Cell.Value(k)-values.Provided(p));
+                        if(map.HasSlopingEdges)AreaM2[k]+=IsoMap.ConcreteArea(p,slab)/1000000;
+                    }
+                    if(values.Unknown==map.Patches.Count)
+                        PeakDeficit[k]=AreaM2[k]=double.NaN;
+                }
+                ExtraPerMetre[k]=PeakDeficit[k]/section;
                 if(!map.HasSlopingEdges && PeakDeficit[k]>0)
-                    AreaM2[k]=coverage.DeficitArea(k,Background)/1000000;
+                    AreaM2[k]=coverage.DeficitArea(k,Background,mask)/1000000;
             }
             if(!map.HasSlopingEdges)return;
             double total=0;
@@ -75,7 +103,7 @@ namespace TrueBIM.Structures.Slabs.IsoFields
                 cancel.ThrowIfCancellationRequested();
                 double area=IsoMap.ConcreteArea(p,slab);
                 total+=area;
-                for(int k=0;k<4;k++)if(p.Cell.Value(k)>Background)AreaM2[k]+=area/1000000;
+                if(observed==null)for(int k=0;k<4;k++)if(p.Cell.Value(k)>Background)AreaM2[k]+=area/1000000;
             }
             double target=slab.Length*slab.Width-slab.Openings.Sum(h=>(h.X1-h.X0)*(h.Y1-h.Y0));
             if(Math.Abs(total-target)>Math.Max(.01,target*1e-8))

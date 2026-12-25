@@ -17,6 +17,10 @@ namespace TrueBIM.Structures.UI.Vertical
         int corner;
         double wallLeft, wallBottom, wallScale, below;
         static readonly Pen Edge = Stroke("#925B10", 2);
+        static readonly Pen TeePen = Stroke("#4A529E", 2);
+        static readonly Pen JambPen = Stroke("#14697D", 2);
+        static readonly Pen LintelPen = Stroke("#9E3756", 2);
+        internal string TeeIdentity;
         static readonly Pen Full = Dash();
         static Pen Dash()
         {
@@ -64,10 +68,11 @@ namespace TrueBIM.Structures.UI.Vertical
                 var r = n.Plan;
                 var screen = new Rect(new Point(x + Math.Max(xMin, r.X0) * scale, z - Math.Min(yMax, r.Y1) * scale),
                     new Point(x + Math.Min(xMax, r.X1) * scale, z - Math.Max(yMin, r.Y0) * scale));
-                dc.DrawRectangle(Adjacent, Outline, screen);
+                bool selected = TeeIdentity != null && n.Identity == TeeIdentity && n.IsTeeEnd;
+                dc.DrawRectangle(Adjacent, selected ? TeePen : Outline, screen);
                 if (view == 1 && screen.Height > 18)
                 {
-                    string label = n.Kind + " · " + n.Name;
+                    string label = (selected ? "Т · П-скобы" : n.Kind) + " · " + n.Name;
                     var width = label.Length * 7.5;
                     var tag = new Rect(Math.Max(1, Math.Min(ActualWidth - width - 1, screen.X + screen.Width / 2 - width / 2)),
                         screen.Y + screen.Height / 2 - 9, width, 18);

@@ -16,7 +16,8 @@ namespace TrueBIM.Structures.UI.Vertical
             borderH = new ComboBox(), borderRule = new ComboBox(), edgeType = new ComboBox(), zoneType = new ComboBox();
         readonly CheckBox edgeStart = new CheckBox { Content = "Торец слева" }, edgeEnd = new CheckBox { Content = "Торец справа" };
         readonly TextBlock frameStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
-        static readonly string[] WallKeys = { "minimumTail", "zoneBefore", "zoneAfter", "edgeLeg", "edgeStep" };
+        static readonly string[] WallKeys = { "minimumTail", "zoneBefore", "zoneAfter", "edgeLeg", "edgeStep",
+            "openingLeg", "openingPitch", "teeLeg", "teePitch", "teeDepth" };
         public bool GroupWallRows { get { return !cage && wallSets.IsChecked == true; } }
 
         void WallType(Panel panel, ComboBox box, string title, string fallback)
@@ -60,6 +61,7 @@ namespace TrueBIM.Structures.UI.Vertical
                 };
                 frameStatus.Margin = new Thickness(0, 5, 0, 5);
                 panel.Children.Add(frameStatus);
+                OpeningFields();
             }
             if (shape.Contacts == null) return;
             Heading("Соседние стены");
@@ -68,8 +70,7 @@ namespace TrueBIM.Structures.UI.Vertical
             foreach (var side in new[] { WallSide.Above, WallSide.Below, WallSide.Side })
                 if (!contacts.Free(side))
                     Note((side == WallSide.Above ? "Сверху" : side == WallSide.Below ? "Снизу" : "По грани") + " · " + contacts.Description(side));
-            if (contacts.Items.Any(i => i.Kind == "Т-стык") || contacts.Items.GroupBy(i => i.Side).Any(g => g.Count() > 1))
-                Note("Т-стыки и несколько соседей показаны для проверки. Деталь узла назначает конструктор, автоматической вставки нет.");
+            TeeFields(contacts);
             Heading("П-скобы свободного торца");
             edgeStart.IsEnabled = contacts.Free(WallSide.Left);
             edgeEnd.IsEnabled = contacts.Free(WallSide.Right);
@@ -93,6 +94,7 @@ namespace TrueBIM.Structures.UI.Vertical
 
         void ReadWallFields(VerticalSettings p)
         {
+            ReadClosures(p);
             p.WallCorner = DetailType(wallCorner);
             p.WallPin = DetailType(wallPin);
             p.EdgeLeft = edgeStart.IsChecked == true;
@@ -112,8 +114,9 @@ namespace TrueBIM.Structures.UI.Vertical
             var candidates = WallFrames.Options(shape, p);
             preview.Frames = candidates;
             var cuts = candidates.Where(r => r.Loss > 0.0001).OrderByDescending(r => r.Loss).ToArray();
-            frameStatus.Foreground = Brush(candidates.Any(r => r.Error != null) ? "Danger" : "Muted");
-            frameStatus.Text = cuts.Length == 0 ? "Полный выпуск помещается по длине." :
+            var failure = candidates.FirstOrDefault(r => r.Error != null);
+            frameStatus.Foreground = Brush(failure != null ? "Danger" : "Muted");
+            frameStatus.Text = failure != null ? failure.Error : cuts.Length == 0 ? "Полный выпуск помещается по длине." :
                 string.Format("У края {0} детал. на грань. {1} · при укорочении потеря {2:0.###} мм. На фасаде пунктиром показана полная длина, бирюзовым — до слоя.",
                     cuts.Length, cuts[0].Label, cuts[0].Loss);
         }
@@ -121,7 +124,8 @@ namespace TrueBIM.Structures.UI.Vertical
         Dictionary<string, ComboBox> WallSelectors()
         {
             return new Dictionary<string, ComboBox> { { "FrameV", borderV }, { "FrameH", borderH },
-                { "Link", wallPin }, { "Corner", wallCorner }, { "Edge", edgeType } };
+                { "Link", wallPin }, { "Corner", wallCorner }, { "Edge", edgeType },
+                { "JambU", jambType }, { "LintelU", lintelType }, { "TeeU", teeType } };
         }
 
         void SaveWall(XElement root)
@@ -132,21 +136,24 @@ namespace TrueBIM.Structures.UI.Vertical
                 new XAttribute("left", edgeStart.IsChecked == true), new XAttribute("right", edgeEnd.IsChecked == true));
             foreach (var pair in WallSelectors())
                 if (pair.Value.SelectedIndex > 0) opts.Add(Steel(pair.Key, pair.Value.SelectedIndex - 1));
+            bool closures = SaveClosures(opts);
             if (GroupWallRows && borderRule.SelectedIndex <= 0 && !opts.HasElements &&
                 edgeStart.IsChecked != true && edgeEnd.IsChecked != true && !drafts.Any(d => d.Extended)) return;
             foreach (string key in new[] { "minimumTail", "edgeStep", "edgeLeg" })
                 if (inputs.ContainsKey(key)) opts.SetAttributeValue(key, inputs[key].Text);
             root.Add(opts);
             root.SetAttributeValue("legacy", (string)root.Attribute("version"));
-            root.SetAttributeValue("version", 4);
+            root.SetAttributeValue("version", closures ? 6 : 4);
         }
 
         Action ReadWall(XElement root)
         {
-            bool advanced = (string)root.Attribute("version") == "4";
+            bool extended = (string)root.Attribute("version") == "6";
+            bool advanced = (string)root.Attribute("version") == "4" || extended;
             RequireProfile(root.Elements("WallOptions").Count() == (advanced ? 1 : 0) && (!advanced || !cage));
             if (cage) return delegate { };
             var opts = root.Element("WallOptions");
+            var applyClosures = ImportClosures(opts, extended);
             bool sets = !advanced || (bool)opts.Attribute("sets");
             bool left = advanced && (bool)opts.Attribute("left");
             bool right = advanced && (bool)opts.Attribute("right");
@@ -171,6 +178,7 @@ namespace TrueBIM.Structures.UI.Vertical
             return delegate
             {
                 wallSets.IsChecked = sets;
+                applyClosures();
                 if (shape.Openings.Count > 0) borderRule.SelectedIndex = mode;
                 edgeStart.IsChecked = left;
                 edgeEnd.IsChecked = right;

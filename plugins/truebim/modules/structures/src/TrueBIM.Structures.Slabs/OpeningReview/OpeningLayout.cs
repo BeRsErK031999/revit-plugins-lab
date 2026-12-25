@@ -81,8 +81,9 @@ public static class OpeningLayout
     public static List<OpeningBox> Groups(IReadOnlyList<OpeningBox> holes, Func<int, int, double> distance) =>
         ConnectedGroups(holes, distance).Where(g => g.RequiresBars).Select(g => g.Box).ToList();
 
-    public static List<OpeningGroup> ConnectedGroups(IReadOnlyList<OpeningBox> holes, Func<int, int, double> distance)
+    public static List<OpeningGroup> ConnectedGroups(IReadOnlyList<OpeningBox> holes, Func<int, int, double> distance, double groupGap = GroupGap)
     {
+        CheckLength(groupGap, "Граница объединения");
         CheckBoxes(holes);
         if (distance == null) throw new ArgumentNullException(nameof(distance));
         var visited = new bool[holes.Count];
@@ -101,12 +102,12 @@ public static class OpeningLayout
                 indices.Add(member);
                 for (int next = 0; next < holes.Count; next++)
                 {
-                    if (visited[next] || holes[member].Gap(holes[next]) >= GroupGap - Noise) continue;
+                    if (visited[next] || holes[member].Gap(holes[next]) >= groupGap - Noise) continue;
                     // The adapter uses double.MaxValue for a pair not separated by concrete.
                     double gap = distance(member, next);
                     if (!(gap >= 0 && gap <= double.MaxValue))
                         throw new InvalidOperationException("Не удалось измерить просвет между отверстиями.");
-                    if (gap >= GroupGap - Noise) continue;
+                    if (gap >= groupGap - Noise) continue;
                     members.Enqueue(next);
                     visited[next] = true;
                     box = box.Union(holes[next]);

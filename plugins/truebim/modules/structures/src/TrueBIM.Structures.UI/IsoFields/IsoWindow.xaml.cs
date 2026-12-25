@@ -101,7 +101,7 @@ namespace TrueBIM.Structures.UI.IsoFields
             Walls3D.IsEnabled=idle && retryFile==null && (DataFile==null ||
                 (DataFile.Native && (whole || (Raster!=null && Map!=null))));
             ToolTipService.SetShowOnDisabled(Walls3D,true);
-            Walls3D.ToolTip=Walls3D.IsEnabled?"Просмотр вертикальных КЭ ASP и выгрузка 3D DXF. Без подбора.":
+            Walls3D.ToolTip=Walls3D.IsEnabled?"Просмотр КЭ ASP и экспорт 3D DXF. Для совмещения с Revit откройте «Изополя ЛИРА» с выделенными стенами.":
                 "Откройте численный ASP и выберите отметку. В самостоятельной карте CSV нет осей стен.";
             Parameters.IsEnabled=Layer.IsEnabled=Labels.IsEnabled=!loading && !saving && retryFile==null;
             Recovery.IsEnabled=idle;
@@ -111,7 +111,8 @@ namespace TrueBIM.Structures.UI.IsoFields
             Export.IsEnabled=available;
             Calculate.IsEnabled=survey==null && !whole && available && steelBlock=="" && Map.BlockReason=="";
             Assess.IsEnabled=survey==null && !whole && available && BarType.SelectedItem!=null && Map.BlockReason=="";
-            FromSlab.IsEnabled=idle;
+            FromSlab.IsEnabled=FromDraft.IsEnabled=idle;
+            DraftDemand.IsEnabled=ObservedDemand.IsEnabled=Assess.IsEnabled;
             Minimum.IsEnabled=idle && Level.SelectedIndex>=0;
             Reviewed.IsEnabled=available;
             Place.IsEnabled=survey==null && !whole && checkedByUser && planBlock=="";
@@ -141,9 +142,10 @@ namespace TrueBIM.Structures.UI.IsoFields
             if(turned)ShowRotated.Content="Показать "+Map.Rotated+" КЭ";
             VerifyNow.Visibility=verify?Visibility.Visible:Visibility.Collapsed;
         }
-        void ClearSteel()
+        void ClearSteel(bool keepSurvey=false)
         {
-            baseline=null;Baseline.Text="";
+            baseline=null;Baseline.Text="";estimate=null;
+            if(!keepSurvey)SurveyDemand.Text="";
             Options.ItemsSource=null;ChoicePanel.Visibility=Visibility.Collapsed;
             Steel=null;Summary.Visibility=Visibility.Collapsed;Supplement.Data=null;
             Bars.IsChecked=false;Bars.IsEnabled=false;Linework.Data=null;
@@ -296,7 +298,7 @@ namespace TrueBIM.Structures.UI.IsoFields
             if(sender==BarType)HidePrimaryType();
             if(sender==BarType || sender==Pitch)SourceNote.Text="Исходный фон · ручной ввод. Подбор не меняет эти поля.";
             if(building){work.Cancel();building=false;}
-            ClearSteel();UpdateActions();
+            ClearSteel(sender!=BarType);UpdateActions();
         }
         async void RegistrationChanged(object sender,RoutedEventArgs e)
         {
@@ -461,7 +463,7 @@ namespace TrueBIM.Structures.UI.IsoFields
         {
             if(!Calculate.IsEnabled)return;
             var token=Restart();building=true;
-            ClearSteel();UpdateActions();
+            ClearSteel(true);UpdateActions();
             try
             {
                 var types=new List<BarTypeSpec>{BarType.SelectedItem as BarTypeSpec};

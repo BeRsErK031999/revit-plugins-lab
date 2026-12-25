@@ -7,8 +7,8 @@ using TrueBIM.Structures.Core;
 
 namespace TrueBIM.Structures.Slabs.IsoFields
 {
-    // Experimental local-coordinate visualisation only. Wall data never enters
-    // IsoMap, IsoSteel, a plan overlay or the rebar writer.
+    // Panel values stay in the ASP coordinate system. IsoWallMatch resolves
+    // sides and directions explicitly for verified Revit wall references.
     public enum WallFace { Positive, Negative, Maximum }
 
     public sealed class IsoWallPanel

@@ -15,14 +15,21 @@ namespace TrueBIM.Structures.Revit
         // This is not a structural design or construction tolerance.
         private const double CheckMm = 0.01;
 
+        // Share only the unit identifier across points. Revit still performs
+        // each conversion with its original precision.
+        private static class LengthUnits
+        {
+            internal static readonly ForgeTypeId Millimeters = UnitTypeId.Millimeters;
+        }
+
         private static double Mm(double feet)
         {
-            return UnitUtils.ConvertFromInternalUnits(feet, UnitTypeId.Millimeters);
+            return UnitUtils.ConvertFromInternalUnits(feet, LengthUnits.Millimeters);
         }
 
         private static double Internal(double mm)
         {
-            return UnitUtils.ConvertToInternalUnits(mm, UnitTypeId.Millimeters);
+            return UnitUtils.ConvertToInternalUnits(mm, LengthUnits.Millimeters);
         }
 
         private static XYZ World(SlabSnapshot slab, PointMm p)
@@ -257,8 +264,13 @@ namespace TrueBIM.Structures.Revit
 
         private static string ValueOf(Parameter p)
         {
+            return ValueOf(p, p.StorageType);
+        }
+
+        private static string ValueOf(Parameter p, StorageType storage)
+        {
             if (!p.HasValue) return "-";
-            switch (p.StorageType)
+            switch (storage)
             {
                 case StorageType.String: return "s:" + p.AsString();
                 case StorageType.Integer: return "i:" + p.AsInteger().ToString(Inv);
@@ -302,6 +314,18 @@ namespace TrueBIM.Structures.Revit
         {
             var text = new StringBuilder();
             text.Append(typeKey).Append('|').Append(shapeKey);
+            // Centreline includes bends and hooks. A single straight segment
+            // cannot be a hooked tie. Slab ownership checks both ends separately.
+            if (curves.Count > 1)
+            {
+                var start = bar.GetHookTypeId(0);
+                var end = bar.GetHookTypeId(1);
+                if (start != ElementId.InvalidElementId || end != ElementId.InvalidElementId)
+                {
+                    text.Append("|hook|").Append(start.NumericValue()).Append('|').Append(bar.GetHookOrientation(0));
+                    text.Append("|hook|").Append(end.NumericValue()).Append('|').Append(bar.GetHookOrientation(1));
+                }
+            }
             int positions=bar.NumberOfBarPositions;
             if(positions>1)
             {
@@ -336,8 +360,10 @@ namespace TrueBIM.Structures.Revit
             var values = new List<string>();
             foreach (Parameter p in bar.Parameters)
             {
-                if (p.IsReadOnly || p.StorageType == StorageType.None) continue;
-                string value = ValueOf(p);
+                if (p.IsReadOnly) continue;
+                var storage = p.StorageType;
+                if (storage == StorageType.None) continue;
+                string value = ValueOf(p, storage);
                 values.Add(p.Id.NumericValue().ToString(Inv) + ":" + value.Length.ToString(Inv) + ":" + value);
             }
             text.Append('|').Append(Digest(values));

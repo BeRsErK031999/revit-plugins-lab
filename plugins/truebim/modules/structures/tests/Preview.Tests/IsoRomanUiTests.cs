@@ -12,6 +12,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using TrueBIM.Structures.Core;
 using TrueBIM.Structures.Slabs.IsoFields;
+using TrueBIM.Structures.UI;
 using TrueBIM.Structures.UI.IsoFields;
 
 internal static class IsoRomanUiTests
@@ -93,18 +94,67 @@ internal static class IsoRomanUiTests
             Await(view.LoadFile(file,true));
             Check(Part<TextBlock>(view,"InfoA").Text.Contains("O 0") &&
                 Part<TextBlock>(view,"InfoB").Text.Contains("X 0"),"alignment distances");
+            Check(Part<TextBlock>(view,"DifferenceInfo").Text.Contains("только в первом 0"),"identical files");
+            var diff=Part<CheckBox>(view,"OnlyDifferences");
+            diff.IsChecked=true;
+            WaitFor(()=>scene.Source!=null,"filtered plan");
+            Check(Part<TextBlock>(view,"Status").Text.Contains("Различий"),"empty comparison");
+            diff.IsChecked=false;
+            WaitFor(()=>scene.Source!=null,"full plan");
+            var day=(BitmapSource)scene.Source;
+            Click(view,"SwitchContrast");
+            WaitFor(()=>scene.Source!=null,"night plan");
+            Check(day!=scene.Source,"Stale night plan");
             Part<ComboBox>(view,"Mode").SelectedIndex=3;
             WaitFor(()=>scene.Source!=null,"3D DXF comparison");
             var image=(BitmapSource)scene.Source;
             var pixels=new int[image.PixelWidth*image.PixelHeight];
             image.CopyPixels(pixels,image.PixelWidth*4,0);
             Check(pixels.Count(p=>p!=0)>1000,"Missing DXF geometry");
+            Click(view,"SwitchContrast");
+            WaitFor(()=>scene.Source!=null,"day 3D");
+            image=(BitmapSource)scene.Source;
+            var light=new int[image.PixelWidth*image.PixelHeight];
+            image.CopyPixels(light,image.PixelWidth*4,0);
+            Check(!pixels.SequenceEqual(light),"3D contrast unchanged");
             File.WriteAllText(file,"Bad");
             Await(view.LoadFile(file,true));
             Check(scene.Source==image,"Invalid DXF replaced prior comparison");
         }
         finally{view.Close();if(File.Exists(file))File.Delete(file);}
     }
+    static LayoutPlan Handoff(SlabSnapshot host,List<BarTypeSpec> types)
+    {
+        var editor=new SlabWindow(host,types,new double?[]{30,30,30},null,0,null);
+        LayoutPlan draft=null;
+        int writes=0;
+        try
+        {
+            editor.IsoRequested+=plan=>draft=plan;
+            editor.ApplyRequested+=plan=>writes++;
+            editor.EnableIsoComparison();
+            Show(editor);
+            var input=new Dictionary<string,string>{
+                {"TopCover","30"},{"BottomCover","30"},{"SideCover","30"},{"EndCover","100"},{"LayerGap","2"},
+                {"TopOuter","Вдоль X"},{"BottomOuter","Вдоль X"},{"OpeningCover","30"},{"Frame","Без обрамления"}};
+            foreach(var k in new[]{"TopX","TopY","BottomX","BottomY"})
+            {
+                input[k]="1";input[k+".Type"]=Profile.Describe(types[0]);input[k+".Step"]="200";input[k+".First"]="100";
+            }
+            editor.SetValues(input);
+            var button=Part<Button>(editor,"ToLira");
+            WaitFor(()=>button.IsEnabled && button.IsVisible && editor.Current!=null,"slab draft");
+            Click(editor,"ToLira");
+            Check(editor.IsBusy && draft==editor.Current && writes==0,"draft substituted or written");
+            editor.EndWrite("cancel",false);
+            WaitFor(()=>button.IsEnabled,"return to editor");
+            editor.EndWrite("reload",true);
+            WaitFor(()=>!button.IsEnabled,"stale draft");
+            return draft;
+        }
+        finally{if(editor.IsBusy)editor.EndWrite("test",true);editor.Close();}
+    }
+
     public static void Run()
     {
         var host=new SlabSnapshot("demo","Плита",6000,4000,220,null,
@@ -115,6 +165,9 @@ internal static class IsoRomanUiTests
         var w=new IsoWindow(host,types,new double?[]{30,30,30},null,0,50,null,false);
         try
         {
+            var draft=Handoff(host,types);
+            w.EnableDraft(draft);
+            w.EnableObserved(()=>IsoSurvey.FromPreview(host,draft,types,CancellationToken.None));
             Show(w);
             var match=Part<Button>(w,"MatchFile");
             Check(!match.IsEnabled,"Verification without ASP");
@@ -136,6 +189,16 @@ internal static class IsoRomanUiTests
             Check(recovery.IsVisible && w.Raster==image && !overlay.IsEnabled,"Comparison discarded old state");
             Await(w.VerifyTable(report));
             Check(!recovery.IsVisible && calculate.IsEnabled && !overlay.IsEnabled && w.Map.Unverified==0,"Confirmation failed");
+            string pitch=Part<TextBox>(w,"Pitch").Text;
+            foreach(var button in new[]{"DraftDemand","ObservedDemand"})
+            {
+                Click(w,button);
+                WaitFor(()=>Part<Button>(w,"Assess").IsEnabled,button);
+                Check(Part<TextBlock>(w,"SurveyDemand").Text.Contains(button=="DraftDemand"?"Предпросмотр":"Модель"),
+                    "Missing "+button);
+                Check(Part<TextBox>(w,"Pitch").Text==pitch && w.Steel==null &&
+                    !Part<Button>(w,"Write").IsEnabled,"Survey replaced options or enabled write");
+            }
             Click(w,"Assess");
             WaitFor(()=>Part<Button>(w,"Assess").IsEnabled,"background assessment");
             Check(w.Steel==null && Part<TextBlock>(w,"Baseline").Text.Contains("12") &&
@@ -149,8 +212,37 @@ internal static class IsoRomanUiTests
             HelpTests.Inspect(w,20);
             Bundle(w.DataFile);
             External(w.Map);
+            Await(w.LoadFile(Path.Combine("examples","As-local-6000x4000.csv")));
+            Part<ComboBox>(w,"Strategy").SelectedIndex=1;
+            Part<TextBox>(w,"Extension").Text="500";
+            Click(w,"Assess");
+            WaitFor(()=>Part<Button>(w,"Assess").IsEnabled,"local quantity estimate");
+            var baseline=Part<TextBlock>(w,"Baseline");
+            Check(w.Steel==null && baseline.Text.Contains("Предварительно") &&
+                !Part<Button>(w,"Write").IsEnabled,"No independent quantity estimate");
+            var estimate=baseline.Text;
+            Click(w,"Calculate");
+            WaitFor(()=>Part<Button>(w,"Assess").IsEnabled,"actual quantity");
+            Check(w.Selected!=null && w.Selected.ExtraCount>0 &&
+                estimate.Contains("всего "+w.Selected.ExtraCount+"."),"Quantity differs from local layout");
         }
         finally{w.Close();}
+
+        var blocked=new IsoWindow(host,types,new double?[]{30,30,30},"Только просмотр",0,50,null,false);
+        try
+        {
+            Show(blocked);
+            Await(blocked.LoadFile(Path.Combine("examples","As-local-6000x4000.csv")));
+            Part<ComboBox>(blocked,"Strategy").SelectedIndex=1;
+            Part<TextBox>(blocked,"Extension").Text="500";
+            Click(blocked,"Assess");
+            WaitFor(()=>Part<Button>(blocked,"Assess").IsEnabled,"protected host");
+            var baseline=Part<TextBlock>(blocked,"Baseline").Text;
+            Check(baseline.Contains("дефицит") && !baseline.Contains("Предварительно") &&
+                blocked.Steel==null && !Part<Button>(blocked,"Calculate").IsEnabled &&
+                !Part<Button>(blocked,"Write").IsEnabled,"estimate bypassed blocked host");
+        }
+        finally{blocked.Close();}
 
         var editor=new IsoPalette(0,new IsoLayerScale(),10);
         try
@@ -182,6 +274,7 @@ internal static class IsoRomanUiTests
             HelpTests.Inspect(view,4);
         }
         finally{view.Close();}
+        IsoWallMatchUiTests.Run();
         Console.WriteLine("PASS WPF LIRA import recovery, comparison, independent scales, deficit and 3D preview");
     }
 }
