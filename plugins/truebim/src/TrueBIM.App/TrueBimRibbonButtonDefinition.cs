@@ -71,7 +71,7 @@ public static class TrueBimRibbon
             "Ставит шаги осей и общий габарит на плане этажа с просмотром результата."),
         new(IszhPanelName, "TrueBIM_IszhPipeDimensions", "Размеры на плане",
             $"{CommandNamespace}.{nameof(IszhPipeDimensionsCommand)}", TrueBimIcon.AutoDimensions,
-            "Привязывает выбранные параллельные трубы к оси на плане. Укажите место размерной линии."),
+            "Привязывает к оси трубы, стояки, фитинги, арматуру и сантехнические приборы. Укажите место линии и проверьте размеры."),
         new(IszhPanelName, "TrueBIM_IszhScheduleExcel", "Экспорт в Excel",
             $"{CommandNamespace}.{nameof(IszhScheduleExcelCommand)}", TrueBimIcon.Export,
             "Сохраняет отображаемые строки спецификации Revit в книге XLSX."),
@@ -385,7 +385,6 @@ public static class TrueBimRibbon
             "Выберите источник и текстовый параметр экземпляра. Проверьте перечни по группам перед записью.",
             $"{CommandNamespace}.{nameof(ScheduleListsAvailability)}"),
 #endif
-#if REVIT2024_OR_GREATER && NET48
         new(
             ParametersPanelName,
             "TrueBIM_SumParameters",
@@ -394,7 +393,6 @@ public static class TrueBimRibbon
             TrueBimIcon.SumParameters,
             "Суммирует числа и показывает уникальные текстовые значения выделенных элементов.",
             "Выберите элементы и нажмите «Получить». Для чисел доступны округление, коэффициент и копирование результата."),
-#endif
         new(
             ParametersPanelName,
             "TrueBIM_ParaManager",
@@ -565,9 +563,7 @@ public static class TrueBimRibbon
 #if REVIT2022_OR_GREATER && NET48
                 MenuItem("TrueBIM_ScheduleLists"),
 #endif
-#if REVIT2024_OR_GREATER && NET48
                 MenuItem("TrueBIM_SumParameters"),
-#endif
                 MenuItem("TrueBIM_ParaManager"),
                 MenuItem("TrueBIM_SharedParameterInspector"),
                 MenuItem("TrueBIM_CreateWorksets", beginsGroup: true)

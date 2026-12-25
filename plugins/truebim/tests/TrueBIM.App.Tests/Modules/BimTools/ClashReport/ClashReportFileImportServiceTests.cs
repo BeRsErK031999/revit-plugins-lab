@@ -28,7 +28,7 @@ public sealed class ClashReportFileImportServiceTests
         Assert.Equal(1, item.X);
         Assert.Equal(2, item.Y);
         Assert.Equal(3, item.Z);
-        Assert.Equal(ClashStatus.Ignored, item.Status);
+        Assert.Equal(ClashStatus.Approved, item.Status);
         Assert.Equal("Checked; false positive", item.Comment);
         Assert.Contains("CSV импортирован: 1 строк.", result.Messages);
     }
