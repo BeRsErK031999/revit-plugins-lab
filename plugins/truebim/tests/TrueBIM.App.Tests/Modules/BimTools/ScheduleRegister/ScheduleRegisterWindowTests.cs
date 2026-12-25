@@ -113,6 +113,76 @@ public sealed class ScheduleRegisterWindowTests
         }, invalidFilter: true);
     }
 
+    [Fact]
+    public Task BrowserFolders_NestAndSelectOnlyMatchingSheets()
+    {
+        return InWindow(window =>
+        {
+            DataGrid grid = Descendants(window).OfType<DataGrid>().Single();
+            Assert.Equal(2, grid.Items.Groups!.Count);
+            Assert.Equal(2, grid.Items.GroupDescriptions.Count);
+            Click(window, "Снять выбор всех листов");
+            Find<TextBox>(window, "Поиск листов").Text = "01";
+            grid.UpdateLayout();
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.DataBind);
+            Assert.Single(grid.Items.Groups!);
+            CheckBox group = VisualDescendants(grid).OfType<CheckBox>()
+                .Single(box => box.Content is string title && title.StartsWith("Корпус 1 "));
+            group.IsChecked = true;
+            Assert.Equal(new long[] { 1 }, window.SelectedSheetIds);
+            Find<TextBox>(window, "Поиск листов").Text = "";
+            Assert.Equal(3, grid.Items.Count);
+        }, grouped: true);
+    }
+
+    [Fact]
+    public Task FolderSelection_AppliesToChildrenAndSurvivesCollapse()
+    {
+        return InWindow(window =>
+        {
+            DataGrid grid = Descendants(window).OfType<DataGrid>().Single();
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.DataBind);
+            CheckBox group = VisualDescendants(grid).OfType<CheckBox>()
+                .Single(box => box.Content is string title && title.StartsWith("Корпус 1 "));
+            Assert.False(group.IsChecked);
+            group.IsChecked = true;
+            Assert.Equal(new long[] { 1, 2, 3 }, window.SelectedSheetIds);
+            var first = VisualDescendants(grid).OfType<Expander>().First();
+            first.IsExpanded = false;
+            grid.UpdateLayout();
+            Assert.Equal(new long[] { 1, 2, 3 }, window.SelectedSheetIds);
+            Click(window, "Выбрать листы со спецификациями");
+            Assert.Equal(new long[] { 1, 3 }, window.SelectedSheetIds);
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.DataBind);
+            Assert.Null(group.IsChecked);
+        }, grouped: true, preselectThirdOnly: true);
+    }
+
+    [Fact]
+    public Task Update_RequiresCompatibleTargetButNoTemplate()
+    {
+        return InWindow(window =>
+        {
+            var box = Find<ComboBox>(window, "Ведомость для обновления");
+            var update = Find<Button>(window, "Обновить существующую ведомость");
+            Assert.Equal("- ведомость в открытом окне", ((ScheduleRegisterTarget)box.Items[0]).Name);
+            Assert.False(update.IsEnabled);
+            box.SelectedIndex = 1;
+            Assert.True(update.IsEnabled);
+            Assert.False(RunButton(window).IsEnabled);
+            Click(window, "Снять выбор всех листов");
+            Assert.False(update.IsEnabled);
+        }, missingTemplate: true);
+    }
+
+    [Fact]
+    public Task Update_UsesActiveRegisterByDefault() => InWindow(window =>
+    {
+        Assert.True(Find<Button>(window, "Обновить существующую ведомость").IsEnabled);
+        var box = Find<ComboBox>(window, "Ведомость для обновления");
+        Assert.Equal(17L, ((ScheduleRegisterTarget)box.SelectedItem).ScheduleId);
+    }, activeId: 17);
+
     private static CheckBox CreateBoundCheckBox(DataGrid grid, ScheduleRegisterSheetOption sheet)
     {
         grid.ScrollIntoView(sheet);
@@ -167,7 +237,10 @@ public sealed class ScheduleRegisterWindowTests
     private static async Task InWindow(
         Action<ScheduleRegisterWindow> assertion,
         bool preselectThirdOnly = false,
-        bool invalidFilter = false)
+        bool invalidFilter = false,
+        bool grouped = false,
+        bool missingTemplate = false,
+        long activeId = 0)
     {
         TaskCompletionSource<bool> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Thread thread = new(() =>
@@ -189,12 +262,17 @@ public sealed class ScheduleRegisterWindowTests
                         ["Лист", "Наименование", "Примечание"],
                         ["", "", ""]
                     ]));
-                window = new ScheduleRegisterWindow(storage, [], new(10, validation, 0),
+                if (missingTemplate)
+                {
+                    validation = ScheduleRegisterTemplateValidation.Missing("Нет шаблона");
+                }
+
+                window = new ScheduleRegisterWindow(storage, [], new(missingTemplate ? null : 10, validation, 0),
                 [
-                    new(1, "01", "План первого этажа", 2, !preselectThirdOnly),
-                    new(2, "02", "План кровли", 0, !preselectThirdOnly),
-                    new(3, "03", "Фасад", 1, true)
-                ]);
+                    new(1, "01", "План первого этажа", 2, !preselectThirdOnly, grouped ? ["Корпус 1", "АР"] : null),
+                    new(2, "02", "План кровли", 0, !preselectThirdOnly, grouped ? ["Корпус 1", "КР"] : null),
+                    new(3, "03", "Фасад", 1, true, grouped ? ["Корпус 2", "АР"] : null)
+                ], [new(17, "Переименованная ведомость")], activeId);
                 FrameworkElement content = (FrameworkElement)window.Content;
                 content.Measure(new Size(960, 700));
                 content.Arrange(new Rect(0, 0, 960, 700));

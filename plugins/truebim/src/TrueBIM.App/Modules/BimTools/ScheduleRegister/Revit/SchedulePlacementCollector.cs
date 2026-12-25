@@ -10,7 +10,8 @@ public sealed class SchedulePlacementCollector
     public ScheduleRegisterCollectionResult Collect(
         Document document,
         IReadOnlyCollection<ElementId> selectedSheetIds,
-        ScheduleRegisterSettings settings)
+        ScheduleRegisterSettings settings,
+        ISet<long> registerIds)
     {
         Guard.NotNull(document, nameof(document));
         Guard.NotNull(selectedSheetIds, nameof(selectedSheetIds));
@@ -31,6 +32,7 @@ public sealed class SchedulePlacementCollector
                      .Cast<ScheduleSheetInstance>())
         {
             if (instance.IsTitleblockRevisionSchedule
+                || registerIds.Contains(RevitElementIds.GetValue(instance.ScheduleId))
                 || !sheets.TryGetValue(instance.OwnerViewId, out ViewSheet? sheet)
                 || document.GetElement(instance.ScheduleId) is not ViewSchedule schedule
                 || ScheduleRegisterNameService.IsTemplateOrGeneratedCopy(schedule.Name))
