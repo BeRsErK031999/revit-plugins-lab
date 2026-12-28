@@ -586,6 +586,7 @@ public sealed partial class PlanLayout
                 if (!Fit(i, 1, checkInk: true)) TryCoveredWall(marks, current, i);
             }
             TryGridGaps(marks, current);
+            SeparateStackedNumbers(marks, current);
             return current;
         }
 

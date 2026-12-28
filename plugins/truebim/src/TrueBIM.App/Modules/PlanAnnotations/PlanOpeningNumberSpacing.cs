@@ -8,6 +8,83 @@ public sealed partial class PlanLayout
         // sides of its panels. Narrow only that envelope, only for this pass.
         internal Func<PlanBox, PlanBox?>? CurtainBounds { get; set; }
 
+        // A shelf placed through a grid gap can end up just above another
+        // number. Try extending a neighbouring row on the same side of the
+        // cuts. Keep the two existing attachments and check all three routes
+        // together before giving up the original positions.
+        private void SeparateStackedNumbers(IReadOnlyList<OpeningNote> marks, Choice[] current)
+        {
+            for (int i = 0; i < current.Length; i++)
+            {
+                var old = current[i];
+                if (!old.ThroughGap || old.Vertical || !current.Any(c => !c.Vertical &&
+                    c.Label.Top < old.Shelf.Bottom && c.Label.Expand(0.1 * paper).Intersects(old.Shelf))) continue;
+                var side = Math.Sign(old.Route.Bend.X - old.Route.Head.X);
+                var nearby = Enumerable.Range(0, current.Length).Where(j => !current[j].Vertical &&
+                    current[j].Route.Head.Y > old.Label.Top && current[j].Route.Head.Y < old.Route.Head.Y + 15 * paper &&
+                    Math.Sign(current[j].Route.Bend.X - current[j].Route.Head.X) == side &&
+                    Math.Abs(current[j].Route.Head.X - old.Route.Head.X) < 8 * paper)
+                    .OrderBy(j => side * current[j].Route.Head.X).ToList();
+                for (int k = 1; k < nearby.Count; k++)
+                    if (TryRow(i, nearby[k - 1], nearby[k], side)) break;
+            }
+
+            bool TryRow(int i, int j, int k, int side)
+            {
+                var first = current[j].Route;
+                var second = current[k].Route;
+                var step = second.Head.Y - first.Head.Y;
+                if (step < 0.6 * paper || step > 2 * paper ||
+                    side * (second.Head.X - first.Head.X) > 7 * paper) return false;
+                var fixedTags = current.Where((_, n) => n != i && n != j && n != k).ToList();
+                var holes = marks.Where((m, n) => n != i && !m.Hole.Intersects(marks[i].Hole))
+                    .Select(m => m.Hole.Expand(0.21 * paper)).ToList();
+                bool Fits(Choice c) => !AtCut(c) && Clear(c) &&
+                    !blocks.Any(c.Label.Expand(0.12 * paper).Intersects) &&
+                    !Crosses(c.Route.End, c.Route.Bend, c.Label.Expand(0.2 * paper)) &&
+                    !fixedTags.Any(t => Touch(c, t, 0.22 * paper));
+                var gap = 0.36 * paper;
+                var left = Label(marks[i]).Right + marks[j].Half + gap;
+                var right = Label(marks[j]).Right + marks[k].Half + gap;
+                Choice Slide(int n, PlanPoint head)
+                {
+                    var route = current[n].Route;
+                    double min = Math.Max(marks[n].Half + 0.16 * paper, Label(marks[n]).Right + 0.3 * paper);
+                    double run = Math.Max(side * (route.Bend.X - head.X), min);
+                    var bend = head.Shift(side * run, 0);
+                    return Original(marks[n] with { Original = new(route.End, bend, head) });
+                }
+                for (int s = 0; s <= 80; s++)
+                {
+                    var head = first.Head.Shift(side * s * 0.05 * paper, 0);
+                    var middle = Slide(j, head.Shift(0, 0.35 * paper));
+                    var last = Slide(k, head.Shift(side * right, step));
+                    if (Math.Abs(last.Route.Head.X - second.Head.X) > 4 * paper) continue;
+                    if (!Fits(middle) || !Fits(last) || Touch(middle, last, 0.22 * paper)) continue;
+                    var lead = head.Shift(-side * left, 0);
+                    var hole = marks[i].Hole;
+                    for (int t = 0; t < 10; t++)
+                    {
+                        var bend = first.Bend.Shift(-side * (0.4 + t * 0.1) * paper, 0);
+                        if (side * (bend.X - lead.X) < marks[i].Half + 0.2 * paper) continue;
+                        foreach (var end in OpeningEnds(hole, bend))
+                        {
+                            if (bend.Y - end.Y < 0.8 * paper || holes.Any(h => Crosses(end, bend, h))) continue;
+                            var choice = Original(marks[i] with { Original = new(end, bend, lead) });
+                            var far = lead.Shift(-side * marks[i].Half, 0);
+                            if (!Fits(choice) || !Room(choice.Route, far, ink, 0.23 * paper) ||
+                                Touch(choice, middle, 0.22 * paper) || Touch(choice, last, 0.22 * paper)) continue;
+                            current[i] = choice;
+                            current[j] = middle;
+                            current[k] = last;
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+        }
+
         // A single row can contain several adjacent pairs. Move them
         // together so a wider gap never consumes the next one.
         private void SpreadNumbers(IReadOnlyList<OpeningNote> marks, Choice[] current)
