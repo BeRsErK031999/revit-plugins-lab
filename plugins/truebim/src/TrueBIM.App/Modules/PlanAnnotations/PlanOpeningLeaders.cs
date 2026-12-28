@@ -16,13 +16,21 @@ public sealed partial class PlanLayout
     public bool FitsBesideMarkedOpening(PlanPoint start, PlanPoint end, double labelHeight) =>
         !markedOpenings.Any(PlanBox.Span(start, end).Expand(labelHeight).Intersects);
 
+    // A trailing separator can be empty, but a leading dash is printed.
+    // Keep that character in the measured text and in the reservation.
+    internal static bool IsShelfNumber(string number)
+    {
+        var digits = number.StartsWith("-", StringComparison.Ordinal) ? number.Substring(1) : number;
+        return digits.Length is >= 1 and <= 3 && digits.All(char.IsDigit);
+    }
+
     // On repeat, leave a millimetre of paper beside the existing shelf.
     // A rerouted shelf can otherwise open a narrow slot for a new dimension
     // line right beside the end of the rule.
     public static double ExistingShelfHalfWidth(string number, double paper)
     {
         var half = Math.Max(2.5, number.Length * 0.85);
-        return (half + (number.Length is >= 1 and <= 3 && number.All(char.IsDigit) ? 1 : 0)) * paper;
+        return (half + (IsShelfNumber(number) ? 1 : 0)) * paper;
     }
 
     public OpeningMap OpeningObstacles(HashSet<PlanBox> slots, HashSet<(PlanPoint, PlanPoint)> replaced)
@@ -117,6 +125,7 @@ public sealed partial class PlanLayout
         public readonly record struct Choice(OpeningLeader Route, PlanBox Label, PlanBox Shelf, double Cost)
         {
             public bool Vertical { get; init; }
+            internal bool ThroughGap { get; init; }
             internal bool AboveCoveredWall { get; init; }
             public bool Conflicts(Choice other)
             {
@@ -150,7 +159,8 @@ public sealed partial class PlanLayout
             return false;
         }
 
-        public bool Clear(Choice c) => !NearGrid(c.Route.End, c.Route.Bend) && !blocks.Any(b => b.Intersects(c.Shelf) || b.Intersects(c.Label) ||
+        public bool Clear(Choice c) => c.ThroughGap && dashed != null ? dashed.Clear(c) :
+            !NearGrid(c.Route.End, c.Route.Bend) && !blocks.Any(b => b.Intersects(c.Shelf) || b.Intersects(c.Label) ||
             Crosses(c.Route.End, c.Route.Bend, b));
 
         private PlanBox Label(OpeningNote note)
@@ -284,6 +294,9 @@ public sealed partial class PlanLayout
                 for (int side = -1; side <= 1; side += 2)
                     foreach (var length in lengths)
                     {
+                        // Revit joins the leader outside the printed text.
+                        // An elbow inside this margin reverses the short leg.
+                        if (length * paper < text.Right + 0.3 * paper) continue;
                         var b = h.Shift(side * length * paper, 0);
                         var shelf = Shelf(b, h, note.Half);
                         if (!strokes.Free(shelf)) continue;
@@ -572,7 +585,107 @@ public sealed partial class PlanLayout
                 budget = 220;
                 if (!Fit(i, 1, checkInk: true)) TryCoveredWall(marks, current, i);
             }
+            TryGridGaps(marks, current);
             return current;
+        }
+
+        // Only a leader can pass between the printed strokes. Keep the
+        // whole axis for numbers and its unmeasured extensions for all ink.
+        private readonly HashSet<PlanBox> patterned = [];
+        private readonly HashSet<PlanBox> strokes = [];
+        private OpeningMap? dashed;
+
+        public void GridDashes(PlanPoint start, PlanPoint end, IReadOnlyList<PlanBox> dashes)
+        {
+            if (dashes.Count == 0) return;
+            var span = PlanBox.Span(start, end);
+            var vertical = span.Right - span.Left < span.Top - span.Bottom;
+            foreach (var grid in grids)
+            {
+                if (!grid.Intersects(span) || vertical != (grid.Right - grid.Left < grid.Top - grid.Bottom)) continue;
+                if (Math.Abs(vertical ? (grid.Left + grid.Right) / 2 - start.X :
+                    (grid.Top + grid.Bottom) / 2 - start.Y) > 0.001 * paper) continue;
+                patterned.Add(grid);
+                strokes.UnionWith(dashes);
+                if (vertical)
+                {
+                    if (span.Bottom > grid.Bottom) strokes.Add(grid with { Top = span.Bottom });
+                    if (span.Top < grid.Top) strokes.Add(grid with { Bottom = span.Top });
+                }
+                else
+                {
+                    if (span.Left > grid.Left) strokes.Add(grid with { Right = span.Left });
+                    if (span.Right < grid.Right) strokes.Add(grid with { Left = span.Right });
+                }
+            }
+        }
+
+        // Try the gaps only after the searches on the same side of each
+        // grid have failed. A shelf in a crowded bay may need one neighbour
+        // to turn as well. Keep both changes only when both routes fit.
+        private void TryGridGaps(IReadOnlyList<OpeningNote> marks, Choice[] current)
+        {
+            if (patterned.Count == 0) return;
+            for (int i = 0; i < current.Length; i++)
+            {
+                var old = current[i];
+                var route = old.Route;
+                if (old.Vertical || !patterned.Any(g => g.Intersects(old.Shelf) ||
+                    Crosses(route.End, route.Bend, g.Expand(0.04 * paper)))) continue;
+                if (dashed == null)
+                {
+                    dashed = new OpeningMap(paper);
+                    dashed.grids.AddRange(grids.Where(g => !patterned.Contains(g)));
+                    dashed.blocks.AddRange(blocks.Where(b => !patterned.Contains(b)));
+                    dashed.blocks.AddRange(strokes.Select(b => b.Expand(0.16 * paper)));
+                    dashed.solid.AddRange(solid);
+                    dashed.edges.AddRange(edges);
+                }
+                var mark = marks[i] with { Original = route };
+                var alternatives = new Dictionary<int, List<Choice>>();
+                bool Valid(Choice c) => !grids.Any(c.Label.Intersects) && !AtCut(c) &&
+                    !Crosses(c.Route.End, c.Route.Bend, c.Label.Expand(0.18 * paper));
+                bool Fits(Choice c)
+                {
+                    if (!Valid(c)) return false;
+                    int neighbour = -1;
+                    for (int j = 0; j < current.Length; j++)
+                    {
+                        if (i == j || !Touch(c, current[j], 0.21 * paper)) continue;
+                        if (neighbour >= 0 || c.Vertical || current[j].Vertical) return false;
+                        neighbour = j;
+                    }
+                    if (neighbour < 0) return true;
+                    if (!alternatives.TryGetValue(neighbour, out var variants)) alternatives[neighbour] = variants = [];
+                    variants.Add(c);
+                    return false;
+                }
+                var best = dashed.Clear(old) && Fits(old) ? old :
+                    dashed.Options(mark).Concat(dashed.VerticalOptions(mark)).FirstOrDefault(Fits);
+                if (best == default) best = dashed.Options(mark, true, wideEnds: true).FirstOrDefault(Fits);
+                if (best != default)
+                {
+                    current[i] = best with { ThroughGap = true };
+                    continue;
+                }
+                foreach (var pair in alternatives.Take(3))
+                {
+                    int j = pair.Key;
+                    var other = marks[j] with { Original = current[j].Route };
+                    var fixedTags = current.Where((_, k) => k != i && k != j).ToList();
+                    var options = dashed.Options(other, true, wideEnds: true)
+                        .Where(c => Valid(c) && !fixedTags.Any(t => Touch(c, t, 0.21 * paper))).ToList();
+                    foreach (var choice in pair.Value.OrderBy(c => c.Cost).Take(120))
+                    {
+                        var neighbour = options.FirstOrDefault(c => !Touch(c, choice, 0.21 * paper));
+                        if (neighbour == default) continue;
+                        current[i] = choice with { ThroughGap = true };
+                        current[j] = neighbour with { ThroughGap = true };
+                        break;
+                    }
+                    if (current[i] != old) break;
+                }
+            }
         }
 
         // A low wall hidden below a floor can leave three obstacles in the
@@ -662,6 +775,17 @@ public sealed partial class PlanLayout
         // and preserving the exact host footprint and fixed neighbours.
         private void TryVertical(OpeningNote mark, Choice[] current, int index)
         {
+            foreach (var trial in VerticalOptions(mark with { Original = current[index].Route }))
+            {
+                if (current.Where((_, j) => j != index).Any(other => Touch(trial, other, 0.21 * paper)) ||
+                    !Clear(trial) || AtCut(trial)) continue;
+                current[index] = trial;
+                return;
+            }
+        }
+
+        private IEnumerable<Choice> VerticalOptions(OpeningNote mark)
+        {
             static PlanPoint Turn(PlanPoint p) => new(p.Y, -p.X);
             static PlanPoint Back(PlanPoint p) => new(-p.Y, p.X);
             static PlanBox Rotate(PlanBox b) => new(b.Bottom, -b.Right, b.Top, -b.Left);
@@ -673,18 +797,14 @@ public sealed partial class PlanLayout
             foreach (var b in solid) if (b.Intersects(area)) rotated.Wall(Rotate(b));
             foreach (var e in edges)
                 if (Crosses(e.From, e.To, area)) rotated.Edge(Turn(e.From), Turn(e.To));
-            var r = current[index].Route;
+            var r = mark.Original;
             var note = mark with { Hole = Rotate(mark.Hole), Original = new(Turn(r.End), Turn(r.Bend), Turn(r.Head)) };
             foreach (var fine in new[] { false, true })
             foreach (var c in rotated.Options(note, fine))
             {
                 var a = c.Route;
-                var trial = new Choice(new(Back(a.End), Back(a.Bend), Back(a.Head)),
+                yield return new Choice(new(Back(a.End), Back(a.Bend), Back(a.Head)),
                     Restore(c.Label), Restore(c.Shelf), c.Cost) { Vertical = true };
-                if (current.Where((_, j) => j != index).Any(other => Touch(trial, other, 0.21 * paper)) ||
-                    !Clear(trial) || AtCut(trial)) continue;
-                current[index] = trial;
-                return;
             }
         }
     }

@@ -270,7 +270,7 @@ internal sealed class PlanContext
             {
                 var number = tag.TagText.TrimEnd('-');
                 half = PlanLayout.ExistingShelfHalfWidth(number, Paper);
-                if (number.Length is >= 1 and <= 3 && number.All(char.IsDigit) &&
+                if (PlanLayout.IsShelfNumber(number) &&
                     Dimensions.Any(d => d is not SpotDimension))
                 {
                     markedOpenings.Add(host);

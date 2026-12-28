@@ -13,6 +13,7 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     private readonly Dictionary<ElementId, double> widths = [];
     private readonly HashSet<ElementId> measured = [];
     private readonly HashSet<ElementId> printedWalls = [];
+    private readonly List<(Grid Grid, PlanPoint A, PlanPoint B)> gridSegments = [];
     private readonly Dictionary<ElementId, bool> linkedEdges = [];
     private readonly Stack<Document> linkStack = [];
     private readonly Dictionary<ElementId, List<PlanBox>> linkedCuts = [];
@@ -70,7 +71,7 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
                     type.FamilyName is not ("(Марка) Отверстие" or "(Марка) Обобщенная модель") ||
                     plan.Bounds(tag) is not { } box) continue;
                 var number = tag.TagText.TrimEnd('-');
-                if (number.Length is < 1 or > 3 || !number.All(char.IsDigit)) continue;
+                if (!PlanLayout.IsShelfNumber(number)) continue;
                 slots.Add(box);
                 var half = PlanLayout.ExistingShelfHalfWidth(number, paper);
                 slots.Add(PlanLayout.ShelfBounds(head, half, paper, false));
@@ -122,6 +123,7 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
                 return actual;
             };
             if (notes.Any(n => n.Half > 5 * paper)) context.IndexCoveredWalls();
+            PlanGridInk.Read(plan, obstacles, context.gridSegments);
             return obstacles.Solve(notes);
         }
 
@@ -296,7 +298,7 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
         // outside OnLinkBegin. Its id may exist in the host as well.
         // Test the visible strokes, not the rectangular area of a floor.
         modelEdges = false;
-        if (current is RevitLinkInstance) return RenderNodeAction.Proceed;
+        if (current is RevitLinkInstance or Grid) return RenderNodeAction.Proceed;
         if (linkStack.Count == 0 && (current is Dimension || tags.Contains(id)))
             return RenderNodeAction.Proceed;
         modelEdges = PrintsEdges(current);
@@ -331,6 +333,8 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
             else if (Math.Abs(a.X - b.X) > 0.1 * Paper && Math.Abs(a.Y - b.Y) > 0.1 * Paper)
                 plan.Layout.Boundary(a, b);
         }
+        else if (current is Grid grid)
+            gridSegments.Add((grid, a, b));
         else if (modelEdges)
         {
             if (current is Wall && linkStack.Count == 0) printedWalls.Add(current.Id);

@@ -201,7 +201,7 @@ internal sealed class PlanMarks(PlanContext plan)
                      .OrderBy(x => RevitElementIds.GetValue(x.Tag.Id)))
         {
             var number = tag.TagText.TrimEnd('-');
-            if (number.Length is < 1 or > 3 || !number.All(char.IsDigit)) continue;
+            if (!PlanLayout.IsShelfNumber(number)) continue;
             var (point, elbow) = plan.Layout.ClearOpeningLines(start, bend, head, slot, number);
             routes.Add((tag, hole, new(start, bend, head)));
             slots.Add(slot);
@@ -230,6 +230,11 @@ internal sealed class PlanMarks(PlanContext plan)
 #endif
     }
 
+    private bool SingleLineShelf(IndependentTag tag, PlanBox relative) =>
+        Doc.GetElement(tag.GetTypeId()) is FamilySymbol { Name: "(С полкой) Марка" } type &&
+        type.FamilyName is "(Марка) Отверстие" or "(Марка) Обобщенная модель" &&
+        Math.Abs(relative.Bottom / plan.Paper + 6) < 0.01 && Math.Abs(relative.Top / plan.Paper - 6) < 0.01;
+
     private PlanBox OpeningBox(IndependentTag independent, PlanBox relative, bool compact = false)
     {
         // In some "with shelf" families the invisible vertical reference lines
@@ -239,11 +244,7 @@ internal sealed class PlanMarks(PlanContext plan)
         // The standard shelf has 12 mm of invisible vertical geometry.
         // Its number prints above the shelf. Keep full bounds for any
         // other family, footprint or multiline label.
-        var type = (FamilySymbol)Doc.GetElement(independent.GetTypeId());
-        if (type.Name == "(С полкой) Марка" &&
-            type.FamilyName is "(Марка) Отверстие" or "(Марка) Обобщенная модель" &&
-            Math.Abs(relative.Bottom / plan.Paper + 6) < 0.01 && Math.Abs(relative.Top / plan.Paper - 6) < 0.01 &&
-            independent.TagText.TrimEnd('-').All(char.IsDigit))
+        if (SingleLineShelf(independent, relative) && independent.TagText.TrimEnd('-').All(char.IsDigit))
             relative = compact
                 ? new(relative.Left, -0.25 * plan.Paper, relative.Right, 3.6 * plan.Paper)
                 : new(relative.Left, -1.2 * plan.Paper, relative.Right, 4.2 * plan.Paper);
@@ -449,8 +450,11 @@ internal sealed class PlanMarks(PlanContext plan)
             {
                 var number = (IndependentTag)item.Tag;
                 var compact = OpeningBox(number, bounds.Value.Shift(-head.X, -head.Y), compact: true);
-                // Only a recognised single-line shelf has a compact box.
-                standard = compact != relative;
+                // Keep the full reservation for a prefixed number during
+                // placement. Its actual shelf is measured in the print pass.
+                var text = number.TagText.TrimEnd('-');
+                standard = compact != relative || text.StartsWith("-", StringComparison.Ordinal) &&
+                    PlanLayout.IsShelfNumber(text) && SingleLineShelf(number, relative);
                 var shelf = plan.Layout.OpeningRoute(hole, ref relative, compact);
                 if (shelf is { } route)
                 {

@@ -272,6 +272,106 @@ public sealed class PlanOpeningLeaderTests
         Assert.Null(layout.InsetNumber(Point(1, 5), Point(1, 0.5), horizontal));
     }
 
+    [Theory]
+    [InlineData(0.25)]
+    [InlineData(1)]
+    [InlineData(120)]
+    public void LeaderPassesOnlyThroughTheCommonGapOfCoincidentGrids(double paper)
+    {
+        var map = new PlanLayout.OpeningMap(paper);
+        PlanPoint Point(double x, double y) => new(x * paper, y * paper);
+        PlanBox Stroke(double a, double b) => PlanBox.Span(Point(0, a), Point(0, b)).Expand(0.075 * paper);
+        map.Grid(Stroke(-40, 40));
+        map.Grid(Stroke(-35, 38));
+        // No room for a number on the host side of either grid.
+        map.Wall(PlanBox.Span(Point(-40, -40), Point(1, 40)));
+        var end = Point(-2, 0);
+        var note = new OpeningNote(PlanBox.Around(end, paper, paper),
+            new(end, Point(2, 0), Point(6, 0)), "-123", 2 * paper);
+        // The apparent first gap at zero is filled by the other model.
+        map.GridDashes(Point(0, 40), Point(0, -40),
+            [Stroke(-40, -1), Stroke(1, 2), Stroke(4, 40), Stroke(-35, 2.5), Stroke(3.75, 38)]);
+
+        var moved = Assert.Single(map.Solve([note]));
+
+        Assert.True(map.Clear(moved));
+        AssertInside(note.Hole, moved.Route.End);
+        Assert.True(moved.Label.Left > paper);
+        var (a, b, head) = moved.Route;
+        Assert.True(a.X < 0 && head.X > 0);
+        // Either the sloping leg or the horizontal shelf can reach the gap.
+        double crossing = b.X > 0 ? a.Y - a.X * (b.Y - a.Y) / (b.X - a.X) : b.Y;
+        Assert.InRange(crossing / paper, 2.7, 3.55);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ContinuousOrUnmeasuredAxisRetainsTheUnresolvedLeader(bool complete)
+    {
+        var map = new PlanLayout.OpeningMap(1);
+        map.Grid(new(-0.07, -40, 0.07, 40));
+        map.Wall(new(-40, -40, 1, 40));
+        var note = new OpeningNote(new(-2.5, -0.5, -1.5, 0.5),
+            new(new(-2, 0), new(2, 0), new(6, 0)), "42", 2);
+        if (complete)
+            map.GridDashes(new(0, -40), new(0, 40), [new(-0.075, -40, 0.075, 40)]);
+        else
+            map.GridDashes(new(0, 30), new(0, 40), [new(-0.075, 30, 0.075, 32), new(-0.075, 34, 0.075, 40)]);
+
+        var retained = Assert.Single(map.Solve([note]));
+
+        Assert.Equal(note.Original, retained.Route);
+        Assert.False(map.Clear(retained));
+    }
+
+    [Fact]
+    public void NarrowBayAllowsAVerticalShelfThroughAHorizontalGap()
+    {
+        var map = new PlanLayout.OpeningMap(1);
+        map.Wall(new(-40, -40, 40, 0));
+        map.Wall(new(-40, 0, -2, 40));
+        map.Wall(new(2, 0, 40, 40));
+        map.Grid(new(-40, -1.57, 40, -1.43));
+        map.GridDashes(new(-40, -1.5), new(40, -1.5),
+            [new(-40, -1.575, -1.5, -1.425), new(2, -1.575, 40, -1.425)]);
+        var mark = new OpeningNote(new(-0.5, -4.5, 0.5, -3.5),
+            new(new(0, -4), new(4, 1), new(7.5, 1)), "-246", 2);
+
+        var moved = Assert.Single(map.Solve([mark]));
+
+        Assert.True(moved.Vertical);
+        Assert.True(map.Clear(moved));
+        AssertInside(mark.Hole, moved.Route.End);
+        Assert.True(moved.Label.Left > -2 && moved.Label.Right < 2 && moved.Label.Bottom > 0);
+    }
+
+    [Theory]
+    [InlineData(0.25)]
+    [InlineData(120)]
+    public void ElbowStaysOutsideThePrintedPrefixWhenTheShelfIsShorterThanTheNumber(double paper)
+    {
+        var map = new PlanLayout.OpeningMap(paper);
+        PlanPoint Point(double x, double y) => new(x * paper, y * paper);
+        // The narrow opening fixes the position of the text, while the
+        // grid forces the elbow from the right to the left of the shelf.
+        map.Wall(PlanBox.Span(Point(-40, -40), Point(-1.65, 40)));
+        map.Wall(PlanBox.Span(Point(4.65, -40), Point(40, 40)));
+        map.Wall(PlanBox.Span(Point(-40, -40), Point(40, -0.15)));
+        map.Wall(PlanBox.Span(Point(-40, 3.5), Point(40, 40)));
+        map.Grid(PlanBox.Span(Point(4.75, -40), Point(4.9, 40)));
+        var end = Point(0, -4.5);
+        var note = new OpeningNote(PlanBox.Around(end, paper, paper),
+            new(end, Point(6, 0), Point(1.5, 0)), "-126", 2 * paper);
+
+        var moved = Assert.Single(map.Solve([note]));
+
+        Assert.True(map.Clear(moved));
+        Assert.False(moved.Vertical);
+        AssertInside(note.Hole, moved.Route.End);
+        Assert.True(moved.Route.Bend.X <= moved.Label.Left - 0.3 * paper);
+    }
+
     private static void AssertInside(PlanBox hole, PlanPoint end)
     {
         Assert.InRange(end.X, hole.Left, hole.Right);

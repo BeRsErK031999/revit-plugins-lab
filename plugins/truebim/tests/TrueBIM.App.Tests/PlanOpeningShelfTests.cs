@@ -6,6 +6,40 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanOpeningShelfTests
 {
     [Theory]
+    [InlineData("-5", 3.5)]
+    [InlineData("-12", 3.55)]
+    [InlineData("-217", 4.4)]
+    [InlineData("217", 3.55)]
+    [InlineData("-", 2.5)]
+    [InlineData("--2", 2.55)]
+    [InlineData("2-1", 2.55)]
+    [InlineData("-А", 2.5)]
+    [InlineData("-1234", 4.25)]
+    public void RepeatProtectsOnlyNumbersWithAnOptionalLeadingDash(string text, double half)
+    {
+        Assert.Equal(half * 120, PlanLayout.ExistingShelfHalfWidth(text, 120), 6);
+    }
+
+    [Theory]
+    [InlineData(100)]
+    [InlineData(120)]
+    public void PrintedDashExtendsBeyondTheShelfAndNeedsItsOwnClearance(double paper)
+    {
+        var map = new PlanLayout.OpeningMap(paper);
+        var head = new PlanPoint(0, 0);
+        var leader = new OpeningLeader(new(6 * paper, -3 * paper), new(4 * paper, 0), head);
+        var mark = new OpeningNote(PlanBox.Around(leader.End, paper, paper), leader, "246", 2 * paper);
+        var digits = map.Original(mark);
+        var signed = map.Original(mark with { Number = "-246" });
+        Assert.Equal(digits.Shelf, signed.Shelf);
+        Assert.True(signed.Label.Left < digits.Label.Left);
+        var x = (digits.Label.Left + signed.Label.Left) / 2;
+        map.Grid(new(x - 0.02 * paper, -paper, x + 0.02 * paper, 4 * paper));
+        Assert.True(map.Clear(digits));
+        Assert.False(map.Clear(signed));
+    }
+
+    [Theory]
     [InlineData(100, false, false)]
     [InlineData(120, true, false)]
     [InlineData(100, true, true)]
