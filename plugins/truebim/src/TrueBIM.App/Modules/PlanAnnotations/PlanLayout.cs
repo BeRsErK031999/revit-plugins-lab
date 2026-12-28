@@ -611,6 +611,12 @@ public sealed partial class PlanLayout(double paper)
     public static bool NearIntegerMillimetres(double? feet) =>
         feet.HasValue && Math.Abs(feet.Value * 304.8 - Math.Round(feet.Value * 304.8)) < 0.05;
 
+    public static bool HasWallTypeMark(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && value!.Trim().Any(c => c is not ('-' or '–' or '—' or '−') && !char.IsWhiteSpace(c));
+
+    public static bool CheckPrecision(string? text) =>
+        text != null && System.Text.RegularExpressions.Regex.IsMatch(text, @"\d[.,]\d{4,}");
+
     public static bool DimensionOpening(bool perimeter, double bottom, double cut) =>
         perimeter || bottom <= cut + 0.5 / 304.8;
 

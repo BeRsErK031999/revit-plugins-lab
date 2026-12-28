@@ -470,6 +470,9 @@ internal sealed class PlanMarks(PlanContext plan)
                     preferred, extended: item.Role == PlanRole.Sill);
             PlanPoint? elbowOverride = null;
 #if REVIT2022_OR_GREATER
+            // A shelf found by the generic search also needs a free
+            // attachment so the print pass can reposition its number.
+            if (point != null && standard) freeEnd = true;
             // A conservative dimension box may cover the whole opening.
             // Keep a candidate on a free part of the plan so that the
             // final pass can test it against Revit's actual printed lines.
@@ -477,11 +480,27 @@ internal sealed class PlanMarks(PlanContext plan)
                 plan.Bounds(item.Host) is { } area &&
                 provisional.TagText.TrimEnd('-') is { Length: >= 1 and <= 3 } digits)
             {
-                var options = plan.Layout.OpeningObstacles([], []);
+                var options = PlanOpeningGraphics.Obstacles(plan, [], []);
                 var note = new OpeningNote(area, new(start, start, start), digits,
-                    Math.Max(-relative.Left, relative.Right));
+                    Math.Max(2.5, 0.85 * digits.Length) * plan.Paper);
                 var candidates = options.Options(note);
                 if (candidates.Count == 0) candidates = options.Options(note, true);
+                // A previous new shelf may be the only obstacle. Only
+                // these new tags participate in the joint routing pass.
+                if (candidates.Count == 0 && shelvesToCheck.Count > 0)
+                {
+                    var slots = new HashSet<PlanBox>();
+                    var segments = new HashSet<(PlanPoint, PlanPoint)>();
+                    foreach (var s in shelvesToCheck)
+                    {
+                        slots.Add(s.Slot);
+                        segments.Add((s.Start, s.Bend));
+                        segments.Add((s.Bend, s.Head));
+                    }
+                    options = PlanOpeningGraphics.Obstacles(plan, slots, segments);
+                    candidates = options.Options(note);
+                    if (candidates.Count == 0) candidates = options.Options(note, true);
+                }
                 if (candidates.Count > 0)
                 {
                     var route = candidates[0].Route;

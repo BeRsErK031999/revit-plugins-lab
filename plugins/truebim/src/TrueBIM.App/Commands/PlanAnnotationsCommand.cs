@@ -99,18 +99,20 @@ public sealed class PlanAnnotationsCommand : IExternalCommand
         // A shelf must be reachable from the opening. Place it after the
         // jamb dimensions but before searching for cross-wall sections.
         var holes = settings.Choices.Where(c => c.Rule.Role is PlanRole.Opening or PlanRole.SlabOpening).ToList();
+        var dimensions = new PlanDimensions(plan, settings);
         if (settings.Sample == null && settings.WallChains && holes.Count > 0)
         {
             var openings = new PlanMarks(plan);
-            new PlanDimensions(plan, settings).Place(input,
+            dimensions.Place(input,
                 () => openings.Place(settings with { Choices = holes }));
             openings.ClearOpeningLines();
             settings = settings with { Choices = settings.Choices.Except(holes).ToList() };
         }
-        else new PlanDimensions(plan, settings).Place(input);
+        else dimensions.Place(input);
         new PlanMarks(plan).Place(settings);
         if (transaction.Commit() != TransactionStatus.Committed)
             throw new InvalidOperationException("Revit откатил изменения плана.");
+        if (input == null) dimensions.CheckTightRows();
         plan.CheckResult();
     }
 }

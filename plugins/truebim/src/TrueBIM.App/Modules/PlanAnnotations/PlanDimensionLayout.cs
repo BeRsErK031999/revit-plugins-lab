@@ -4,13 +4,92 @@ namespace TrueBIM.App.Modules.PlanAnnotations;
 
 internal static class PlanDimensionLayout
 {
+    public const string NoLane = "Нет свободного ряда для всех чисел размера.";
+    public static void Prepare(PlanContext plan, bool horizontal, double low, double high, double offset,
+        double step, bool grids, bool walls)
+    {
+        var clearance = plan.Layout.GridClearance ??= ReadGrids(plan);
+        clearance.Prepare(horizontal, low, high, offset, step, grids, walls);
+    }
+
+    private static PlanGridClearance ReadGrids(PlanContext plan)
+    {
+        var result = new PlanGridClearance(plan.Paper);
+        // Grid types in the AR template specify the printed head diameter.
+        // Other families fall back to the standard 8 mm symbol.
+        double Radius(Element type)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(type.Name, @"[⌀Øø∅]\s*(\d+(?:[.,]\d+)?)");
+            return m.Success && double.TryParse(m.Groups[1].Value.Replace(',', '.'),
+                System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture,
+                out double d) && d is >= 2 and <= 30 ? d * plan.Paper / 2 : 4 * plan.Paper;
+        }
+        var host = new List<PlanBox>();
+        foreach (var grid in plan.Visible.OfType<Grid>())
+        {
+            if (grid.Curve is not Line) continue;
+            try
+            {
+                foreach (var c in grid.GetCurvesInView(DatumExtentType.ViewSpecific, plan.View).OfType<Line>())
+                {
+                    var a = plan.Project(c.GetEndPoint(0));
+                    var b = plan.Project(c.GetEndPoint(1));
+                    host.Add(PlanBox.Span(a, b));
+                    result.Add(a, b,
+                        grid.IsBubbleVisibleInView(DatumEnds.End0, plan.View),
+                        grid.IsBubbleVisibleInView(DatumEnds.End1, plan.View), false,
+                        Radius(plan.Document.GetElement(grid.GetTypeId())));
+                }
+            }
+            catch (Autodesk.Revit.Exceptions.ArgumentException)
+            {
+                // A datum outside the view range cannot expose its 2D ends.
+            }
+        }
+        foreach (var link in plan.Links)
+        {
+            var transform = link.GetTotalTransform();
+            var doc = link.GetLinkDocument();
+#if REVIT2024_OR_GREATER
+            var collector = new FilteredElementCollector(plan.Document, plan.View.Id, link.Id);
+#else
+            var collector = new FilteredElementCollector(doc);
+#endif
+            foreach (Grid grid in collector.OfClass(typeof(Grid)))
+                if (grid.Curve is Line c)
+                {
+                    var a = plan.Project(transform.OfPoint(c.GetEndPoint(0)));
+                    var b = plan.Project(transform.OfPoint(c.GetEndPoint(1)));
+#if !REVIT2024_OR_GREATER
+                    // Legacy hosts cannot enumerate link contents by host
+                    // view. Only use continuations of a visible datum.
+                    var line = PlanBox.Span(a, b).Expand(1e-6);
+                    if (!host.Any(h => h.Intersects(line) &&
+                        (Math.Abs(a.X - b.X) < 1e-6 ? h.Right - h.Left : h.Top - h.Bottom) < 1e-6)) continue;
+#endif
+                    var type = doc.GetElement(grid.GetTypeId());
+                    // The grid's model curve runs opposite to the two
+                    // plan-symbol ends exposed by the datum API.
+                    result.Add(a, b,
+                        type.get_Parameter(BuiltInParameter.GRID_BUBBLE_END_2)?.AsInteger() != 0,
+                        type.get_Parameter(BuiltInParameter.GRID_BUBBLE_END_1)?.AsInteger() != 0,
+                        true, Radius(type));
+                }
+        }
+        return result;
+    }
+
     private sealed record Label(XYZ Origin, XYZ Position, double Length, string Text, Action<XYZ> Move);
 
     private static List<Label> Read(Dimension dimension)
     {
         if (dimension.NumberOfSegments == 0)
             return [new(dimension.Origin, dimension.TextPosition, Math.Abs(dimension.Value ?? 0),
-                dimension.ValueOverride ?? dimension.ValueString ?? "", p => dimension.TextPosition = p)];
+                dimension.Prefix == PlanDimensions.DiameterPrefix
+                    ? dimension.Prefix + " " + (string.IsNullOrEmpty(dimension.ValueOverride)
+                        ? dimension.ValueString : dimension.ValueOverride)
+                    : dimension.ValueOverride ?? dimension.ValueString ?? "",
+                p => dimension.TextPosition = p)];
         return dimension.Segments.Cast<DimensionSegment>().Select(s =>
             new Label(s.Origin, s.TextPosition, Math.Abs(s.Value ?? 0), s.ValueOverride ?? s.ValueString ?? "",
                 p => s.TextPosition = p)).ToList();
@@ -78,7 +157,22 @@ internal static class PlanDimensionLayout
         var widths = labels.Select(l => Width(l, size)).ToList();
         DimensionLane? best = null;
         double cost = double.PositiveInfinity;
+        var clearance = plan.Layout.GridClearance;
+        bool exterior = wallAxis == null && previousJoint == null && clearance?.Outside(horizontal, axis) == true;
+        double preferred = axis;
+        bool gridRow = false;
+        if (exterior)
+        {
+            gridRow = dim.References.Cast<Reference>().All(r => plan.Document.GetElement(r.ElementId) is Grid);
+            preferred = clearance!.Preferred(horizontal, axis, stations, gridRow, gridRow && labels.Count == 1);
+        }
         var candidates = Positions(axis, wallAxis, paper);
+        if (exterior)
+        {
+            var shifts = Enumerable.Range(1, 24).SelectMany(i => new[] { i, -i });
+            candidates = new[] { preferred }.Concat(shifts.Select(i => preferred + i * 0.5 * paper))
+                .Concat(candidates).Distinct();
+        }
         // A tight row can have only half a millimetre of play between a
         // grid and the wall. Sample that gap as well for consecutive labels.
         bool crowded = Enumerable.Range(1, Math.Max(0, widths.Count - 4))
@@ -119,6 +213,7 @@ internal static class PlanDimensionLayout
                 (position < sections.Min() - 0.5 * paper || position > sections.Max() + 0.5 * paper)) continue;
             if (keepSide && wallAxis.HasValue && (position - wallAxis.Value) * (axis - wallAxis.Value) < 0) continue;
             var lane = new DimensionLane(horizontal, position, paper);
+            if (exterior && !clearance!.Outside(horizontal, position)) continue;
             var origin = sections?.Contains(position) == true ? position : wallAxis ?? axis;
             bool shortTie = !corridor && wallAxis == axis && sections != null && widths.Count is >= 2 and <= 4;
             if (shortTie && !plan.Layout.FitsBesideMarkedOpening(lane.Point(stations[0], position),
@@ -135,7 +230,21 @@ internal static class PlanDimensionLayout
                 best = lane;
                 break;
             }
-            var score = Math.Abs(position - axis) / paper;
+            var score = Math.Abs(position - preferred) / paper;
+            // A corner leader can usually be shifted along its shelf.
+            // Try that before moving the entire facade or interval row.
+            if (exterior && lane.Labels.Any(l => clearance!.HitsHead(l.Bounds.Expand(0.35 * paper))))
+                clearance!.ClearNumbers(plan.Layout, lane, stations, horizontal, true);
+            if (exterior && (!clearance!.ClearLine(lane, stations) ||
+                lane.Labels.Any(l => clearance.HitsHead(l.Bounds.Expand(0.35 * paper)))))
+                score += 1000;
+            if (gridRow && labels.Count > 1)
+            {
+                // Keep the outside slot for the overall dimension. If
+                // the intervals meet a linked wall, try the inside first.
+                if (position < preferred - 1e-6) score += 100;
+                score += 8 * lane.Labels.Count(l => plan.Layout.OverInk(l.Bounds.Expand(0.35 * paper)));
+            }
             for (int i = 0; i < labels.Count; i++)
             {
                 var bounds = lane.Labels[i].Bounds;
@@ -154,9 +263,9 @@ internal static class PlanDimensionLayout
             if (score >= cost) continue;
             cost = score;
             best = lane;
-            if (cost < 1) break;
+            if (cost < 1 || exterior && !gridRow && cost < 1000) break;
         }
-        if (best == null) throw new InvalidOperationException("Нет свободного ряда для всех чисел размера.");
+        if (best == null) throw new InvalidOperationException(NoLane);
         if (previousJoint == null && (clearPiers || jointGrid != null))
         {
             var direction = horizontal ? plan.View.UpDirection : plan.View.RightDirection;
@@ -168,6 +277,8 @@ internal static class PlanDimensionLayout
         if (wallAxis == axis && !corridor && widths.Count == 2 && sections != null &&
             Math.Min(stations[1] - stations[0], stations[2] - stations[1]) <= paper)
             best.ClearTieGrid(plan.Layout, stations);
+        if (clearance != null && previousJoint == null)
+            clearance.ClearNumbers(plan.Layout, best, stations, horizontal, exterior, corridor);
         var normal = horizontal ? plan.View.UpDirection : plan.View.RightDirection;
         var shift = normal * (best.Axis - axis);
         if (shift.GetLength() > 1e-7)
@@ -196,6 +307,7 @@ internal static class PlanDimensionLayout
                 !PlanLayout.Matches(actual[i].Length, stations[i + 1] - stations[i]))
                 throw new InvalidOperationException("Revit изменил положение или длину при разноске чисел.");
         }
+        if (exterior && !gridRow) clearance!.ReserveFacade(horizontal, best.Axis, stations);
         return best;
     }
 

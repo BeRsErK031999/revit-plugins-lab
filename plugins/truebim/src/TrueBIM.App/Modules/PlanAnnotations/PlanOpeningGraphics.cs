@@ -11,9 +11,13 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
 {
     private readonly Dictionary<ElementId, double> widths = [];
     private readonly HashSet<ElementId> measured = [];
-    private readonly Dictionary<ElementId, bool> linkedSteps = [];
+    private readonly Dictionary<ElementId, bool> linkedEdges = [];
+    private readonly Stack<Document> linkStack = [];
+    private readonly Dictionary<ElementId, List<PlanBox>> linkedCuts = [];
+    private readonly HashSet<PlanBox> indexedCuts = [];
+    private List<PlanBox>? wallCuts;
     private Document[]? links;
-    private bool linkedFloor;
+    private bool modelEdges;
     private Element? current;
     private double Paper => plan.Paper;
 
@@ -42,6 +46,41 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
         }
     }
 
+    // Revit includes a free leader and invisible vertical controls in
+    // the tag bounds. Preserve the existing label and its actual leader
+    // strokes (indexed by PlanContext), leaving the diagonal gaps free.
+    internal static PlanLayout.OpeningMap Obstacles(PlanContext plan,
+        HashSet<PlanBox> slots, HashSet<(PlanPoint, PlanPoint)> replaced)
+    {
+        var paper = plan.Paper;
+        var fixedLabels = new List<PlanBox>();
+        if (plan.MarkPositions.Count > 0)
+        {
+            var existing = new HashSet<(ElementId, PlanPoint)>(plan.MarkPositions.Select(m => (m.Type, m.Point)));
+            foreach (var tag in new FilteredElementCollector(plan.Document, plan.View.Id)
+                         .OfCategory(BuiltInCategory.OST_GenericModelTags).OfType<IndependentTag>())
+            {
+                var head = plan.Project(tag.TagHeadPosition);
+                if (!existing.Contains((tag.GetTypeId(), head)) || !tag.HasLeader ||
+                    tag.LeaderEndCondition != LeaderEndCondition.Free || tag.TagOrientation != TagOrientation.Horizontal ||
+                    plan.Document.GetElement(tag.GetTypeId()) is not FamilySymbol { Name: "(С полкой) Марка" } type ||
+                    type.FamilyName is not ("(Марка) Отверстие" or "(Марка) Обобщенная модель") ||
+                    plan.Bounds(tag) is not { } box) continue;
+                var number = tag.TagText.TrimEnd('-');
+                if (number.Length is < 1 or > 3 || !number.All(char.IsDigit)) continue;
+                slots.Add(box);
+                var half = PlanLayout.ExistingShelfHalfWidth(number, paper);
+                slots.Add(PlanLayout.ShelfBounds(head, half, paper, false));
+                half -= 0.8 * paper;
+                fixedLabels.Add(new(head.X - half, head.Y - 0.22 * paper,
+                    head.X + half, head.Y + 3.4 * paper));
+            }
+        }
+        var map = plan.Layout.OpeningObstacles(slots, replaced);
+        foreach (var label in fixedLabels) map.Block(label);
+        return map;
+    }
+
     internal static void Arrange(PlanContext plan,
         List<(IndependentTag Tag, PlanBox Hole, OpeningLeader Route)> items,
         HashSet<PlanBox> slots, HashSet<(PlanPoint, PlanPoint)> replaced)
@@ -55,7 +94,7 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
         PlanLayout.OpeningMap.Choice[] Measure(out PlanLayout.OpeningMap obstacles)
         {
             doc.Regenerate();
-            obstacles = plan.Layout.OpeningObstacles(slots, replaced);
+            obstacles = Obstacles(plan, slots, replaced);
             var context = new PlanOpeningGraphics(plan, obstacles, ids);
             using var exporter = new CustomExporter(doc, context)
             {
@@ -85,7 +124,7 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
         if (!plan.TryCreate("Выноски и полки марок отверстий", () =>
         {
             result = Measure(out field);
-            var blocked = result.Where(r => !field.Clear(r)).Select(r => r.Route.End).ToArray();
+            var blocked = result.Where(r => !field.Clear(r) || !field.LabelClear(r)).Select(r => r.Route.End).ToArray();
             if (blocked.Length > 0)
             {
                 using var retry = new SubTransaction(doc);
@@ -93,7 +132,7 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
                 if (InsetNumber(plan, blocked))
                 {
                     var second = Measure(out var other);
-                    if (second.Count(r => !other.Clear(r)) < blocked.Length &&
+                    if (second.Count(r => !other.Clear(r) || !other.LabelClear(r)) < blocked.Length &&
                         retry.Commit() == TransactionStatus.Committed)
                     {
                         field = other;
@@ -135,7 +174,7 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
         for (int i = 0; i < items.Count; i++)
         {
             var choice = result![i];
-            if (!field!.Clear(choice) || field.Touching(result, i))
+            if (!field!.Clear(choice) || !field.LabelClear(choice) || field.Touching(result, i))
                 plan.Issues.Add($"Проверьте пересечение выноски или полки марки отверстия · ID {items[i].Tag.Id}.");
             if (choice.Route == items[i].Route) continue;
             plan.Layout.Reserve(choice.Label);
@@ -184,33 +223,73 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
         return false;
     }
 
+    private static bool PrintsEdges(Element? element) => element != null &&
+        PlanContext.CategoryOf(element) is BuiltInCategory.OST_Walls or BuiltInCategory.OST_Floors
+            or BuiltInCategory.OST_Stairs or BuiltInCategory.OST_StairsRuns or BuiltInCategory.OST_StairsLandings
+            or BuiltInCategory.OST_StairsRailing or BuiltInCategory.OST_StructuralColumns
+            or BuiltInCategory.OST_StructuralFraming;
+
+    // The 2D exporter can omit hatch strokes. A thin wall can still
+    // contain an entire number at a larger drawing scale. Confirm a
+    // visible edge before reserving the body of a straight linked wall.
+    private List<PlanBox> LinkedCuts(ElementId id)
+    {
+        if (linkedCuts.TryGetValue(id, out var cuts)) return cuts;
+        linkedCuts[id] = cuts = [];
+        foreach (var link in plan.Links)
+        {
+            if (link.GetLinkDocument()?.GetElement(id) is not Wall wall ||
+                wall.Width < 2.615 * Paper || wall.Location is not LocationCurve { Curve: Line line }) continue;
+            var transform = link.GetTotalTransform();
+            var direction = plan.Project(transform.OfVector(line.Direction));
+            if (Math.Max(Math.Abs(direction.X), Math.Abs(direction.Y)) < 0.999999 ||
+                wall.get_BoundingBox(null) is not { } box) continue;
+            var a = plan.Project(transform.OfPoint(box.Min));
+            var b = plan.Project(transform.OfPoint(box.Max));
+            var bounds = PlanBox.Span(a, b);
+            if (Math.Min(bounds.Right - bounds.Left, bounds.Top - bounds.Bottom) <= wall.Width + 0.1 * Paper)
+                cuts.Add(bounds);
+        }
+        return cuts;
+    }
+
     public RenderNodeAction OnElementBegin(ElementId id)
     {
-        current = plan.Document.GetElement(id);
+        wallCuts = null;
+        current = linkStack.Count > 0 ? linkStack.Peek().GetElement(id) : plan.Document.GetElement(id);
         if (slabSymbols)
         {
             if (current != null || id == ElementId.InvalidElementId) return RenderNodeAction.Skip;
             links ??= plan.Links.Select(l => l.GetLinkDocument()).OfType<Document>().Distinct().ToArray();
-            return links.Any(d => d.GetElement(id) is FamilyInstance item && Slab.Matches(item, Slab.Filter))
-                ? RenderNodeAction.Proceed : RenderNodeAction.Skip;
-        }
-        // Revit's 2D pass can emit a linked stair flight as an independent
-        // element, with the id in the linked document. Use the actual 2D
-        // strokes so the number can still fit between adjacent treads.
-        linkedFloor = false;
-        if (current == null && id != ElementId.InvalidElementId)
-        {
-            if (!linkedSteps.TryGetValue(id, out linkedFloor))
+            modelEdges = false;
+            foreach (var link in links)
             {
-                links ??= new FilteredElementCollector(plan.Document, plan.View.Id)
-                    .OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>()
-                    .Select(x => x.GetLinkDocument()).OfType<Document>().Distinct().ToArray();
-                linkedFloor = links.Any(d => d.GetElement(id) is FamilyInstance item &&
-                    PlanContext.CategoryOf(item) == BuiltInCategory.OST_Floors);
-                linkedSteps.Add(id, linkedFloor);
+                var element = link.GetElement(id);
+                if (element is FamilyInstance item && Slab.Matches(item, Slab.Filter)) return RenderNodeAction.Proceed;
+                if (element is Wall or Floor or CurveElement or FamilyInstance) modelEdges = true;
+            }
+            return modelEdges ? RenderNodeAction.Proceed : RenderNodeAction.Skip;
+        }
+        // The 2D pass can also report a linked element directly by id,
+        // outside OnLinkBegin. Its id may exist in the host as well.
+        // Test the visible strokes, not the rectangular area of a floor.
+        modelEdges = false;
+        if (current is RevitLinkInstance) return RenderNodeAction.Proceed;
+        if (linkStack.Count == 0 && (current is Dimension || tags.Contains(id)))
+            return RenderNodeAction.Proceed;
+        modelEdges = PrintsEdges(current);
+        if (!modelEdges && linkStack.Count == 0 && id != ElementId.InvalidElementId)
+        {
+            if (!linkedEdges.TryGetValue(id, out modelEdges))
+            {
+                links ??= plan.Links.Select(l => l.GetLinkDocument()).OfType<Document>().Distinct().ToArray();
+                modelEdges = links.Any(d => PrintsEdges(d.GetElement(id)));
+                linkedEdges.Add(id, modelEdges);
             }
         }
-        return current is Dimension || tags.Contains(id) || linkedFloor ? RenderNodeAction.Proceed : RenderNodeAction.Skip;
+        if (modelEdges && (current == null || linkStack.Count > 0 && current is Wall || !PrintsEdges(current)))
+            wallCuts = LinkedCuts(id);
+        return modelEdges ? RenderNodeAction.Proceed : RenderNodeAction.Skip;
     }
 
     public void OnLineSegment(LineSegment line) => Read(line.StartPoint, line.EndPoint);
@@ -226,17 +305,24 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
         var b = plan.Project(to);
         if (slabSymbols)
         {
-            if (Math.Abs(a.X - b.X) > 0.1 * Paper && Math.Abs(a.Y - b.Y) > 0.1 * Paper)
+            if (modelEdges) plan.Layout.LinkedInk(a, b);
+            else if (Math.Abs(a.X - b.X) > 0.1 * Paper && Math.Abs(a.Y - b.Y) > 0.1 * Paper)
                 plan.Layout.Boundary(a, b);
         }
-        else if (linkedFloor)
+        else if (modelEdges)
         {
             map.Edge(a, b);
+            if (wallCuts is { Count: > 0 })
+            {
+                var span = PlanBox.Span(a, b).Expand(0.01 * Paper);
+                foreach (var cut in wallCuts)
+                    if (span.Intersects(cut) && indexedCuts.Add(cut)) map.Wall(cut);
+            }
         }
         else if (current is Dimension dimension)
         {
             measured.Add(dimension.Id);
-            map.Stroke(a, b);
+            map.DimensionStroke(a, b);
         }
         else if (current is IndependentTag tag)
         {
@@ -261,12 +347,15 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     public void OnViewEnd(ElementId id) { }
     public RenderNodeAction OnElementBegin2D(ElementNode node) => OnElementBegin(node.ElementId);
     public void OnElementEnd2D(ElementNode node) => OnElementEnd(node.ElementId);
-    public void OnElementEnd(ElementId id) { current = null; linkedFloor = false; }
+    public void OnElementEnd(ElementId id) { current = null; modelEdges = false; }
     public RenderNodeAction OnInstanceBegin(InstanceNode node) => RenderNodeAction.Proceed;
     public void OnInstanceEnd(InstanceNode node) { }
-    public RenderNodeAction OnLinkBegin(LinkNode node) =>
-        slabSymbols ? RenderNodeAction.Proceed : RenderNodeAction.Skip;
-    public void OnLinkEnd(LinkNode node) { }
+    public RenderNodeAction OnLinkBegin(LinkNode node)
+    {
+        if (!slabSymbols) linkStack.Push(node.GetDocument() ?? plan.Document);
+        return RenderNodeAction.Proceed;
+    }
+    public void OnLinkEnd(LinkNode node) { if (linkStack.Count > 0) linkStack.Pop(); }
     public RenderNodeAction OnFaceBegin(FaceNode node) => RenderNodeAction.Skip;
     public void OnFaceEnd(FaceNode node) { }
     public void OnLight(LightNode node) { }

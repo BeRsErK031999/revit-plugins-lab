@@ -6,6 +6,26 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanAnnotationLayoutTests
 {
     [Theory]
+    [InlineData(null, false)]
+    [InlineData(" ", false)]
+    [InlineData("-", false)]
+    [InlineData(" – — − ", false)]
+    [InlineData("М-1", true)]
+    [InlineData("47-", true)]
+    [InlineData("-164", true)]
+    public void WallMarkNeedsMoreThanDashes(string? mark, bool expected) =>
+        Assert.Equal(expected, PlanLayout.HasWallTypeMark(mark));
+
+    [Theory]
+    [InlineData("47.672543", true)]
+    [InlineData("47,672543 мм", true)]
+    [InlineData("12,5", false)]
+    [InlineData("10 000", false)]
+    [InlineData(null, false)]
+    public void FinePrecisionNeedsReviewWithoutOverridingTheDimension(string? value, bool expected) =>
+        Assert.Equal(expected, PlanLayout.CheckPrecision(value));
+
+    [Theory]
     [InlineData(-2175, -5680, 18799)]
     [InlineData(19325, -5680, 18799)]
     public void ShortenedJointCannotPutItsFirstNumberInTheNextBay(double axis, double bottom, double top)

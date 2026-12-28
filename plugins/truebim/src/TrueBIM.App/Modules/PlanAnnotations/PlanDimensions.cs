@@ -15,6 +15,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
 {
     private const double Tolerance = 0.5 / 304.8;
     private readonly HashSet<string> existing = new();
+    private readonly PlanCrossMeasurements measuredSpans = new();
     private readonly List<WallFace> faces = [];
     private readonly List<Run> runs = [];
     private readonly HashSet<ElementId> perimeterWalls = [];
@@ -34,13 +35,15 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
 
     public void Place(ChainInput? pick, Action? beforeSections = null)
     {
-        checkShelves = beforeSections != null;
+        if (retryLabels == null) checkShelves = beforeSections != null;
         if (!settings.Grids && !settings.WallChains && pick == null && !settings.RepeatDimensions) return;
         foreach (var dimension in plan.Dimensions)
         {
             if (dimension is SpotDimension || dimension.Curve is not Line) continue;
             var refs = dimension.References.Cast<Reference>().ToList();
             if (refs.Count >= 2) existing.Add(Key(refs));
+            if (settings.WallChains && !settings.RepeatDimensions && refs.Count >= 2)
+                ReadMeasuredSpans(dimension, refs);
         }
         if (settings.RepeatDimensions && settings.Sample != null)
         {
@@ -75,6 +78,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             }
             if (bounds.Count == 0) continue;
             double low = bounds.Min(), high = bounds.Max();
+            PlanDimensionLayout.Prepare(plan, horizontal, low, high, FacadeOffset, Step, settings.Grids, settings.WallChains);
             if (settings.WallChains)
             {
                 WallChains(horizontal, low, high);
@@ -122,6 +126,33 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             ShaftReturns(shortFolds: false);
             foreach (var draw in shaftCaps) draw();
         }
+    }
+
+    private void ReadMeasuredSpans(Dimension dimension, List<Reference> refs)
+    {
+        try
+        {
+            var line = (Line)dimension.Curve;
+            bool horizontal = Math.Abs(line.Direction.DotProduct(View.RightDirection)) > 0.999999;
+            if (!horizontal && Math.Abs(line.Direction.DotProduct(View.UpDirection)) < 0.999999) return;
+            if (line.Direction.DotProduct(horizontal ? View.RightDirection : View.UpDirection) < 0) refs.Reverse();
+            void Read(int i, XYZ origin, double? value)
+            {
+                if (value is not double width || width <= Tolerance) return;
+                var middle = Along(plan.Project(origin), horizontal);
+                measuredSpans.Add(horizontal, Key([refs[i], refs[i + 1]]), middle - width / 2, middle + width / 2);
+            }
+            if (refs.Count == 2 && dimension.NumberOfSegments == 0) Read(0, dimension.Origin, dimension.Value);
+            else if (dimension.NumberOfSegments == refs.Count - 1)
+            {
+                int i = 0;
+                foreach (var segment in dimension.Segments.Cast<DimensionSegment>()
+                             .OrderBy(s => Along(plan.Project(s.Origin), horizontal)))
+                    Read(i++, segment.Origin, segment.Value);
+            }
+        }
+        catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+        catch (Autodesk.Revit.Exceptions.InvalidOperationException) { }
     }
 
     private void Repeat(ViewPlan source)
@@ -422,9 +453,21 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
     private bool WriteDimension(List<Station> ordered, bool horizontal, double axis, string label,
         double? wallAxis = null, bool keepSide = false, IReadOnlyList<double>? sections = null,
         bool corridor = false, bool fixedSection = false, bool clearPiers = false,
-        double? jointGrid = null, Dimension? replace = null)
+        double? jointGrid = null, Dimension? replace = null, bool joinedTie = false, bool diameter = false)
     {
         var key = Key(ordered.Select(s => s.Reference));
+        // A failed tie can fall back to a single pier width on a later
+        // pass. The same two wall faces may already end a longer chain.
+        // Keep separate ties to other datums, and leave picked rows alone.
+        if (ordered.Count == 2 && wallAxis.HasValue && !existing.Contains(key) &&
+            ordered[0].Reference.ElementId == ordered[1].Reference.ElementId &&
+            sides.TryGetValue(ordered[0].Reference.ElementId, out var facesHere) &&
+            measuredSpans.Contains(horizontal, key, ordered[0].Value, ordered[1].Value) &&
+            key == Key([facesHere.Left.Station.Reference, facesHere.Right.Station.Reference]))
+        {
+            plan.Existing++;
+            return true;
+        }
         if (existing.Contains(key))
         {
             if (wallAxis.HasValue)
@@ -442,7 +485,10 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             plan.Existing++;
             return true;
         }
+        if (retryLabels != null && (replace != null || jointGrid != null || !retryLabels.Contains(label)))
+            return false;
         DimensionLane? lane = null;
+        string? preciseValue = null;
         double? witnessGap = null;
         ElementId? replacement = null;
         if (replace != null) PlanDimensionLayout.ReserveExisting(plan, replace, release: true);
@@ -455,6 +501,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                 ? Doc.Create.NewDimension(View, line, refs)
                 : Doc.Create.NewDimension(View, line, refs, settings.DimensionType);
             if (dim == null) throw new InvalidOperationException("Revit не создал размер.");
+            if (diameter) dim.Prefix = DiameterPrefix;
             Doc.Regenerate();
             // The project may have a dedicated whole-millimetre style for
             // nominally integral runs with small modelling tolerances.
@@ -473,6 +520,8 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                     Doc.Regenerate();
                 }
             }
+            if (ordered.Count == 2 && PlanLayout.CheckPrecision(dim.ValueString))
+                preciseValue = dim.ValueString;
             var values = ordered.Count == 2 ? new[] { dim.Value } : dim.Segments.Cast<DimensionSegment>().Select(s => s.Value).ToArray();
             var expected = ordered.Zip(ordered.Skip(1), (a, b) => b.Value - a.Value).ToList();
             bool Equal(IEnumerable<double?> measures) => measures.Zip(expected, PlanLayout.Matches).All(x => x);
@@ -488,6 +537,14 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                 throw new InvalidOperationException("Опорная плоскость не совпала с гранью отверстия.");
             lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis,
                 wallAxis, keepSide, sections, corridor, fixedSection, clearPiers, jointGrid, replace);
+            if (joinedTie)
+            {
+                var actual = dim.References.Cast<Reference>().ToList();
+                if (((Line)dim.Curve).Direction.DotProduct(horizontal ? View.RightDirection : View.UpDirection) < 0)
+                    actual.Reverse();
+                if (!actual.Select(r => Key([r])).SequenceEqual(ordered.Select(s => Key([s.Reference]))))
+                    throw new InvalidOperationException("Не подтверждены опоры объединённой цепочки.");
+            }
             if (jointGrid != null)
             {
                 if (Key(dim.References.Cast<Reference>()) != key)
@@ -506,13 +563,29 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         }))
         {
             if (replace != null) PlanDimensionLayout.ReserveExisting(plan, replace);
+            if (plan.Issues.Last().EndsWith(PlanDimensionLayout.NoLane, StringComparison.Ordinal))
+                missed.Add((label, plan.Issues.Last()));
             return false;
         }
         if (replacement != null) plan.TrackJoint(replacement, replace);
+        if (preciseValue != null)
+            plan.Issues.Add($"{label} · проверьте точность размера {preciseValue}. Сохранено значение по граням.");
         lane!.Reserve(plan.Layout, corridor);
+        if (retryLabels != null) placedOnRetry.Add(label);
         if (witnessGap is { } gap)
             foreach (var station in ordered) OpeningExtension(station, horizontal, lane.Axis, gap);
         existing.Add(key);
+        // Door returns can supply the clear span before the transverse
+        // thickness pass. Treat rows drawn in this run as on the next run.
+        if (!corridor && wallAxis == axis && ordered.Count <= 4)
+        {
+            for (int i = 1; i < ordered.Count; i++)
+            {
+                var a = ordered[i - 1];
+                var b = ordered[i];
+                measuredSpans.Add(horizontal, Key([a.Reference, b.Reference]), a.Value, b.Value);
+            }
+        }
         plan.Chains++;
         return true;
     }
