@@ -33,6 +33,7 @@ public sealed partial class PlanLayout
             if (!slots.Contains(box) && !dimensionLabels.Contains(box)) map.Block(box);
         foreach (var box in model) map.Wall(box);
         foreach (var edge in boundaries) map.Edge(edge.From, edge.To);
+        map.ProjectedEdges = boundaries.Count;
         foreach (var line in leaders)
             if (!replaced.Contains(line)) map.Stroke(line.From, line.To);
         return map;
@@ -67,6 +68,10 @@ public sealed partial class PlanLayout
         private readonly HashSet<PlanBox> dimensionStrokes = [];
         private readonly List<PlanBox> solid = [];
         private readonly List<(PlanPoint From, PlanPoint To)> edges = [];
+        internal int ProjectedEdges { get; set; }
+        private readonly HashSet<PlanBox> coveredWalls = [];
+        private OpeningMap? printed;
+        public void CoveredWall(PlanBox box) => coveredWalls.Add(box);
         public void Block(PlanBox box) => blocks.Add(box);
         public void Wall(PlanBox box) => solid.Add(box);
         internal void Edge(PlanPoint a, PlanPoint b) => edges.Add((a, b));
@@ -112,6 +117,7 @@ public sealed partial class PlanLayout
         public readonly record struct Choice(OpeningLeader Route, PlanBox Label, PlanBox Shelf, double Cost)
         {
             public bool Vertical { get; init; }
+            internal bool AboveCoveredWall { get; init; }
             public bool Conflicts(Choice other)
             {
                 var a = Route; var b = other.Route;
@@ -352,8 +358,9 @@ public sealed partial class PlanLayout
         private bool AtCut(Choice c, double envelopeMargin = 0.29)
         {
             var room = c.Label.Expand(0.31 * paper);
-            return solid.Any(c.Label.Expand(envelopeMargin * paper).Intersects) ||
-                edges.Any(e => Crosses(e.From, e.To, room));
+            var field = c.AboveCoveredWall && printed != null ? printed : this;
+            return field.solid.Any(c.Label.Expand(envelopeMargin * paper).Intersects) ||
+                field.edges.Any(e => Crosses(e.From, e.To, room));
         }
 
         private void Separate(IReadOnlyList<OpeningNote> marks, Choice[] current)
@@ -563,9 +570,58 @@ public sealed partial class PlanLayout
                 retryArea = marks[i].Hole.Expand(14 * paper);
                 options.Clear();
                 budget = 220;
-                Fit(i, 1, checkInk: true);
+                if (!Fit(i, 1, checkInk: true)) TryCoveredWall(marks, current, i);
             }
             return current;
+        }
+
+        // A low wall hidden below a floor can leave three obstacles in the
+        // plan index: its footprint and the two adjoining floor edges. Only
+        // relax the projected edges. Every stroke exported by Revit remains.
+        private void TryCoveredWall(IReadOnlyList<OpeningNote> marks, Choice[] current, int index)
+        {
+            var mark = marks[index];
+            var area = mark.Hole.Expand(38 * paper);
+            if (!coveredWalls.Any(area.Intersects)) return;
+            if (printed == null)
+            {
+                printed = new OpeningMap(paper);
+                printed.grids.AddRange(grids);
+                printed.blocks.AddRange(blocks);
+                printed.solid.AddRange(solid.Where(b => !coveredWalls.Contains(b)));
+                printed.edges.AddRange(edges.Where((e, i) => i >= ProjectedEdges ||
+                    !coveredWalls.Any(w => AlongWall(e.From, e.To, w))));
+            }
+            var neighbours = current.Where((_, j) => j != index).ToList();
+            var openings = marks.Where((m, j) => j != index && area.Intersects(m.Hole))
+                .Select(m => m.Hole.Expand(0.25 * paper)).ToList();
+            var choices = printed.Options(mark, true, wideEnds: true);
+            // A nearly vertical leader can disappear into a partition edge.
+            // Prefer a distinct slope that also avoids the other openings.
+            foreach (var c in choices.OrderBy(c =>
+            {
+                var (end, bend, _) = c.Route;
+                return Math.Abs(end.X - bend.X) < 0.22 * Math.Abs(end.Y - bend.Y);
+            }))
+            {
+                if (openings.Any(b => Crosses(c.Route.End, c.Route.Bend, b)) ||
+                    Crosses(c.Route.End, c.Route.Bend, c.Label.Expand(0.21 * paper)) ||
+                    neighbours.Any(other => Touch(c, other, 0.21 * paper)) ||
+                    printed.AtCut(c) || !Clear(c)) continue;
+                current[index] = c with { AboveCoveredWall = true };
+                return;
+            }
+        }
+
+        private bool AlongWall(PlanPoint a, PlanPoint b, PlanBox wall)
+        {
+            var span = PlanBox.Span(a, b);
+            var tolerance = 0.001 * paper;
+            var join = Math.Min(wall.Right - wall.Left, wall.Top - wall.Bottom) / 2 + tolerance;
+            return span.Top - span.Bottom < tolerance && span.Left >= wall.Left - join && span.Right <= wall.Right + join &&
+                       (Math.Abs(a.Y - wall.Bottom) < tolerance || Math.Abs(a.Y - wall.Top) < tolerance) ||
+                   span.Right - span.Left < tolerance && span.Bottom >= wall.Bottom - join && span.Top <= wall.Top + join &&
+                       (Math.Abs(a.X - wall.Left) < tolerance || Math.Abs(a.X - wall.Right) < tolerance);
         }
 
         // In a closed bay a leader may have to cross a dimension line.

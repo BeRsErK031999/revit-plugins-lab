@@ -1,5 +1,6 @@
 #if REVIT2022_OR_GREATER
 using Autodesk.Revit.DB;
+using TrueBIM.App.Services;
 
 namespace TrueBIM.App.Modules.PlanAnnotations;
 
@@ -11,6 +12,7 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
 {
     private readonly Dictionary<ElementId, double> widths = [];
     private readonly HashSet<ElementId> measured = [];
+    private readonly HashSet<ElementId> printedWalls = [];
     private readonly Dictionary<ElementId, bool> linkedEdges = [];
     private readonly Stack<Document> linkStack = [];
     private readonly Dictionary<ElementId, List<PlanBox>> linkedCuts = [];
@@ -20,6 +22,7 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     private bool modelEdges;
     private Element? current;
     private double Paper => plan.Paper;
+    internal PlanLayout.InternalNumbers? InternalNumbers { get; init; }
 
     // The corner of a slab opening is symbolic linework in the link.
     // Its bounding box includes the entire empty shaft. Only the visible
@@ -118,6 +121,7 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
                     envelopes[box] = actual = CurtainBounds(plan, box);
                 return actual;
             };
+            if (notes.Any(n => n.Half > 5 * paper)) context.IndexCoveredWalls();
             return obstacles.Solve(notes);
         }
 
@@ -180,6 +184,20 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
             plan.Layout.Reserve(choice.Label);
             plan.Layout.Reserve(choice.Shelf);
             plan.Layout.Leader(choice.Route.End, choice.Route.Bend);
+        }
+    }
+
+    private void IndexCoveredWalls()
+    {
+        using var range = plan.View.GetViewRange();
+        if (plan.Document.GetElement(range.GetLevelId(PlanViewPlane.CutPlane)) is not Level level) return;
+        var cut = level.ProjectElevation + range.GetOffset(PlanViewPlane.CutPlane);
+        foreach (var wall in plan.Walls)
+        {
+            if (printedWalls.Contains(wall.Id) || plan.Bounds(wall) is not { } box ||
+                Math.Abs(Math.Min(box.Right - box.Left, box.Top - box.Bottom) - wall.Width) > 0.001 * Paper ||
+                wall.get_BoundingBox(plan.View) is not { } bounds || bounds.Max.Z >= cut - Paper) continue;
+            map.CoveredWall(box);
         }
     }
 
@@ -257,6 +275,10 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     {
         wallCuts = null;
         current = linkStack.Count > 0 ? linkStack.Peek().GetElement(id) : plan.Document.GetElement(id);
+        // The number pass uses the model already indexed by PlanContext.
+        // Only host dimensions contribute extra strokes in this pass.
+        if (InternalNumbers != null)
+            return linkStack.Count == 0 && current is Dimension ? RenderNodeAction.Proceed : RenderNodeAction.Skip;
         if (slabSymbols)
         {
             if (current != null || id == ElementId.InvalidElementId) return RenderNodeAction.Skip;
@@ -311,6 +333,7 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
         }
         else if (modelEdges)
         {
+            if (current is Wall && linkStack.Count == 0) printedWalls.Add(current.Id);
             map.Edge(a, b);
             if (wallCuts is { Count: > 0 })
             {
@@ -321,6 +344,11 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
         }
         else if (current is Dimension dimension)
         {
+            if (InternalNumbers != null)
+            {
+                InternalNumbers.Stroke(RevitElementIds.GetValue(dimension.Id), a, b);
+                return;
+            }
             measured.Add(dimension.Id);
             map.DimensionStroke(a, b);
         }
@@ -336,8 +364,11 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     public void OnText(TextNode node)
     {
         if (current is not Dimension || current is SpotDimension) return;
-        map.Text(plan.Project(node.Position), node.Width, node.FontHeight,
-            Math.Abs(node.BaseDirection.DotProduct(plan.View.RightDirection)) > 0.999999);
+        bool horizontal = Math.Abs(node.BaseDirection.DotProduct(plan.View.RightDirection)) > 0.999999;
+        var point = plan.Project(node.Position);
+        if (InternalNumbers != null)
+            InternalNumbers.Text(RevitElementIds.GetValue(current.Id), point, node.Width, node.FontHeight, horizontal);
+        else map.Text(point, node.Width, node.FontHeight, horizontal);
     }
 
     public bool Start() => true;

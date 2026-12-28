@@ -100,15 +100,27 @@ public sealed class PlanAnnotationsCommand : IExternalCommand
         // jamb dimensions but before searching for cross-wall sections.
         var holes = settings.Choices.Where(c => c.Rule.Role is PlanRole.Opening or PlanRole.SlabOpening).ToList();
         var dimensions = new PlanDimensions(plan, settings);
+        void CheckNumbers()
+        {
+#if REVIT2022_OR_GREATER
+            if (input == null && settings.Sample == null && settings.WallChains && !settings.RepeatDimensions)
+                PlanInternalDimensions.Arrange(plan);
+#endif
+        }
         if (settings.Sample == null && settings.WallChains && holes.Count > 0)
         {
             var openings = new PlanMarks(plan);
             dimensions.Place(input,
                 () => openings.Place(settings with { Choices = holes }));
+            CheckNumbers();
             openings.ClearOpeningLines();
             settings = settings with { Choices = settings.Choices.Except(holes).ToList() };
         }
-        else dimensions.Place(input);
+        else
+        {
+            dimensions.Place(input);
+            CheckNumbers();
+        }
         new PlanMarks(plan).Place(settings);
         if (transaction.Commit() != TransactionStatus.Committed)
             throw new InvalidOperationException("Revit откатил изменения плана.");

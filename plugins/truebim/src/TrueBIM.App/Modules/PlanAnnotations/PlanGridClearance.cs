@@ -177,13 +177,13 @@ public sealed class PlanGridClearance(double paper)
 
             // Prefer a small inline displacement. At equal distances the
             // positive half of a bay avoids the rising slash on its left.
-            bool Place(double at, double cross, bool tight = false)
+            bool Place(double at, double cross, bool tight = false, bool shelf = false)
             {
                 bool newLeader = Math.Abs(cross - lane.Axis) > 0.01 * paper;
                 var text = label with { Anchor = lane.Point(at, cross) };
                 var ink = tight ? Ink(text.Bounds) : text.Bounds;
                 var box = ink.Expand((tight ? 0.12 : 0.2) * paper);
-                if (Blocked(ink.Expand((tight ? 0.15 : 0.55) * paper)) ||
+                if (Blocked(ink.Expand((tight ? 0.15 : shelf ? 0.2 : 0.55) * paper)) ||
                     lane.Labels.Where((_, j) => i != j).Any(l => box.Intersects(l.Bounds))) return false;
                 if (!newLeader)
                 {
@@ -195,7 +195,15 @@ public sealed class PlanGridClearance(double paper)
                     lane.Lines.Count != 0 && box.Intersects(lane.Lines[0])) return false;
                 if (!layout.Free(box) || lane.Lines.Where((_, j) => j > 0 && j != oldLine).Any(box.Intersects))
                     return false;
-                if (newLeader && (!layout.LeaderFits(origin, text.Anchor) || CutsNeighbour(text.Anchor))) return false;
+                if (newLeader)
+                {
+                    // Revit attaches an oblique leader to the near end of
+                    // the shelf. Its diagonal does not reach the text centre.
+                    var bend = shelf ? lane.Point(at + Math.Sign(middle - at) * (label.Width / 2 - 0.5 * paper),
+                        cross) : text.Anchor;
+                    if (!layout.LeaderFits(origin, bend) || CutsNeighbour(bend) ||
+                        shelf && !layout.LeaderFits(bend, text.Anchor)) return false;
+                }
                 if (oldLine > 0) lane.Lines.RemoveAt(oldLine);
                 if (newLeader) lane.AddLine(origin, text.Anchor);
                 lane.Labels[i] = text;
@@ -203,6 +211,15 @@ public sealed class PlanGridClearance(double paper)
             }
 
             bool moved = false;
+            // A short return beside an inline opening width can lose the
+            // next opening's only lane if its shelf flips across the row.
+            // Try a small outward step before moving it to the other side.
+            if (!exterior && !corridor && leader && oldLine > 0 && lane.Labels.Count == 2 &&
+                Math.Abs(Across(lane.Labels[1 - i].Anchor) - lane.Axis) < 0.01 * paper &&
+                end - start < label.Width && Math.Abs(position - middle) > label.Width / 2 &&
+                HitsGrid(label.Bounds.Expand(0.3 * paper)) && !HitsGrid(Ink(label.Bounds)) &&
+                Place(position, across + Math.Sign(across - lane.Axis) * 0.25 * paper, shelf: true))
+                continue;
             if (leader && end - start >= label.Width + 0.4 * paper &&
                 Math.Abs(middle - position) < label.Width)
             {

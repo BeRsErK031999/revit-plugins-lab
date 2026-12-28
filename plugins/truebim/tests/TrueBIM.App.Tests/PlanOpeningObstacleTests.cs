@@ -35,6 +35,47 @@ public sealed class PlanOpeningObstacleTests
         Assert.False(map.Touch(result[0], result[1]));
     }
 
+    [Theory]
+    [InlineData(0.5)]
+    [InlineData(1.2)]
+    public void CoveredPartitionLetsWideShelfClearDimensionWithoutMovingNeighbour(double paper)
+    {
+        PlanPoint P(double x, double y) => new(x * paper, y * paper);
+        PlanBox Box(double x, double y, double u, double v) => PlanBox.Span(P(x, y), P(u, v));
+        var layout = new PlanLayout(paper);
+        var wall = Box(-20, 5, 23, 6);
+        layout.Obstacle(wall);
+        layout.Boundary(P(-20.5, 5), P(22.5, 5));
+        layout.Boundary(P(-1, 6), P(23, 6));
+        var map = layout.OpeningObstacles([], []);
+        map.Grid(Box(-0.07, -50, 0.07, 50));
+        map.Block(Box(20.8, -50, 50, 50));
+        map.Block(Box(-50, -50, 0, 50));
+        map.Block(Box(0, -50, 21, -6.5));
+        map.Block(Box(0, 17.8, 21, 50));
+        var dimension = Box(4.79, 0.45, 10.79, 3.35);
+        map.Block(dimension);
+        map.Stroke(P(-5, 0), P(21, 0));
+        map.Wall(Box(0, 8, 20.8, 18));
+        map.Wall(Box(2.83, -30, 3.83, 15.5));
+        map.Wall(Box(0, -2.25, 20, -1.25));
+        map.CoveredWall(wall);
+        var upper = new OpeningNote(Box(12.54, 16.16, 13.87, 17.5),
+            new(P(13.20, 16.83), P(0.46, -5.66), P(6.46, -5.66)), "25", 7.5 * paper);
+        var lower = new OpeningNote(Box(17.16, 10.62, 18.83, 12.29),
+            new(P(18, 11.46), P(16.25, 0.21), P(12.75, 0.21)), "28", 7.5 * paper);
+        Assert.False(map.Clear(map.Original(upper)));
+
+        var result = map.Solve([lower, upper]);
+
+        Assert.Equal(lower.Original, result[0].Route);
+        Assert.True(result[1].Shelf.Bottom > dimension.Top, result[1].ToString());
+        Assert.True(result[1].Shelf.Left > 0.07 * paper);
+        Assert.True(result[1].Label.Intersects(wall));
+        Assert.False(map.Touch(result[0], result[1]));
+        Assert.All(result, c => Assert.True(map.Clear(c)));
+    }
+
     [Fact]
     public void WideBarCannotExtendOverTheNextNumberBehindItsElbow()
     {
