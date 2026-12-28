@@ -225,7 +225,7 @@ public sealed partial class PlanLayout
         }
 
         internal List<Choice> Options(OpeningNote note, bool fine = false, bool allowCrossing = false,
-            bool wideEnds = false)
+            bool wideEnds = false, IReadOnlyList<PlanBox>? avoid = null, bool keepNear = false)
         {
             var hole = note.Hole;
             var centre = new PlanPoint((hole.Left + hole.Right) / 2, (hole.Bottom + hole.Top) / 2);
@@ -246,8 +246,10 @@ public sealed partial class PlanLayout
             ends = ends.Distinct().Where(p => space.Free(p, p)).ToList();
             if (fine)
             {
+                // Include corners when the centre line would hit a neighbouring opening.
+                double[] offsets = avoid == null ? [-0.38, 0, 0.38] : [-0.38, 0, 0.38, -0.49, 0.49];
                 foreach (var sx in new[] { -0.49, 0.49 })
-                    foreach (var sy in new[] { -0.38, 0, 0.38 })
+                    foreach (var sy in offsets)
                     {
                         var p = centre.Shift(sx * (hole.Right - hole.Left), sy * (hole.Top - hole.Bottom));
                         if (space.Free(p, p)) ends.Add(p);
@@ -268,6 +270,8 @@ public sealed partial class PlanLayout
             var seen = new Dictionary<(int X, int Y, int Side, int Turn), Choice>();
             var rays = new Dictionary<PlanPoint, List<PlanPoint>>();
             double[] lengths = fine ? [3.5, 2.85, 4.5, 6, 8, 10, 13, 16, 20] : [3.5, 2.85, 5, 7];
+            // A wide family bar can extend behind a shorter Revit elbow.
+            if (wideEnds && avoid != null && note.Half > 5 * paper) lengths = [2.1, .. lengths];
             bool Available(PlanBox box)
             {
                 if (!walls.Free(box) || !space.Free(box)) return false;
@@ -276,6 +280,7 @@ public sealed partial class PlanLayout
             }
             void TryHead(PlanPoint h)
             {
+                if (keepNear && Distance(prior.Head, h) * paper > note.Half) return;
                 var label = text.Shift(h.X, h.Y);
                 if (!Available(label with { Top = label.Top + 0.09 * paper })) return;
                 var margin = label.Expand(0.31 * paper);
@@ -304,7 +309,8 @@ public sealed partial class PlanLayout
                         {
                             rays[b] = options = [];
                             foreach (var e in ends)
-                                if (strokes.Free(e, b) && !NearGrid(e, b)) options.Add(e);
+                                if (strokes.Free(e, b) && !NearGrid(e, b) &&
+                                    (avoid == null || !avoid.Any(h => Crosses(e, b, h)))) options.Add(e);
                         }
                         foreach (var a in options)
                         {
@@ -587,6 +593,7 @@ public sealed partial class PlanLayout
             }
             TryGridGaps(marks, current);
             SeparateStackedNumbers(marks, current);
+            WidenNumberGaps(marks, current);
             return current;
         }
 
@@ -621,6 +628,18 @@ public sealed partial class PlanLayout
             }
         }
 
+        private OpeningMap GridGapMap()
+        {
+            if (dashed != null) return dashed;
+            dashed = new OpeningMap(paper);
+            dashed.grids.AddRange(grids.Where(g => !patterned.Contains(g)));
+            dashed.blocks.AddRange(blocks.Where(b => !patterned.Contains(b)));
+            dashed.blocks.AddRange(strokes.Select(b => b.Expand(0.16 * paper)));
+            dashed.solid.AddRange(solid);
+            dashed.edges.AddRange(edges);
+            return dashed;
+        }
+
         // Try the gaps only after the searches on the same side of each
         // grid have failed. A shelf in a crowded bay may need one neighbour
         // to turn as well. Keep both changes only when both routes fit.
@@ -633,15 +652,7 @@ public sealed partial class PlanLayout
                 var route = old.Route;
                 if (old.Vertical || !patterned.Any(g => g.Intersects(old.Shelf) ||
                     Crosses(route.End, route.Bend, g.Expand(0.04 * paper)))) continue;
-                if (dashed == null)
-                {
-                    dashed = new OpeningMap(paper);
-                    dashed.grids.AddRange(grids.Where(g => !patterned.Contains(g)));
-                    dashed.blocks.AddRange(blocks.Where(b => !patterned.Contains(b)));
-                    dashed.blocks.AddRange(strokes.Select(b => b.Expand(0.16 * paper)));
-                    dashed.solid.AddRange(solid);
-                    dashed.edges.AddRange(edges);
-                }
+                var field = GridGapMap();
                 var mark = marks[i] with { Original = route };
                 var alternatives = new Dictionary<int, List<Choice>>();
                 bool Valid(Choice c) => !grids.Any(c.Label.Intersects) && !AtCut(c) &&
@@ -661,9 +672,9 @@ public sealed partial class PlanLayout
                     variants.Add(c);
                     return false;
                 }
-                var best = dashed.Clear(old) && Fits(old) ? old :
-                    dashed.Options(mark).Concat(dashed.VerticalOptions(mark)).FirstOrDefault(Fits);
-                if (best == default) best = dashed.Options(mark, true, wideEnds: true).FirstOrDefault(Fits);
+                var best = field.Clear(old) && Fits(old) ? old :
+                    field.Options(mark).Concat(field.VerticalOptions(mark)).FirstOrDefault(Fits);
+                if (best == default) best = field.Options(mark, true, wideEnds: true).FirstOrDefault(Fits);
                 if (best != default)
                 {
                     current[i] = best with { ThroughGap = true };
@@ -674,7 +685,7 @@ public sealed partial class PlanLayout
                     int j = pair.Key;
                     var other = marks[j] with { Original = current[j].Route };
                     var fixedTags = current.Where((_, k) => k != i && k != j).ToList();
-                    var options = dashed.Options(other, true, wideEnds: true)
+                    var options = field.Options(other, true, wideEnds: true)
                         .Where(c => Valid(c) && !fixedTags.Any(t => Touch(c, t, 0.21 * paper))).ToList();
                     foreach (var choice in pair.Value.OrderBy(c => c.Cost).Take(120))
                     {
@@ -785,7 +796,7 @@ public sealed partial class PlanLayout
             }
         }
 
-        private IEnumerable<Choice> VerticalOptions(OpeningNote mark)
+        private IEnumerable<Choice> VerticalOptions(OpeningNote mark, IReadOnlyList<PlanBox>? avoid = null, bool keepNear = false)
         {
             static PlanPoint Turn(PlanPoint p) => new(p.Y, -p.X);
             static PlanPoint Back(PlanPoint p) => new(-p.Y, p.X);
@@ -800,8 +811,9 @@ public sealed partial class PlanLayout
                 if (Crosses(e.From, e.To, area)) rotated.Edge(Turn(e.From), Turn(e.To));
             var r = mark.Original;
             var note = mark with { Hole = Rotate(mark.Hole), Original = new(Turn(r.End), Turn(r.Bend), Turn(r.Head)) };
+            var cuts = avoid?.Select(Rotate).ToList();
             foreach (var fine in new[] { false, true })
-            foreach (var c in rotated.Options(note, fine))
+            foreach (var c in rotated.Options(note, fine, avoid: cuts, keepNear: keepNear))
             {
                 var a = c.Route;
                 yield return new Choice(new(Back(a.End), Back(a.Bend), Back(a.Head)),

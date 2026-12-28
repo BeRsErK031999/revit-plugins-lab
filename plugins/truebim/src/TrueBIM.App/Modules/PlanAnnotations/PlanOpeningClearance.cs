@@ -22,15 +22,15 @@ public sealed partial class PlanLayout
         }
 
         private bool Room(OpeningLeader r, PlanPoint far,
-            List<(PlanPoint A, PlanPoint B, double Extra)> near, double gap)
+            List<(PlanPoint A, PlanPoint B, double Extra)> near, double gap, PlanPoint? start = null)
         {
             foreach (var edge in near)
                 if (Close(r.End, r.Bend, edge.A, edge.B, gap + edge.Extra) ||
-                    Close(r.Bend, far, edge.A, edge.B, gap + edge.Extra)) return false;
+                    Close(start ?? r.Bend, far, edge.A, edge.B, gap + edge.Extra)) return false;
             foreach (var g in grids)
             {
                 var padded = g.Expand(gap - 0.07 * paper);
-                if (Crosses(r.End, r.Bend, padded) || Crosses(r.Bend, far, padded)) return false;
+                if (Crosses(r.End, r.Bend, padded) || Crosses(start ?? r.Bend, far, padded)) return false;
             }
             return true;
         }
@@ -125,6 +125,146 @@ public sealed partial class PlanLayout
             // collision-free placement intact and try the pair together.
             for (int i = 0; i < current.Length; i++) Move(i, 0.225, false);
             for (int i = 0; i < current.Length; i++) Move(i, 0.205, true);
+        }
+
+        // The text box includes a margin above and below the ink. The
+        // standard shelf digits occupy 0.50 to 3.04 mm above the bar.
+        // Measure the diagonal against the four finite edges as well:
+        // inflating a corner alone can flag a clear oblique leader.
+        private bool NearNumber(Choice from, Choice to, double gap)
+        {
+            var box = to.Label;
+            box = to.Vertical
+                ? box with { Left = box.Left + 0.05 * paper, Right = box.Right - 0.025 * paper }
+                : box with { Bottom = box.Bottom + 0.025 * paper, Top = box.Top - 0.05 * paper };
+            if (from.Shelf.Expand(gap - 0.046 * paper).Intersects(box)) return true;
+            var a = from.Route.End;
+            var b = from.Route.Bend;
+            if (!Crosses(a, b, box.Expand(gap))) return false;
+            var tl = new PlanPoint(box.Left, box.Top);
+            var tr = new PlanPoint(box.Right, box.Top);
+            var bl = new PlanPoint(box.Left, box.Bottom);
+            var br = new PlanPoint(box.Right, box.Bottom);
+            return Crosses(a, b, box) || Close(a, b, tl, tr, gap) || Close(a, b, bl, br, gap) ||
+                Close(a, b, tl, bl, gap) || Close(a, b, tr, br, gap);
+        }
+
+        private void WidenNumberGaps(IReadOnlyList<OpeningNote> marks, Choice[] current)
+        {
+            // 0.30 mm of white space plus half the line weight. Allow a
+            // further 0.05 mm for rounding when placing a replacement.
+            var limit = 0.35 * paper;
+            var target = 0.4 * paper;
+            var lineGap = 0.205 * paper;
+            bool Clash(Choice a, Choice b) => Touch(a, b, lineGap) || a.Label.Expand(0.31 * paper).Intersects(b.Label) ||
+                NearNumber(a, b, target) || NearNumber(b, a, target);
+
+            for (int i = 0; i < current.Length; i++)
+            for (int j = 0; j < current.Length; j++)
+            {
+                if (i == j || !NearNumber(current[i], current[j], limit)) continue;
+                var fixedTags = current.Where((_, k) => k != i && k != j).ToList();
+
+                // Keep both the full bar (including overhang beyond the elbow)
+                // and the diagonal away from the surrounding annotation.
+                bool Fits(Choice c, OpeningMap field)
+                {
+                    if (marks.Any(m => c.Shelf.Intersects(m.Hole.Expand(0.18 * paper))) ||
+                        fixedTags.Any(t => Clash(c, t)) || AtCut(c) ||
+                        Crosses(c.Route.End, c.Route.Bend, c.Label.Expand(0.18 * paper)) ||
+                        field != this && grids.Any(c.Label.Intersects)) return false;
+                    var shelf = c.Shelf.Expand(-0.046 * paper);
+                    return field.Room(c.Route, new(shelf.Right, shelf.Top), ink, lineGap, new(shelf.Left, shelf.Bottom));
+                }
+
+                var crosswise = current[i].Vertical || current[j].Vertical;
+                var stacked = current[i].Shelf.Bottom > current[j].Label.Top;
+                var order = Math.Sign(current[i].Route.Head.Y - current[j].Route.Head.Y);
+
+                // Slide along the shelf first. With one number directly
+                // above another, move whole shelves apart instead.
+                List<(Choice Choice, double Cost)> Trials(int k, OpeningMap field, bool local)
+                {
+                    var old = current[k];
+                    var mark = marks[k] with { Original = old.Route };
+                    double Distance(PlanPoint a, PlanPoint b) =>
+                        Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+                    double Move(Choice c) => Distance(c.Route.Head, old.Route.Head) +
+                        0.2 * Distance(c.Route.Bend, old.Route.Bend) + 0.15 * Distance(c.Route.End, old.Route.End) +
+                        (c.Vertical == old.Vertical ? 0 : 4 * paper);
+                    var cuts = marks.Where(m => !m.Hole.Intersects(mark.Hole))
+                        .Select(m => m.Hole.Expand(0.2 * paper)).ToList();
+                    var list = new List<(Choice Choice, double Cost)>();
+                    if (!local || !fixedTags.Any(t => Clash(old, t))) list.Add((old, 0));
+                    if (local)
+                    {
+                        var r = old.Route;
+                        var minRun = Label(mark).Right + 0.3 * paper;
+                        int[] directions = stacked ? [1] : [-1, 1];
+                        for (int n = 1; n <= 30; n++)
+                        foreach (int side in directions)
+                        {
+                            var step = n * 0.05 * paper;
+                            double dx = stacked ? 0 : side * step;
+                            double dy = stacked ? (k == i ? step : -step) : 0;
+                            var head = r.Head.Shift(dx, dy);
+                            var bend = r.Bend.Shift(0, dy);
+                            if (Math.Sign(r.Head.X - r.Bend.X) * (head.X - bend.X) < minRun) continue;
+                            var c = Original(mark with { Original = new(r.End, bend, head) });
+                            if (!Clear(c) || cuts.Any(h => Crosses(r.End, bend, h)) || !Fits(c, field)) continue;
+                            list.Add((c, Move(c)));
+                        }
+                        return list.OrderBy(t => t.Cost).ToList();
+                    }
+                    // Preserve compact rows. Allow a new orientation and a
+                    // wider search for long bars and for a gap in an axis.
+                    bool keepNear = field == this && mark.Half <= 5 * paper;
+                    IEnumerable<Choice> options = [];
+                    if (!keepNear || !old.Vertical)
+                        options = field.Options(mark, true, wideEnds: true, avoid: cuts, keepNear: keepNear);
+                    if (!keepNear || old.Vertical)
+                        options = options.Concat(field.VerticalOptions(mark, cuts, keepNear));
+                    foreach (var c in options)
+                    {
+                        if (!Fits(c, field)) continue;
+                        var cost = Move(c);
+                        if (blocks.Any(c.Shelf.Expand(0.18 * paper).Intersects)) cost += 0.5 * paper;
+                        if (mark.Half > 5 * paper && solid.Any(c.Shelf.Intersects)) cost += 0.5 * paper;
+                        list.Add((c with { ThroughGap = field != this }, cost));
+                    }
+                    return list.OrderBy(t => t.Cost).ToList();
+                }
+
+                // Include both unchanged positions at zero cost. Stop each
+                // sorted run as soon as it cannot improve the best pair.
+                bool TryPair(OpeningMap field, bool local = false)
+                {
+                    var first = Trials(i, field, local);
+                    var second = Trials(j, field, local);
+                    double best = double.PositiveInfinity;
+                    int budget = 1_000_000;
+                    foreach (var a in first)
+                    {
+                        if (a.Cost >= best || budget <= 0) break;
+                        foreach (var b in second)
+                        {
+                            if (--budget < 0 || a.Cost + b.Cost >= best) break;
+                            // Do not reverse overlapping parallel shelves.
+                            if (order != 0 && !crosswise && !a.Choice.Vertical && !b.Choice.Vertical &&
+                                a.Choice.Shelf.Left < b.Choice.Shelf.Right && b.Choice.Shelf.Left < a.Choice.Shelf.Right &&
+                                order * (a.Choice.Route.Head.Y - b.Choice.Route.Head.Y) < lineGap) continue;
+                            if (Clash(a.Choice, b.Choice) || !Clear(a.Choice) || !Clear(b.Choice)) continue;
+                            current[i] = a.Choice;
+                            current[j] = b.Choice;
+                            best = a.Cost + b.Cost;
+                            break;
+                        }
+                    }
+                    return best < double.PositiveInfinity;
+                }
+                if (!crosswise && TryPair(this, true)) continue;
+                if (!TryPair(this) && patterned.Count != 0) TryPair(GridGapMap());
+            }
         }
     }
 }

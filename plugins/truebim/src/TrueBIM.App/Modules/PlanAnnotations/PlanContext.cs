@@ -274,7 +274,14 @@ internal sealed class PlanContext
                     Dimensions.Any(d => d is not SpotDimension))
                 {
                     markedOpenings.Add(host);
-                    Layout.MarkedOpening(Shelf());
+                    // Reserve the entire label below. For a rotated shelf,
+                    // center the extra short-tie margin on the bar so the
+                    // height of the text is not charged a second time on
+                    // the side facing a parallel dimension.
+                    var shelf = Shelf();
+                    Layout.MarkedOpening(tag.TagOrientation == TagOrientation.Vertical
+                        ? shelf with { Left = head.X - 1.2 * Paper }
+                        : shelf);
                 }
             }
 #endif
