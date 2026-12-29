@@ -188,6 +188,14 @@ public static class TrueBimRibbon
             "Первый этап: безопасный каркас без изменения модели. Следующие этапы добавят выбор параметров, геометрический анализ отделки, группировку помещений и обновление спецификации."),
         new(
             ArPanelName,
+            "TrueBIM_Acoustics",
+            "Звукоизоляция",
+            $"{CommandNamespace}.{nameof(AcousticsCommand)}",
+            TrueBimIcon.Check,
+            "Проверка шума и вибрации между помещениями.",
+            "Найдите соседние помещения, проверьте ограждения и оборудование, сравните варианты защиты и сохраните расчёт."),
+        new(
+            ArPanelName,
             "TrueBIM_Tep",
             "Проверка\nТЭП",
             $"{CommandNamespace}.{nameof(TepCommand)}",
@@ -586,6 +594,7 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_SketchSplit", prefix: "АР"),
                 MenuItem("TrueBIM_PlanAnnotations", prefix: "АР"),
                 MenuItem("TrueBIM_Tep", prefix: "АР"),
+                MenuItem("TrueBIM_Acoustics", prefix: "АР"),
 #if REVIT2022_OR_GREATER
                 MenuItem("TrueBIM_LinkedOpenings", prefix: "АР"),
 #endif
