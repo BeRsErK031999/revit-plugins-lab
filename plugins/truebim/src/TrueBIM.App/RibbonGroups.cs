@@ -1,5 +1,3 @@
-using Microsoft.Win32;
-
 namespace TrueBIM.App;
 
 // Group membership is supplied by the path of a new command's review record.
@@ -8,23 +6,19 @@ public static class RibbonGroups
 {
     private const string Prefix = "TrueBIM.Groups.";
 
-    public static IEnumerable<TrueBimRibbonPanelDefinition> VisiblePanels()
-    {
-        string? selected = null;
-        try
-        {
-            selected = Registry.GetValue(@"HKEY_CURRENT_USER\Software\TrueBIM\Ribbon", "CommandGroups", null) as string;
-        }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or System.IO.IOException)
-        {
-            System.Diagnostics.Trace.TraceWarning("TrueBIM: {0}", ex.Message);
-        }
-        return Filter(TrueBimRibbon.Panels, typeof(RibbonGroups).Assembly.GetManifestResourceNames(), selected);
-    }
+    internal static IEnumerable<TrueBimRibbonPanelDefinition> VisiblePanels(SectionSelection selection) =>
+        Filter(TrueBimRibbon.Panels, typeof(RibbonGroups).Assembly.GetManifestResourceNames(),
+            SectionSelection.ReadValue("CommandGroups"), selection);
 
     public static IEnumerable<TrueBimRibbonPanelDefinition> Filter(
-        IEnumerable<TrueBimRibbonPanelDefinition> panels, IEnumerable<string> resources, string? selected)
+        IEnumerable<TrueBimRibbonPanelDefinition> panels, IEnumerable<string> resources, string? selected) =>
+        Filter(panels, resources, selected, SectionSelection.Parse(null));
+
+    internal static IEnumerable<TrueBimRibbonPanelDefinition> Filter(
+        IEnumerable<TrueBimRibbonPanelDefinition> panels, IEnumerable<string> resources, string? selected,
+        SectionSelection selection)
     {
+        var disciplines = TrueBimRibbon.CommandCatalog.ToDictionary(c => c.Name, c => c.PanelName);
         var enabled = new HashSet<string>((selected ?? "common").Split(','), StringComparer.Ordinal);
         var hidden = new HashSet<string>(StringComparer.Ordinal);
         foreach (var name in resources.Where(r => r.StartsWith(Prefix, StringComparison.Ordinal)))
@@ -38,12 +32,14 @@ public static class RibbonGroups
 
         foreach (var panel in panels)
         {
-            if (panel.Name == TrueBimRibbon.IszhPanelName && !enabled.Contains("common")) continue;
-            if (hidden.Count == 0) { yield return panel; continue; }
-
+            if (panel.Name == TrueBimRibbon.IszhPanelName && !selection.Includes(panel.Name)) continue;
             var buttons = new List<TrueBimRibbonButtonDefinition>();
             foreach (var button in panel.Buttons.Where(b => Show(b.CommandClassName)))
             {
+                if (button.Name == "TrueBIM_StructuresMenu" && !selection.Includes(TrueBimRibbon.KrPanelName)) continue;
+                // The two former ИОС commands predate command groups. Their visibility follows ИСЖ.
+                if (panel.Name == TrueBimRibbon.IszhPanelName && !enabled.Contains("common") &&
+                    button.Name.StartsWith("TrueBIM_Iszh", StringComparison.Ordinal)) continue;
                 if (!button.IsPulldown) { buttons.Add(button); continue; }
                 var items = new List<TrueBimRibbonPulldownItemDefinition>();
                 bool separator = false;
@@ -51,6 +47,7 @@ public static class RibbonGroups
                 {
                     separator |= item.BeginsGroup;
                     if (!Show(item.CommandClassName)) continue;
+                    if (button.Name == "TrueBIM_DisciplinesMenu" && !selection.Includes(disciplines[item.Name])) continue;
                     items.Add(item with { BeginsGroup = items.Count > 0 && separator });
                     separator = false;
                 }

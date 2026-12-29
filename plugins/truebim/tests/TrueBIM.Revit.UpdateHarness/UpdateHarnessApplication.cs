@@ -34,6 +34,20 @@ public sealed class UpdateHarnessApplication : IExternalApplication
                 .Single(item => item.Name == "TrueBIM_CheckForUpdates");
             if (!button.Enabled || app.ActiveUIDocument != null) throw new InvalidOperationException("Update button is unavailable without a model.");
             List<object> checks = new() { new { Case = "Native ribbon without document", Passed = true, button.ItemText } };
+            var bim = app.GetRibbonPanels("BIM").SelectMany(panel => panel.GetItems()).Select(item => item.Name).ToArray();
+            if (!bim.Contains("TrueBIM_ModelMenu") || !bim.Contains("TrueBIM_ParametersMenu") ||
+                !bim.Contains("TrueBIM_DocumentsMenu") || bim.Contains("TrueBIM_DisciplinesMenu"))
+                throw new InvalidOperationException("Common tools are not on the BIM tab.");
+            var panels = app.GetRibbonPanels("TrueBIM");
+            string[] names = panels.Select(p => p.Name).ToArray();
+            if (names.Contains("ИОС") || names.Any(name => name.StartsWith("ТГВ")))
+                throw new InvalidOperationException("Obsolete section is still registered.");
+            var iszh = panels.FirstOrDefault(p => p.Name == "ИСЖ");
+            if (iszh != null && iszh.GetItems().Count(i => i.Name is "TrueBIM_EngineeringParameters" or "TrueBIM_SystemDesignation") != 2)
+                throw new InvalidOperationException("Missing engineering commands.");
+            bool structures = AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name.StartsWith("TrueBIM.Structures."));
+            if (!names.Contains("КР") && structures) throw new InvalidOperationException("Disabled KR module was loaded.");
+            checks.Add(new { Case = "Registered panels and loaded assemblies", Passed = true, names, bim, structures });
             string shared = Path.Combine(root!, "share");
             Directory.CreateDirectory(shared);
             foreach (string mode in new[] { "current", "available", "offline", "malformed", "production" })
@@ -56,6 +70,19 @@ public sealed class UpdateHarnessApplication : IExternalApplication
                         while (!check.IsEnabled && DateTime.UtcNow < deadline) await Task.Delay(50);
                         if (!check.IsEnabled) throw new TimeoutException("Update window did not complete its check.");
                         if (update.IsEnabled != (mode == "available")) throw new InvalidOperationException("Wrong update availability: " + mode);
+                        var save = Find<Button>(window, "SaveSections");
+                        if (save.IsEnabled) throw new InvalidOperationException("Unexpected pending selection.");
+                        for (int i = 0; i < 4; i++)
+                        {
+                            var box = Find<CheckBox>(window, "Section" + i);
+                            if (!box.IsEnabled || box.IsChecked != names.Contains(new[] { "АР", "КР", "ИСЖ", "ЭОМ" }[i]))
+                                throw new InvalidOperationException("Section selection does not match the ribbon.");
+                        }
+                        var kr = Find<CheckBox>(window, "Section1");
+                        Toggle(kr);
+                        if (!save.IsEnabled) throw new InvalidOperationException("Cannot save sections without an update.");
+                        Toggle(kr);
+                        if (save.IsEnabled) throw new InvalidOperationException("Restoring the selection did not clear the change.");
                         window.UpdateLayout();
                         foreach (Button control in Descendants(window).OfType<Button>())
                         {
@@ -73,15 +100,22 @@ public sealed class UpdateHarnessApplication : IExternalApplication
                 if (failure != null) throw failure;
             }
             // Check the real Inno resource format (including its padded strings).
-            string realInstaller = Path.Combine(root!, "TrueBIM-Setup-0.2.51.exe");
+            string version = SharedFolderUpdateService.CurrentVersion.ToString(3);
+            string realInstaller = Path.Combine(root!, "TrueBIM-Setup-" + version + ".exe");
             string realHash;
             using (FileStream stream = File.OpenRead(realInstaller)) realHash = UpdatePackage.Hash(stream);
-            using (new UpdatePackage("0.2.51", Path.GetFileName(realInstaller), realHash).OpenVerifiedInstaller(realInstaller)) { }
+            using (new UpdatePackage(version, Path.GetFileName(realInstaller), realHash).OpenVerifiedInstaller(realInstaller)) { }
             checks.Add(new { Case = "Real Inno package metadata and SHA256", Passed = true });
             Write("native-ui.json", checks);
             File.WriteAllText(Path.Combine(root!, "done"), "Native update checks passed; close test via stop file.");
         }
         catch (Exception exception) { File.WriteAllText(Path.Combine(root!, "failed"), exception.ToString()); }
+    }
+
+    private static void Toggle(CheckBox box)
+    {
+        box.IsChecked = !box.IsChecked;
+        box.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
     }
 
     private void PrepareFeed(string folder, string mode)

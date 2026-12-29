@@ -1,5 +1,5 @@
 #define AppName "TrueBIM"
-#define AppVersion "0.2.137"
+#define AppVersion "0.2.140"
 #define Publisher "TrueBIM"
 
 #ifndef ExcludeRevit2019
@@ -151,7 +151,7 @@ Name: "project"; Description: "Проектные — для отдельных 
 
 [Registry]
 Root: HKCU; Subkey: "Software\TrueBIM\Ribbon"; ValueType: string; ValueName: "CommandGroups"; ValueData: "{code:SelectedCommandGroups}"; Flags: uninsdeletevalue; Check: not WizardSilent
-Root: HKCU; Subkey: "Software\TrueBIM\Ribbon"; ValueType: string; ValueName: "ActiveSection"; ValueData: "{code:SelectedSection}"; Flags: uninsdeletevalue; Check: not WizardSilent
+Root: HKCU; Subkey: "Software\TrueBIM\Ribbon"; ValueType: string; ValueName: "EnabledSections"; ValueData: "{code:SelectedSections}"; Flags: uninsdeletevalue; Check: not WizardSilent
 
 [Files]
 #ifndef ExcludeRevit2019
@@ -313,37 +313,32 @@ var
 procedure InitializeWizard;
 var
   Saved: String;
-  I: Integer;
 begin
-  SectionPage := CreateInputOptionPage(wpSelectTasks, 'Раздел на вкладке TrueBIM',
-    'Выберите начальный набор команд Revit.',
-    'Раздел можно сменить в списке на вкладке TrueBIM без перезапуска. Общие инструменты остаются на месте.',
-    True, False);
-  SectionPage.Add('Все разделы');
-  SectionPage.Add('АР');
-  SectionPage.Add('КР');
-  SectionPage.Add('ИОС');
-  SectionPage.Add('ИСЖ');
-  SectionPage.Add('ЭОМ');
-  SectionPage.Add('ТГВ');
-  SectionPage.SelectedValueIndex := 0;
-  if RegQueryStringValue(HKCU, 'Software\TrueBIM\Ribbon', 'ActiveSection', Saved) then
-    for I := 0 to SectionPage.CheckListBox.Items.Count - 1 do
-      if SectionPage.CheckListBox.Items[I] = Saved then SectionPage.SelectedValueIndex := I;
+  SectionPage := CreateInputOptionPage(wpSelectTasks, 'Мои разделы TrueBIM',
+    'Выберите разделы для всех версий Revit в вашем профиле.',
+    'Вкладка BIM с общими инструментами доступна всегда. Выбор можно изменить в Revit через TrueBIM → Помощь → Проверить обновления.',
+    False, False);
+  SectionPage.Add('АР — отделка, планы, отверстия, ТЭП и звукоизоляция');
+  SectionPage.Add('КР — армирование, перемычки, ВРС и выпуск КЖ');
+  SectionPage.Add('ИСЖ — трубы, листы, обозначения систем и параметры ИОС');
+  SectionPage.Add('ЭОМ — потери напряжения и обновление схем');
+  { Same format as SectionSelection. ActiveSection is only a shortcut, never an exclusion. }
+  if not RegQueryStringValue(HKCU, 'Software\TrueBIM\Ribbon', 'EnabledSections', Saved) then
+    Saved := 'BIM,АР,КР,ИСЖ,ЭОМ';
+  Saved := ',' + Saved + ',';
+  SectionPage.Values[0] := Pos(',АР,', Saved) > 0;
+  SectionPage.Values[1] := Pos(',КР,', Saved) > 0;
+  SectionPage.Values[2] := (Pos(',ИСЖ,', Saved) > 0) or (Pos(',ИОС,', Saved) > 0);
+  SectionPage.Values[3] := Pos(',ЭОМ,', Saved) > 0;
 end;
 
-procedure CurPageChanged(CurPageID: Integer);
+function SelectedSections(Param: String): String;
 begin
-  if CurPageID <> SectionPage.ID then exit;
-  SectionPage.CheckListBox.ItemEnabled[4] := WizardIsTaskSelected('common');
-  SectionPage.CheckListBox.ItemEnabled[6] := WizardIsTaskSelected('common') and WizardIsComponentSelected('revit2021');
-  if not SectionPage.CheckListBox.ItemEnabled[SectionPage.SelectedValueIndex] then SectionPage.SelectedValueIndex := 0;
-  SectionPage.SubCaptionLabel.Caption := 'ИСЖ — девять команд оформления и выпуска. Для ИСЖ и ТГВ включите «Общие» на предыдущем шаге. ТГВ доступен в Revit 2021.';
-end;
-
-function SelectedSection(Param: String): String;
-begin
-  Result := SectionPage.CheckListBox.Items[SectionPage.SelectedValueIndex];
+  Result := 'BIM';
+  if SectionPage.Values[0] then Result := Result + ',АР';
+  if SectionPage.Values[1] then Result := Result + ',КР';
+  if SectionPage.Values[2] then Result := Result + ',ИСЖ';
+  if SectionPage.Values[3] then Result := Result + ',ЭОМ';
 end;
 
 function SelectedCommandGroups(Param: String): String;
