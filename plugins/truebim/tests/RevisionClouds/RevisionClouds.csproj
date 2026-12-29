@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <UseWPF>true</UseWPF>
+    <OutputType>Exe</OutputType>
+    <ModuleDir>../../src/TrueBIM.App/Modules/RevisionClouds</ModuleDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(ModuleDir)/*.cs" Exclude="$(ModuleDir)/RevisionCloudsService.cs;$(ModuleDir)/RevitSignatures.cs;$(ModuleDir)/RemoveFromRevit.cs" />
+    <EmbeddedResource Include="$(ModuleDir)/Preview.xaml" LogicalName="CloudMarks.Preview.xaml" />
+    <EmbeddedResource Include="$(ModuleDir)/output/pdf/Пометочные облака.pdf" LogicalName="CloudMarks.Guide.pdf" />
+  </ItemGroup>
+</Project>

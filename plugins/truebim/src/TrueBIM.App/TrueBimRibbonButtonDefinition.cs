@@ -122,6 +122,14 @@ public static class TrueBimRibbon
             "Выберите PDF или DWG, проверьте предпросмотр и укажите спецификацию. TrueBIM заменит её редактируемую табличную секцию, сохранив сетку, размеры и текст исходника."),
         new(
             BimDocumentationPanelName,
+            "TrueBIM_RevisionClouds",
+            "Пометочные облака",
+            $"{CommandNamespace}.{nameof(RevisionCloudsCommand)}",
+            TrueBimIcon.SheetNumbering,
+            "Нумерует облака на выбранных листах, заполняет количество участков, статусы и историю.",
+            "Проверьте строки перед записью. Если на листе больше четырёх изменений, количество и статусы на нём сохранятся. Удаление облаков и ручных отметок требует отдельного подтверждения."),
+        new(
+            BimDocumentationPanelName,
             "TrueBIM_ScheduleRegister",
             "Ведомость\nспецификаций",
             $"{CommandNamespace}.{nameof(ScheduleRegisterCommand)}",
@@ -569,12 +577,13 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_CreateWorksets", beginsGroup: true)
             ]),
             Menu("TrueBIM_DocumentsMenu", "Документы", TrueBimIcon.SheetNumbering,
-                "Листы, печать, импорт таблиц и ведомость спецификаций.",
+                "Листы, печать, импорт таблиц, ведомость спецификаций и пометочные облака.",
             [
                 MenuItem("TrueBIM_SheetNumbering"),
                 MenuItem("TrueBIM_Print"),
                 MenuItem("TrueBIM_ScheduleImport", beginsGroup: true),
-                MenuItem("TrueBIM_ScheduleRegister")
+                MenuItem("TrueBIM_ScheduleRegister"),
+                MenuItem("TrueBIM_RevisionClouds")
             ]),
             Menu("TrueBIM_DisciplinesMenu", "Разделы", TrueBimIcon.Worksets,
                 "Инструменты разделов АР, КР, ИОС и ЭОМ.",
