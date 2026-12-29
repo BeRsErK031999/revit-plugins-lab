@@ -99,4 +99,43 @@ public sealed class PlanRowInkTests
         Assert.False(width.ClearOf(tie));
         Assert.True(width.Shift(false, -300).ClearOf(tie.Shift(false, 300, 815)));
     }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(100)]
+    [InlineData(120)]
+    public void RecenteredNumberClearsAnOverhangButStillBlocksItsNewLocation(double paper)
+    {
+        var before = new Ink(paper);
+        var after = new Ink(paper);
+        before.Line(new(-5 * paper, 0), new(10 * paper, 0));
+        after.Line(new(-paper, 0), new(10 * paper, 0));
+        before.Label(new(-3 * paper, 0), 6 * paper, 2.5 * paper, true);
+        after.Label(new(5 * paper, 0), 6 * paper, 2.5 * paper, true);
+        var width = new Ink(paper);
+        width.Line(new(-3 * paper, -0.8 * paper), new(-2.25 * paper, -0.05 * paper));
+        var leader = new Ink(paper);
+        leader.Line(new(4 * paper, paper), new(6 * paper, paper), false);
+
+        Assert.True(before.AtTick(width));
+        Assert.True(after.ClearOf(width));
+        Assert.False(after.ChangesFrom(before).ClearOf(leader));
+        Assert.True(before.ClearOf(leader));
+    }
+
+    [Fact]
+    public void OnlyUnchangedWitnessesAreExcludedFromTheRecenterCheck()
+    {
+        var before = new Ink(100);
+        before.Line(new(0, -900), new(0, 0));
+        var after = new Ink(100);
+        after.Line(new(0, 0), new(0, -900));
+        after.Line(new(200, 0), new(200, -900));
+        var tick = new Ink(100);
+        tick.Line(new(-75, -775), new(0, -700));
+
+        Assert.False(after.ClearOf(tick));
+        Assert.True(after.ChangesFrom(before).ClearOf(tick));
+        Assert.False(after.ChangesFrom(before).ClearOf(tick.Shift(false, 200)));
+    }
 }

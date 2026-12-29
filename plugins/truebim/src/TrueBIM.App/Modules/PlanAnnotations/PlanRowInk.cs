@@ -79,6 +79,24 @@ public sealed partial class PlanLayout
                 !layout.boundaries.Any(s => Crosses(s.From, s.To, box));
         });
 
+        // With the axis fixed, keep checking the entire new label and
+        // any redrawn strokes. Unchanged witnesses may already cross rows.
+        public RowInk ChangesFrom(RowInk original)
+        {
+            var result = new RowInk(paper);
+            foreach (var s in lines)
+                if (!original.lines.Contains(s) && !original.lines.Contains(new(s.B, s.A, s.Tick)))
+                    result.Line(s.A, s.B, s.Tick);
+            for (int i = 0; i < labels.Count; i++)
+            {
+                if (original.labels.Contains(labels[i])) continue;
+                result.labels.Add(labels[i]);
+                result.anchors.Add(anchors[i]);
+                result.Include(labels[i]);
+            }
+            return result;
+        }
+
         public RowInk Shift(bool horizontal, double distance, double? shelf = null, double shelfShift = 0)
         {
             var result = new RowInk(paper);

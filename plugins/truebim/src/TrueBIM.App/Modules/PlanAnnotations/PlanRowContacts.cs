@@ -40,7 +40,8 @@ internal sealed partial class PlanDimensions
         return result;
     }
 
-    private sealed record Shift(Drawn Row, double Amount, double? Shelf = null, double ShelfShift = 0)
+    private sealed record Shift(Drawn Row, double Amount, double? Shelf = null, double ShelfShift = 0,
+        DimensionSegment? Center = null)
     {
         internal ElementId Id => Row.Dim.Id;
     }
@@ -61,12 +62,22 @@ internal sealed partial class PlanDimensions
             var target = lane.Point(Along(point, horizontal), axis + delta);
             lane.Labels.Add(new(target, 0, 0, horizontal));
         }
-        if (dim.NumberOfSegments == 0) Number(dim.TextPosition);
-        else foreach (var segment in dim.Segments.Cast<DimensionSegment>()
-                          .OrderBy(s => Along(plan.Project(s.Origin), horizontal)))
-            Number(segment.TextPosition);
-        PlanDimensionLayout.Position(plan, dim, row.Stations.Select(s => s.Value).ToList(),
-            horizontal, row.Axis, lane);
+        if (shift.Center is { } segmentToCenter)
+        {
+            segmentToCenter.TextPosition = segmentToCenter.Origin;
+            Doc.Regenerate();
+            if (segmentToCenter.TextPosition.DistanceTo(segmentToCenter.Origin) > 0.01 * plan.Paper)
+                throw new InvalidOperationException("Revit изменил положение числа в центре размера.");
+        }
+        else
+        {
+            if (dim.NumberOfSegments == 0) Number(dim.TextPosition);
+            else foreach (var segment in dim.Segments.Cast<DimensionSegment>()
+                              .OrderBy(s => Along(plan.Project(s.Origin), horizontal)))
+                Number(segment.TextPosition);
+            PlanDimensionLayout.Position(plan, dim, row.Stations.Select(s => s.Value).ToList(),
+                horizontal, row.Axis, lane);
+        }
         if (Key(dim.References.Cast<Reference>()) != before)
             throw new InvalidOperationException($"При сдвиге не подтверждены грани размера · ID {dim.Id}.");
     }
@@ -99,7 +110,7 @@ internal sealed partial class PlanDimensions
         return axis => tests.All(test => test(axis));
     }
 
-    private void SeparateRows(PlanDimensions first, PlanContext owner)
+    private void SeparateRows(IEnumerable<Drawn> first, PlanContext owner)
     {
         // Only a width recovered during this invocation can start a move.
         // Old rows, grid strings and previously placed tags remain obstacles.
@@ -112,7 +123,7 @@ internal sealed partial class PlanDimensions
         {
             var paper = plan.Paper;
             var scene = Printed();
-            var candidates = drawn.Concat(first.drawn).Where(r => r.Dim.IsValidObject &&
+            var candidates = drawn.Concat(first).Where(r => r.Dim.IsValidObject &&
                 scene.TryGetValue(r.Dim.Id, out var item) && item.HasNumbers(r.Stations.Count - 1))
                 .ToDictionary(r => r.Dim.Id);
 
@@ -125,6 +136,9 @@ internal sealed partial class PlanDimensions
                 Ink? previous = null;
                 foreach (var m in moves)
                 {
+                    // Centering removes the old line extension. Only Revit
+                    // can supply the shortened line and its new text bounds.
+                    if (m.Center != null) continue;
                     var proposed = scene[m.Id].Shift(m.Row.Horizontal, m.Amount, m.Shelf, m.ShelfShift);
                     if ((m.ShelfShift != 0 || !m.Shelf.HasValue) && !proposed.FitsModel(plan.Layout)) return false;
                     if (previous != null && !previous.ClearOf(proposed)) return false;
@@ -137,10 +151,16 @@ internal sealed partial class PlanDimensions
                 if (sub.Start() != TransactionStatus.Started) return false;
                 foreach (var m in moves) ApplyShift(m);
                 var actual = Printed();
+                bool Accept(Shift m, Ink test)
+                {
+                    var change = m.Center == null ? test : test.ChangesFrom(scene[m.Id]);
+                    return (m.Center == null || change.FitsModel(plan.Layout)) &&
+                        actual.All(p => p.Key == m.Id || change.ClearOf(p.Value, 0.04, scene[m.Id]));
+                }
                 foreach (var m in moves)
                 {
                     if (!actual.TryGetValue(m.Id, out var test) || !test.HasNumbers(m.Row.Stations.Count - 1) ||
-                        actual.Any(p => p.Key != m.Id && !test.ClearOf(p.Value, 0.04, scene[m.Id])))
+                        !Accept(m, test))
                     {
                         sub.RollBack();
                         return false;
@@ -198,14 +218,47 @@ internal sealed partial class PlanDimensions
                 return false;
             }
 
+            bool CenterAndSlide(Drawn row, Drawn other)
+            {
+                if (row.Horizontal == other.Horizontal || other.Stations.Count != 3) return false;
+                var valid = SectionTest(row);
+                if (valid == null) return false;
+                var shelf = Across(plan.Project(row.Dim.TextPosition), row.Horizontal);
+                var side = Math.Sign(row.Axis - shelf);
+                if (Math.Abs(shelf - row.Axis) < 4 * paper) return false;
+                foreach (DimensionSegment segment in other.Dim.Segments)
+                {
+                    var text = plan.Project(segment.TextPosition);
+                    var center = plan.Project(segment.Origin);
+                    var length = Math.Abs(segment.Value ?? 0);
+                    if (length < 8 * paper || Math.Abs(Across(text, other.Horizontal) - other.Axis) > 0.01 * paper ||
+                        Math.Abs(Along(text, other.Horizontal) - Along(center, other.Horizontal)) < length / 2)
+                        continue;
+                    // Reclaim the overhang of an inline label. Move the
+                    // short perpendicular row and its leader clear of it.
+                    for (int i = 1; i <= 4; i++)
+                    {
+                        var offset = side * i * 0.5 * paper;
+                        if (!valid(row.Axis + offset)) continue;
+                        var target = row.Axis + offset + side * PlanDimensionLayout.ShelfOffset(plan, row.Dim);
+                        if (TryMove(new(row, offset, shelf, target - shelf), new(other, 0, Center: segment)))
+                            return true;
+                    }
+                }
+                return false;
+            }
+
             bool Outside(Drawn row)
             {
                 if (row.Stations.Count != 2 || row.Stations[0].Reference.ElementId != row.Stations[1].Reference.ElementId ||
                     SectionTest(row)?.Invoke(row.Axis) != true) return false;
                 var run = runs.FirstOrDefault(r => r.Wall.Id == row.Stations[0].Reference.ElementId);
-                if (run == null || run.Max - run.Min > 2 * paper) return false;
+                if (run == null || run.Max - run.Min > 3 * paper) return false;
                 var side = Math.Sign(Across(plan.Project(row.Dim.TextPosition), row.Horizontal) - row.Axis);
-                for (int i = 13; i <= 18; i++)
+                // Keep the outside row beyond the wall end. Allow one
+                // more paper millimetre for a three-millimetre return.
+                var last = run.Max - run.Min > 2 * paper ? 22 : 18;
+                for (int i = 13; i <= last; i++)
                     if (side != 0 && TryMove(new Shift(row, side * i * 0.25 * paper))) return true;
                 return false;
             }
@@ -222,7 +275,7 @@ internal sealed partial class PlanDimensions
                         Reroute(next, hole, ref scene)) break;
                     if (Slide(r)) break;
                     if (!fixedRows.Contains(next) && candidates.TryGetValue(next, out var other) &&
-                        (Swap(r, other) || Slide(other))) break;
+                        (Swap(r, other) || Slide(other) || CenterAndSlide(r, other))) break;
                     if (Outside(r)) break;
                 }
             }
@@ -245,8 +298,10 @@ internal sealed partial class PlanDimensions
             tag.GetTaggedReferences().Count != 1) return false;
         var reference = tag.GetTaggedReferences().Single();
         if (!tag.HasLeaderElbow(reference)) return false;
-        var head = plan.Project(tag.TagHeadPosition);
-        var elbow = plan.Project(tag.GetLeaderElbow(reference));
+        var originalHead = tag.TagHeadPosition;
+        var originalBend = tag.GetLeaderElbow(reference);
+        var head = plan.Project(originalHead);
+        var elbow = plan.Project(originalBend);
         var side = Math.Sign(elbow.X - head.X);
         var paper = plan.Paper;
         var endZ = tag.GetLeaderEnd(reference).Z;
@@ -262,14 +317,30 @@ internal sealed partial class PlanDimensions
                 if (scene.Any(p => p.Key != id && !test.ClearOf(p.Value, 0.18))) continue;
                 using var sub = new SubTransaction(Doc);
                 if (sub.Start() != TransactionStatus.Started) return false;
-                tag.SetLeaderEnd(reference, plan.Point(end, endZ));
-                tag.SetLeaderElbow(reference, plan.Point(bend, tag.TagHeadPosition.Z));
+                var tip = plan.Point(end, endZ);
+                var joint = plan.Point(bend, originalBend.Z);
+                const double epsilon = 0.001 / 304.8;
+                bool InPlace() => tag.TagHeadPosition.DistanceTo(originalHead) < epsilon &&
+                    tag.HasLeaderElbow(reference) && tag.GetLeaderEnd(reference).DistanceTo(tip) < epsilon &&
+                    tag.GetLeaderElbow(reference).DistanceTo(joint) < epsilon;
+
+                void PlaceLeader()
+                {
+                    tag.SetLeaderEnd(reference, tip);
+                    tag.SetLeaderElbow(reference, joint);
+                }
+                PlaceLeader();
+                Doc.Regenerate();
+                // Revit may move the tag and both leader points to the
+                // depth of the opening on the first regeneration.
+                if (!InPlace())
+                {
+                    PlaceLeader();
+                    tag.TagHeadPosition = originalHead;
+                }
                 var actual = Printed();
-                bool Same(XYZ value, PlanPoint expected) =>
-                    value.DistanceTo(plan.Point(expected, value.Z)) < 0.01 * paper;
-                if (actual.TryGetValue(id, out var updated) && actual.All(p => p.Key == id ||
-                    updated.ClearOf(p.Value, 0.04)) && Same(tag.TagHeadPosition, head) &&
-                    Same(tag.GetLeaderEnd(reference), end) && Same(tag.GetLeaderElbow(reference), bend))
+                if (InPlace() && actual.TryGetValue(id, out var updated) &&
+                    actual.All(p => p.Key == id || updated.ClearOf(p.Value, 0.04)))
                 {
                     if (sub.Commit() != TransactionStatus.Committed) return false;
                     scene = actual;

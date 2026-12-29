@@ -44,13 +44,51 @@ internal sealed partial class PlanDimensions
         }
 
         plan.Progress?.Invoke("Проверка свободного места для пропущенных размеров");
+        var final = Retry(new(pending.Select(m => m.Label)), includeFirstPass: true);
+#if REVIT2022_OR_GREATER
+        // Moving a width beyond the end of a return can expose the other
+        // wall of its tie. Read the committed witnesses once, as on rerun.
+        // Do not recursively reopen ties from the additional widths.
+        var adjacent = final.ExposedWidths(pending);
+        if (adjacent.Count > 0) final = Retry(adjacent, includeFirstPass: false);
+#endif
+        Report(pending, final);
+    }
+
+#if REVIT2022_OR_GREATER
+    private HashSet<string> ExposedWidths(List<MissedRow> pending)
+    {
+        var ends = new HashSet<ElementId>();
+        foreach (var row in drawn.Where(r => r.Recovered && r.Stations.Count == 2 && movedRows.Contains(r.Dim.Id)))
+        {
+            var id = row.Stations[0].Reference.ElementId;
+            if (id != row.Stations[1].Reference.ElementId || row.Dim.Curve is not Line line) continue;
+            var run = runs.FirstOrDefault(r => r.Wall.Id == id);
+            var axis = Across(plan.Project(line.Origin), row.Horizontal);
+            if (run != null && (axis < run.Min - Tolerance || axis > run.Max + Tolerance)) ends.Add(id);
+        }
+        var labels = new HashSet<string>();
+        if (ends.Count == 0) return labels;
+        foreach (var row in pending)
+        {
+            if (row.Protected || row.Fixed || row.Wall != row.Axis || row.Sections == null ||
+                !row.Points.Any(s => ends.Contains(s.Reference.ElementId))) continue;
+            if (Missing(row).Any(i => row.Points[i - 1].Reference.ElementId == row.Points[i].Reference.ElementId))
+                labels.Add(row.Label);
+        }
+        return labels;
+    }
+#endif
+
+    private PlanDimensions Retry(HashSet<string> labels, bool includeFirstPass)
+    {
         var snapshot = new PlanContext(View, plan.Selection) { Progress = plan.Progress };
         // Revit exposes the line of an existing chain but not the full
         // facade witnesses. Retain the checked positions from this run.
         snapshot.Layout.GridClearance = plan.Layout.GridClearance;
         var final = new PlanDimensions(snapshot, settings)
         {
-            retryLabels = new(pending.Select(m => m.Label)),
+            retryLabels = labels,
             checkShelves = checkShelves
         };
         using var tx = new Transaction(Doc, "Проверка пропущенных размеров");
@@ -59,7 +97,9 @@ internal sealed partial class PlanDimensions
         final.Place(null);
         final.Recover();
 #if REVIT2022_OR_GREATER
-        final.SeparateRows(this, plan);
+        // A newly exposed width also needs its ticks checked. The
+        // earlier rows and tags are now obstacles, as on a fresh run.
+        final.SeparateRows(includeFirstPass ? drawn : [], includeFirstPass ? plan : snapshot);
 #endif
         if (tx.Commit() != TransactionStatus.Committed)
             throw new InvalidOperationException("Revit откатил проверку пропущенных размеров.");
@@ -67,7 +107,7 @@ internal sealed partial class PlanDimensions
         final.CheckMovedRows();
 #endif
         plan.Chains += snapshot.Chains;
-        Report(pending, final);
+        return final;
     }
 
     private void Recover()

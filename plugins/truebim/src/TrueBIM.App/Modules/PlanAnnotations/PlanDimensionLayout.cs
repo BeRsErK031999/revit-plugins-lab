@@ -98,6 +98,10 @@ internal static class PlanDimensionLayout
     private static double TextSize(PlanContext plan, Dimension dim) =>
         Math.Max(1.5, (dim.DimensionType.get_Parameter(BuiltInParameter.TEXT_SIZE)?.AsDouble() ?? 0) * 304.8) * plan.Paper;
 
+    // Same text envelope and gap as the outside row in DimensionLane.
+    internal static double ShelfOffset(PlanContext plan, Dimension dim) =>
+        TextSize(plan, dim) + (1.65 + 1) * plan.Paper;
+
     private static double Width(Label label, double size) =>
         Math.Max(1.6, (label.Text.Length == 0 ? 4 : label.Text.Length) * 0.66 + 0.18) * size;
 
