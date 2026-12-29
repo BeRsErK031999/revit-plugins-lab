@@ -620,6 +620,7 @@ public sealed partial class PlanLayout
             WidenNumberGaps(marks, current);
             AvoidOtherOpenings(marks, current);
             ResolveCorners(marks, current);
+            SpaceFromAxes(marks, current);
             return current;
         }
 
