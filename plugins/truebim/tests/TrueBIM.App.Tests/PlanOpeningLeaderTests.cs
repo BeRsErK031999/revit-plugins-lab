@@ -51,7 +51,7 @@ public sealed class PlanOpeningLeaderTests
     }
 
     [Fact]
-    public void NearbyStrokesCanShareARegionWithoutTouchingOrMovingTheNumbers()
+    public void NearbyStrokesAvoidTheLowerOpeningWithMinimalNumberMovement()
     {
         var map = new PlanLayout.OpeningMap(1);
         var first = new OpeningNote(new(-1, -1, 1, 1), new(new(0.05, 0), new(3, -4), new(6.5, -4)), "32", 2);
@@ -63,7 +63,15 @@ public sealed class PlanOpeningLeaderTests
         Assert.False(map.Touch(result[0], result[1]));
         AssertInside(first.Hole, result[0].Route.End);
         Assert.Equal(first.Original.Head, result[0].Route.Head);
-        Assert.Equal(next.Original.Head, result[1].Route.Head);
+        var r = result[1].Route;
+        AssertInside(next.Hole, r.End);
+        Assert.Equal(next.Original.Head.Y, r.Head.Y);
+        Assert.InRange(Math.Abs(next.Original.Head.X - r.Head.X), 0, 0.25);
+        var corner = first.Hole.Expand(0.23);
+        var t = (corner.Top - r.End.Y) / (r.Bend.Y - r.End.Y);
+        Assert.InRange(t, 0, 1);
+        Assert.True(r.End.X + t * (r.Bend.X - r.End.X) < corner.Left);
+        Assert.True(r.Bend.X < corner.Left);
     }
 
     [Fact]

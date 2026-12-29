@@ -594,6 +594,7 @@ public sealed partial class PlanLayout
             TryGridGaps(marks, current);
             SeparateStackedNumbers(marks, current);
             WidenNumberGaps(marks, current);
+            AvoidOtherOpenings(marks, current);
             return current;
         }
 

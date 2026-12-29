@@ -92,7 +92,7 @@ public sealed class PlanOpeningClearanceTests
     [Theory]
     [InlineData(0.5)]
     [InlineData(1.0)]
-    public void StaggersNumbersBesideStackedOpeningsWithoutMovingTheirTips(double paper)
+    public void StaggersNumbersAndRoutesTheUpperLeaderAroundTheLowerCut(double paper)
     {
         PlanPoint P(double x, double y) => new(x * paper, y * paper);
         var map = new PlanLayout.OpeningMap(paper);
@@ -112,7 +112,16 @@ public sealed class PlanOpeningClearanceTests
         Assert.False(map.Touch(result[0], result[1]));
         Assert.True(result[0].Label.Left - result[1].Label.Right >= 0.85 * paper);
         Assert.True(result[1].Route.Head.Y - result[0].Route.Head.Y > 1.8 * paper);
-        Assert.Equal(pair.Select(m => m.Original.End), result.Select(c => c.Route.End));
+        Assert.Equal(pair[0].Original.End, result[0].Route.End);
+        var r = result[1].Route;
+        Assert.InRange(r.End.X, pair[1].Hole.Left, pair[1].Hole.Right);
+        Assert.InRange(r.End.Y, pair[1].Hole.Bottom, pair[1].Hole.Top);
+        // Keeping the upper tip and the old elbow would cut through the lower opening.
+        var lower = pair[0].Hole.Expand(0.23 * paper);
+        var t = (lower.Top - r.End.Y) / (r.Bend.Y - r.End.Y);
+        Assert.InRange(t, 0, 1);
+        Assert.True(r.End.X + t * (r.Bend.X - r.End.X) > lower.Right);
+        Assert.True(r.Bend.X > lower.Right);
         var repeat = pair.Select((m, i) => m with { Original = result[i].Route }).ToArray();
         Assert.Equal(result.Select(c => c.Route), map.Solve(repeat).Select(c => c.Route));
     }
@@ -187,7 +196,11 @@ public sealed class PlanOpeningClearanceTests
         Assert.False(map.Touch(result[0], result[1]));
         Assert.True(result[0].Route.Head.X - pair[0].Half > 0.2 * paper);
         Assert.True(result[1].Route.Head.Y > 0.2 * paper);
-        Assert.True(result[0].Route.Head.Y - result[1].Route.Head.Y > 0.2 * paper);
+        Assert.True(Math.Abs(result[0].Route.Head.Y - result[1].Route.Head.Y) > 0.2 * paper);
+        // The second shelf used to clear both axes but pass through the first cut.
+        Assert.True(result[1].Shelf.Bottom > pair[0].Hole.Top + 0.18 * paper);
+        Assert.True(result[1].Route.Bend.Y > pair[0].Hole.Top + 0.23 * paper);
+        Assert.Equal(pair.Select(m => m.Original.End), result.Select(c => c.Route.End));
     }
 
     [Theory]
