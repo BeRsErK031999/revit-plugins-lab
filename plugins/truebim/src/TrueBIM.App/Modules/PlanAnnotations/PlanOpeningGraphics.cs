@@ -111,7 +111,11 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
             {
                 if (!context.widths.TryGetValue(t.Tag.Id, out var half))
                     throw new InvalidOperationException($"Не определена ширина полки · ID {t.Tag.Id}.");
-                return new OpeningNote(t.Hole, t.Route, t.Tag.TagText.TrimEnd('-'), half);
+                var host = doc.GetElement(t.Tag.GetTaggedReferences().Single().ElementId);
+                return new OpeningNote(t.Hole, t.Route, t.Tag.TagText.TrimEnd('-'), half)
+                {
+                    HostBounds = host == null ? null : plan.ElementBounds(host)
+                };
             }).ToArray();
             if (context.measured.Count == 0 && plan.Chains > 0)
                 throw new InvalidOperationException("Revit не передал линии размеров для проверки полок.");

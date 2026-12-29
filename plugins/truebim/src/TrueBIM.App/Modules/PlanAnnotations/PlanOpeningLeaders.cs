@@ -1,7 +1,10 @@
 namespace TrueBIM.App.Modules.PlanAnnotations;
 
 public readonly record struct OpeningLeader(PlanPoint End, PlanPoint Bend, PlanPoint Head);
-public readonly record struct OpeningNote(PlanBox Hole, OpeningLeader Original, string Number, double Half);
+public readonly record struct OpeningNote(PlanBox Hole, OpeningLeader Original, string Number, double Half)
+{
+    internal PlanBox? HostBounds { get; init; }
+}
 
 public sealed partial class PlanLayout
 {
@@ -595,6 +598,7 @@ public sealed partial class PlanLayout
             SeparateStackedNumbers(marks, current);
             WidenNumberGaps(marks, current);
             AvoidOtherOpenings(marks, current);
+            ResolveCorners(marks, current);
             return current;
         }
 

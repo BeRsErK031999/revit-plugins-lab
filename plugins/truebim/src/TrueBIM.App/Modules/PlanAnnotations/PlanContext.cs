@@ -324,6 +324,11 @@ internal sealed class PlanContext
     public PlanBox? Bounds(Element element)
     {
         if (footprints.TryGetValue(element.Id, out var footprint)) return footprint;
+        return ElementBounds(element);
+    }
+
+    internal PlanBox? ElementBounds(Element element)
+    {
         if (element.get_BoundingBox(View) is not { } box) return null;
         var points = new[] { box.Min, box.Max, new XYZ(box.Min.X, box.Max.Y, box.Min.Z),
             new XYZ(box.Max.X, box.Min.Y, box.Min.Z) }.Select(Project).ToArray();
