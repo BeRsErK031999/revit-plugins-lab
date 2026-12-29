@@ -77,6 +77,48 @@ public class AcousticTests
     }
 
     [Fact]
+    public void EnabledEquipmentNeedsACardAndOnlyCountsForItsOperatingTime()
+    {
+        var study = Complete();
+        var source = study.Sources.Single();
+        source.Count = 1;
+        source.Device = "";
+        var missing = Run(study);
+        Assert.Null(missing.AirA);
+        Assert.Contains(missing.Gaps, message => message.Contains("Нет данных источника"));
+
+        source.Device = study.Library.Devices[0].Model;
+        var fullHour = Run(study).AirA!.Value;
+        source.Percent = 25;
+        Assert.Equal(fullHour + Db(0.25), Run(study).AirA!.Value, 6);
+    }
+
+    [Fact]
+    public void ManualDoorNeedsTheBlockSpectrumAndUsesTheGrossAreaOfItsPair()
+    {
+        var study = Complete();
+        var pair = study.Pairs.Single();
+        pair.Kind = "Стена";
+        pair.Area = 12;
+        pair.EffectiveR = "";
+        var door = new Part { Pair = pair.Key, Kind = "Дверь", Area = 1.8, Material = "Дверь" };
+        study.Inserts.Add(door);
+        Assert.Contains(Run(study).Gaps, message => message.Contains("Нет 16 значений R"));
+
+        var block = study.Library.Materials.Single(m => m.Name == door.Material);
+        block.Spectrum = string.Join(" ", Enumerable.Repeat(25, 16));
+        block.Reference = "Тест";
+        var result = Run(study);
+        var shell = Solid(pair.Thickness, 2500, 1);
+        var expected = shell.Select(r => -Db((10.2 * Energy(-r) + 1.8 * Energy(-25)) / 12)).ToArray();
+        Assert.Equal(Rate(expected).Index, result.Rw);
+        var octaves = Octaves(expected);
+        for (int i = 0; i < octaves.Length; i++) Assert.Equal(octaves[i], result.DirectIsolation![i], 6);
+        door.Area = 12.1;
+        Assert.Contains(Run(study).Gaps, message => message.Contains("Площади вставок"));
+    }
+
+    [Fact]
     public void CheckThreeStatesAndIndependentPaths()
     {
         var s = Complete(); var p = s.Pairs[0];

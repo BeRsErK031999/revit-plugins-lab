@@ -76,11 +76,17 @@ internal sealed partial class AcousticWindow
         workspace.Children.Add(tools);
         workspace.Margin = new Thickness(0, 0, 0, 12);
 
-        var navigation = new ScrollViewer
+        var navigation = new DockPanel { Margin = new Thickness(0, 0, 8, 0) };
+        var guide = TrueBimUi.CreateSecondaryButton("Методичка", TrueBimIcon.Help, (_, _) => ShowGuide());
+        guide.ToolTip = "Как начать расчёт и заполнить текущую таблицу (F1)";
+        guide.Margin = new Thickness(0, 0, 0, 8);
+        AutomationProperties.SetName(guide, "Методичка");
+        Put(navigation, guide, Dock.Top);
+        navigation.Children.Add(new ScrollViewer
         {
             Content = menu, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 0, 8, 0)
-        };
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
         body.ColumnDefinitions.Add(new ColumnDefinition());
         body.Children.Add(navigation);
@@ -122,11 +128,23 @@ internal sealed partial class AcousticWindow
         PreviewKeyDown += (_, e) =>
         {
             if (running) { if (e.Key == Key.Escape) { aborted = true; e.Handled = true; } return; }
+            if (e.Key == Key.F1 && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                e.Handled = true;
+                if (!e.IsRepeat) ShowGuide();
+                return;
+            }
             if (Keyboard.Modifiers != ModifierKeys.Control || e.Key != Key.F || tabs.SelectedItem is not TabItem t || !pageSearch.TryGetValue(t, out var query)) return;
             query.Focus();
             query.SelectAll();
             e.Handled = true;
         };
+    }
+
+    private void ShowGuide()
+    {
+        var page = (tabs.SelectedItem as TabItem)?.Header as string;
+        new AcousticGuideWindow(page) { Owner = this }.ShowDialog();
     }
 
     private bool CommitTables()
