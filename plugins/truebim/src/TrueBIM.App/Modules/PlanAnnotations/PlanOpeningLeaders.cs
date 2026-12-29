@@ -162,9 +162,30 @@ public sealed partial class PlanLayout
             return false;
         }
 
-        public bool Clear(Choice c) => c.ThroughGap && dashed != null ? dashed.Clear(c) :
-            !NearGrid(c.Route.End, c.Route.Bend) && !blocks.Any(b => b.Intersects(c.Shelf) || b.Intersects(c.Label) ||
-            Crosses(c.Route.End, c.Route.Bend, b));
+        public bool Clear(Choice c)
+        {
+            var (tip, bend, _) = c.Route;
+            if (!c.ThroughGap || dashed == null)
+                return !NearGrid(tip, bend) && !blocks.Any(b => b.Intersects(c.Shelf) ||
+                    b.Intersects(c.Label) || Crosses(tip, bend, b));
+            if (dashed.Clear(c)) return true;
+
+            // Only a level crossing can use the cap of a measured vertical
+            // dash. Keep the full reserve for the shelf, text and other ink.
+            return c.Vertical && tip.Y == bend.Y && !dashed.NearGrid(tip, bend) &&
+                !dashed.blocks.Any(b => b.Intersects(c.Shelf) || b.Intersects(c.Label)) &&
+                !blocks.Any(b => !patterned.Contains(b) && Crosses(tip, bend, b)) &&
+                !strokes.Any(s => Crosses(tip, bend, s.Expand((CrossesDash(tip, bend, s) ? .15 - DashPadding : .16) * paper)));
+        }
+
+        // 0.075 mm indexed radius less 0.050 mm printed radius and
+        // 0.001 mm for rounding. Unmeasured grid extensions keep their margin.
+        private const double DashPadding = .075 - .05 - .001;
+
+        private bool CrossesDash(PlanPoint a, PlanPoint b, PlanBox stroke) =>
+            stroke.Top - stroke.Bottom >= stroke.Right - stroke.Left &&
+            Math.Abs(stroke.Right - stroke.Left - .15 * paper) < .001 * paper &&
+            Math.Min(a.X, b.X) < stroke.Left && Math.Max(a.X, b.X) > stroke.Right;
 
         private PlanBox Label(OpeningNote note)
         {

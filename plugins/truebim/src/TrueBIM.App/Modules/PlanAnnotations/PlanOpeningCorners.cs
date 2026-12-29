@@ -4,6 +4,37 @@ public sealed partial class PlanLayout
 {
     public sealed partial class OpeningMap
     {
+        // Balance a horizontal leader between the nearest symbol edge
+        // (including untagged cuts) and a dash cap on the opposite side.
+        private double? BalancedHeight(OpeningLeader r, PlanBox hole)
+        {
+            var y = r.End.Y;
+            var span = PlanBox.Span(r.End, r.Bend);
+            double lower = double.NegativeInfinity, upper = double.PositiveInfinity;
+            // The projected symbol bounds run along the centre of a 0.20 mm outline.
+            foreach (var b in solid)
+            {
+                if (b.Right <= span.Left || span.Right <= b.Left) continue;
+                if (b.Top < y) lower = Math.Max(lower, b.Top + .10 * paper);
+                if (b.Bottom > y) upper = Math.Min(upper, b.Bottom - .10 * paper);
+            }
+            if (Math.Min(y - lower, upper - y) >= .15 * paper) return null;
+
+            double below = double.NegativeInfinity, above = double.PositiveInfinity;
+            foreach (var s in strokes)
+            {
+                if (!CrossesDash(r.End, r.Bend, s)) continue;
+                if (s.Top < y) below = Math.Max(below, s.Top - DashPadding * paper);
+                if (s.Bottom > y) above = Math.Min(above, s.Bottom + DashPadding * paper);
+            }
+            if (y - lower < upper - y ? above >= upper : below <= lower) return null;
+            lower = Math.Max(lower, below);
+            upper = Math.Min(upper, above);
+            var middle = (lower + upper) / 2;
+            if (middle <= hole.Bottom || middle >= hole.Top || upper - lower < .30 * paper) return null;
+            return middle;
+        }
+
         // A tight corner can require a second shelf to move. Only accept the
         // pair if both choices clear the remaining annotations and openings.
         private void ResolveCorners(IReadOnlyList<OpeningNote> marks, Choice[] current)
@@ -191,11 +222,19 @@ public sealed partial class PlanLayout
                         var head = new PlanPoint(bend.X, route.Head.Y);
                         if (Math.Abs(bend.Y - head.Y) < text.Right + .3 * paper) continue;
                         var label = new PlanBox(head.X - text.Top, head.Y + text.Left, head.X - text.Bottom, head.Y + text.Right);
-                        var bar = new PlanBox(head.X, Math.Min(bend.Y, head.Y - note.Half),
-                            head.X, Math.Max(bend.Y, head.Y + note.Half)).Expand(.046 * paper);
-                        var c = new Choice(new(tip, bend, head), label, bar, 0) { Vertical = true, ThroughGap = true };
-                        if (grids.Any(bar.Intersects) || !ClearOfCuts(c, i, .3) ||
-                            peers.Any(j => Conflict(c, i, current[j])) || !Fits(c, i)) continue;
+                        Choice At(double y) => new(new(new(tip.X, y), new(bend.X, y), head), label,
+                            new PlanBox(head.X, Math.Min(y, head.Y - note.Half),
+                                head.X, Math.Max(y, head.Y + note.Half)).Expand(.046 * paper), 0)
+                            { Vertical = true, ThroughGap = true };
+                        bool Safe(Choice choice) => !grids.Any(choice.Shelf.Intersects) && ClearOfCuts(choice, i, .3) &&
+                            !peers.Any(j => Conflict(choice, i, current[j])) && Fits(choice, i);
+                        var c = At(tip.Y);
+                        if (!GridGapMap().Clear(c) || !Safe(c)) continue;
+                        if (BalancedHeight(c.Route, hole) is { } y && Math.Abs(y - head.Y) >= text.Right + .3 * paper)
+                        {
+                            var next = At(y);
+                            if (Safe(next)) c = next;
+                        }
                         current[i] = c;
                         return true;
                     }

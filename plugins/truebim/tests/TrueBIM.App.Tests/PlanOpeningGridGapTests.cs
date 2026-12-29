@@ -6,10 +6,14 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanOpeningGridGapTests
 {
     [Theory]
-    [InlineData(120, 1, true)]
-    [InlineData(1, -1, true)]
-    [InlineData(1, 1, false)]
-    public void TurnsOnlyTheWideShelfBeyondAMeasuredGap(double paper, int side, bool dashed)
+    [InlineData(120, 1, true, null)]
+    [InlineData(1, -1, true, null)]
+    [InlineData(1, 1, false, null)]
+    [InlineData(1, 1, false, -.40)]
+    [InlineData(120, 1, true, -.40)]
+    [InlineData(1, -1, true, -.44)]
+    [InlineData(50, 1, true, -.36)]
+    public void TurnsOnlyTheWideShelfBeyondAMeasuredGap(double paper, int side, bool dashed, double? edge)
     {
         PlanPoint P(double x, double y) => new(side * x * paper, y * paper);
         PlanBox B(double x, double y, double u, double v) => PlanBox.Span(P(x, y), P(u, v));
@@ -20,6 +24,12 @@ public sealed class PlanOpeningGridGapTests
         map.Block(B(-40, .9, 40, 40));
         map.Block(B(14.5, -12, 17.95, -.8));
         map.Block(B(4, -11, 14.5, -9));
+        if (edge.HasValue)
+        {
+            // These openings have no tag. Only their projected symbols are available.
+            map.Wall(B(14, -1, 15, edge.Value - .01));
+            map.Wall(B(17, -1, 19, edge.Value));
+        }
         map.Grid(B(17.93, -40, 18.07, 40));
         if (dashed)
             map.GridDashes(P(18, -40), P(18, 40), [B(17.925, -40, 18.075, -1.7), B(17.925, 0, 18.075, 40)]);
@@ -50,7 +60,18 @@ public sealed class PlanOpeningGridGapTests
         Assert.Equal(end.Y, bend.Y);
         Assert.Equal(bend.X, head.X);
         Assert.True(side * bend.X > 18.075 * paper);
-        Assert.InRange(end.Y / paper, -1.2, -.235);
+        if (edge.HasValue && .075 - edge.Value >= .45)
+        {
+            var toCut = end.Y / paper - edge.Value - .15;
+            var toDash = .075 - end.Y / paper - .10;
+            Assert.True(Math.Min(toCut, toDash) >= .10);
+            Assert.InRange(Math.Abs(toCut - toDash), 0, .002);
+        }
+        else
+        {
+            // Preserve the original safe route if the full gap cannot fit.
+            Assert.InRange(end.Y / paper, -1.2, -.235);
+        }
         Assert.False(map.Touching(result, 0));
         Assert.True(map.Clear(note));
         foreach (var other in group.Skip(1))
