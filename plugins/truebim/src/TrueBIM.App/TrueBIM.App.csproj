@@ -114,6 +114,9 @@
 
   <ItemGroup>
     <Compile Include="../../modules/structures/src/TrueBIM.Structures.UI/ReinforcementSessions.cs" Link="Modules/SlabReinforcement/ReinforcementSessions.cs" />
+    <Page Remove="Modules/RevisionClouds/Preview.xaml" />
+    <EmbeddedResource Include="Modules/RevisionClouds/Preview.xaml" LogicalName="CloudMarks.Preview.xaml" />
+    <EmbeddedResource Include="Modules/RevisionClouds/output/pdf/Пометочные облака.pdf" LogicalName="CloudMarks.Guide.pdf" />
     <EmbeddedResource Include="UI/truebim-shift.png" LogicalName="TrueBIM.TabLogo.png" />
     <EmbeddedResource Include="Modules/Iszh/Guide/*.html;Modules/Iszh/Guide/*.png"
                       LogicalName="TrueBIM.IszhGuide.%(Filename)%(Extension)" />
