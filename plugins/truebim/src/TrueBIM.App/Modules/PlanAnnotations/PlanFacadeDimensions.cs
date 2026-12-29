@@ -4,8 +4,10 @@ namespace TrueBIM.App.Modules.PlanAnnotations;
 
 internal sealed partial class PlanDimensions
 {
-    private List<Station>? ProjectingPiers(IReadOnlyList<Station> row, Run sample, double boundary)
+    private List<Station>? ProjectingPiers(IReadOnlyList<Station> row, Run sample, double boundary, int sign,
+        bool sills, out bool clearPiers)
     {
+        clearPiers = sills;
         var first = row[0];
         var last = row[row.Count - 1];
         var returns = runs.Where(r => r.Horizontal != sample.Horizontal && Included(r.Wall) &&
@@ -14,6 +16,25 @@ internal sealed partial class PlanDimensions
                 r.Max - r.Min < 2 * FacadeDepth)
             .Select(r => (Run: r, Left: sides[r.Wall.Id].Left.Station, Right: sides[r.Wall.Id].Right.Station,
                 Tip: Math.Abs(r.Min - boundary) < Math.Abs(r.Max - boundary) ? r.Min : r.Max)).ToList();
+        if (sills)
+        {
+            returns = returns.Where(p => OnFace(sides[p.Run.Wall.Id].Left, sample.Axis) &&
+                OnFace(sides[p.Run.Wall.Id].Right, sample.Axis)).ToList();
+            var cut = PlanLayout.SillPierReturns(returns.Select(p => (p.Left.Value, p.Right.Value, p.Tip)).ToList(),
+                first.Value, last.Value, row[1].Value, row[row.Count - 2].Value, FacadeDepth);
+            if (cut.Count == 0) return null;
+            var chain = new List<Station> { first };
+            // The left elevation also dimensions the near face of the first
+            // return. Keep both faces so the next opening starts at its reveal.
+            if (!sample.Horizontal) chain.Add(returns[cut[0]].Left);
+            for (int i = 0; i < cut.Count; i += 2)
+            {
+                chain.Add(returns[cut[i]].Right);
+                chain.Add(returns[cut[i + 1]].Left);
+            }
+            chain.Add(last);
+            return chain;
+        }
         var indices = PlanLayout.PierReturns(returns.Select(p => (p.Left.Value, p.Right.Value, p.Tip)).ToList(),
             first.Value, last.Value, FacadeDepth);
         if (indices.Count == 0) return null;
@@ -26,6 +47,7 @@ internal sealed partial class PlanDimensions
         stations.Add(last);
         // A corner post can have a wider return than the field piers.
         // Take the inward-facing end of each solid corner at the cut.
+        var recesses = new List<double>();
         foreach (bool low in new[] { true, false })
         {
             double edge = low ? first.Value : last.Value;
@@ -41,8 +63,9 @@ internal sealed partial class PlanDimensions
             if (corner.Station == null) continue;
             var seam = corner.Station.Value;
             bool MeetsRow(Run r) => r.Min <= corner.Axis + Tolerance && r.Max >= corner.Axis - Tolerance;
-            var wrap = returns.Where(p => MeetsRow(p.Run) && PlanLayout.WrapsCorner(edge, seam, p.Left.Value, p.Right.Value))
-                .Select(p => low ? p.Right : p.Left).FirstOrDefault();
+            var folded = returns.FirstOrDefault(p => MeetsRow(p.Run) &&
+                PlanLayout.WrapsCorner(edge, seam, p.Left.Value, p.Right.Value));
+            var wrap = low ? folded.Right : folded.Left;
             if (wrap != null)
             {
                 var outside = returns.Where(p => MeetsRow(p.Run)).Select(p => low ? p.Left : p.Right)
@@ -51,7 +74,18 @@ internal sealed partial class PlanDimensions
             }
             var end = wrap ?? corner.Station;
             if ((low ? stations[1].Value - end.Value : end.Value - stations[stations.Count - 2].Value) > Tolerance)
+            {
                 stations.Insert(low ? 1 : stations.Count - 1, end);
+                if (wrap != null) recesses.Add(folded.Tip);
+            }
+        }
+        if (recesses.Count == 2 && PlanLayout.SpanRecessedCorners(sample.Horizontal && sign < 0,
+            recesses[0], recesses[1], returns[indices[0]].Tip, stations[2].Value - stations[0].Value,
+            stations[stations.Count - 1].Value - stations[stations.Count - 3].Value))
+        {
+            stations.RemoveAt(stations.Count - 2);
+            stations.RemoveAt(1);
+            clearPiers = true;
         }
         return stations;
     }

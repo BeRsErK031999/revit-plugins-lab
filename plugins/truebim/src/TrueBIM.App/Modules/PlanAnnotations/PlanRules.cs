@@ -198,8 +198,8 @@ internal static class PlanRules
             foreach (var group in all.GroupBy(w => w.GetTypeId()).ToList())
             {
                 var type = plan.Document.GetElement(group.Key);
-                if (!string.IsNullOrWhiteSpace(type.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_MARK)?.AsString())) continue;
-                plan.Issues.Add($"Стены «{type.Name}» ({group.Count()}) · не заполнена марка типа.");
+                if (PlanLayout.HasWallTypeMark(type.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_MARK)?.AsString())) continue;
+                plan.Issues.Add($"Стены «{type.Name}» ({group.Count()}) · марка типа не заполнена или содержит прочерк.");
                 all.RemoveAll(w => w.GetTypeId() == group.Key);
             }
         }

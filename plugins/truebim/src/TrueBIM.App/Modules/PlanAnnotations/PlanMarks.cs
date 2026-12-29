@@ -1,6 +1,7 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Architecture;
 using TrueBIM.App.Modules.BimTools.AutoTags.Services;
+using TrueBIM.App.Services;
 
 namespace TrueBIM.App.Modules.PlanAnnotations;
 
@@ -8,7 +9,7 @@ internal sealed class PlanMarks(PlanContext plan)
 {
     private readonly AutoTagPlacementService placement = new();
     private readonly List<(IndependentTag Tag, ElementId Host)> placed = [];
-    private readonly List<(IndependentTag Tag, PlanPoint Start, PlanPoint Bend, PlanPoint Head, PlanBox Slot)> shelvesToCheck = [];
+    private readonly List<(IndependentTag Tag, PlanPoint Start, PlanPoint Bend, PlanPoint Head, PlanBox Slot, PlanBox Hole)> shelvesToCheck = [];
     private Document Doc => plan.Document;
     private ViewPlan View => plan.View;
 
@@ -112,6 +113,7 @@ internal sealed class PlanMarks(PlanContext plan)
             if (plan.TryCreate(label, () => PlaceSpot(floor, type, null, cover, settings.WallChains))) plan.Spots++;
         if (landingType != null) LandingSpots(settings, landingType);
         Arrange(pending);
+        if (!settings.WallChains && shelvesToCheck.Count > 0) ClearOpeningLines();
         if (settings.EntryNumbers && settings.Choices.FirstOrDefault(c => c.Rule.Role == PlanRole.Door) is { } doorChoice)
             EntryNumbers(doors.Where(i => i.Role == PlanRole.Door && i.Tag.IsValidObject)
                 .Select(i => i.Host.Id).ToList(), doorChoice, settings);
@@ -191,10 +193,20 @@ internal sealed class PlanMarks(PlanContext plan)
     public void ClearOpeningLines()
     {
 #if REVIT2022_OR_GREATER
-        foreach (var (tag, start, bend, head, slot) in shelvesToCheck)
+        if (shelvesToCheck.Count == 0) return;
+        var routes = new List<(IndependentTag Tag, PlanBox Hole, OpeningLeader Route)>();
+        var slots = new HashSet<PlanBox>();
+        var segments = new HashSet<(PlanPoint, PlanPoint)>();
+        foreach (var (tag, start, bend, head, slot, hole) in shelvesToCheck.Where(s => s.Tag.IsValidObject)
+                     .OrderBy(x => RevitElementIds.GetValue(x.Tag.Id)))
         {
-            if (!tag.IsValidObject) continue;
-            var (point, elbow) = plan.Layout.ClearOpeningLines(start, bend, head, slot, tag.TagText.TrimEnd('-'));
+            var number = tag.TagText.TrimEnd('-');
+            if (!PlanLayout.IsShelfNumber(number)) continue;
+            var (point, elbow) = plan.Layout.ClearOpeningLines(start, bend, head, slot, number);
+            routes.Add((tag, hole, new(start, bend, head)));
+            slots.Add(slot);
+            segments.Add((start, bend));
+            segments.Add((bend, head));
             if (point == head) continue;
             if (!plan.TryCreate("Полка марки отверстия", () =>
             {
@@ -203,12 +215,25 @@ internal sealed class PlanMarks(PlanContext plan)
                 tag.SetLeaderElbow(tag.GetTaggedReferences().Single(), plan.Point(elbow, z));
             })) continue;
             if (point.Y - 0.25 * plan.Paper < slot.Bottom)
-                plan.Layout.Reserve(slot with { Bottom = point.Y - 0.25 * plan.Paper, Top = slot.Bottom });
+            {
+                var strip = slot with { Bottom = point.Y - 0.25 * plan.Paper, Top = slot.Bottom };
+                slots.Add(strip);
+                plan.Layout.Reserve(strip);
+            }
+            routes[routes.Count - 1] = (tag, hole, new(start, elbow, point));
+            segments.Add((start, elbow));
+            segments.Add((elbow, point));
             plan.Layout.Leader(start, elbow);
             plan.Layout.Leader(elbow, point);
         }
+        if (routes.Count > 0) PlanOpeningGraphics.Arrange(plan, routes, slots, segments);
 #endif
     }
+
+    private bool SingleLineShelf(IndependentTag tag, PlanBox relative) =>
+        Doc.GetElement(tag.GetTypeId()) is FamilySymbol { Name: "(С полкой) Марка" } type &&
+        type.FamilyName is "(Марка) Отверстие" or "(Марка) Обобщенная модель" &&
+        Math.Abs(relative.Bottom / plan.Paper + 6) < 0.01 && Math.Abs(relative.Top / plan.Paper - 6) < 0.01;
 
     private PlanBox OpeningBox(IndependentTag independent, PlanBox relative, bool compact = false)
     {
@@ -219,11 +244,7 @@ internal sealed class PlanMarks(PlanContext plan)
         // The standard shelf has 12 mm of invisible vertical geometry.
         // Its number prints above the shelf. Keep full bounds for any
         // other family, footprint or multiline label.
-        var type = (FamilySymbol)Doc.GetElement(independent.GetTypeId());
-        if (type.Name == "(С полкой) Марка" &&
-            type.FamilyName is "(Марка) Отверстие" or "(Марка) Обобщенная модель" &&
-            Math.Abs(relative.Bottom / plan.Paper + 6) < 0.01 && Math.Abs(relative.Top / plan.Paper - 6) < 0.01 &&
-            independent.TagText.TrimEnd('-').All(char.IsDigit))
+        if (SingleLineShelf(independent, relative) && independent.TagText.TrimEnd('-').All(char.IsDigit))
             relative = compact
                 ? new(relative.Left, -0.25 * plan.Paper, relative.Right, 3.6 * plan.Paper)
                 : new(relative.Left, -1.2 * plan.Paper, relative.Right, 4.2 * plan.Paper);
@@ -429,8 +450,11 @@ internal sealed class PlanMarks(PlanContext plan)
             {
                 var number = (IndependentTag)item.Tag;
                 var compact = OpeningBox(number, bounds.Value.Shift(-head.X, -head.Y), compact: true);
-                // Only a recognised single-line shelf has a compact box.
-                standard = compact != relative;
+                // Keep the full reservation for a prefixed number during
+                // placement. Its actual shelf is measured in the print pass.
+                var text = number.TagText.TrimEnd('-');
+                standard = compact != relative || text.StartsWith("-", StringComparison.Ordinal) &&
+                    PlanLayout.IsShelfNumber(text) && SingleLineShelf(number, relative);
                 var shelf = plan.Layout.OpeningRoute(hole, ref relative, compact);
                 if (shelf is { } route)
                 {
@@ -448,6 +472,49 @@ internal sealed class PlanMarks(PlanContext plan)
                 : plan.Layout.Find(centre, relative, Vertical(item.Host), room != null || item.Host is Floor,
                     p => Inside(p) && (!NeedsLeader(p) || plan.Layout.LeaderFits(start, p)),
                     preferred, extended: item.Role == PlanRole.Sill);
+            PlanPoint? elbowOverride = null;
+#if REVIT2022_OR_GREATER
+            // A shelf found by the generic search also needs a free
+            // attachment so the print pass can reposition its number.
+            if (point != null && standard) freeEnd = true;
+            // A conservative dimension box may cover the whole opening.
+            // Keep a candidate on a free part of the plan so that the
+            // final pass can test it against Revit's actual printed lines.
+            if (point == null && standard && item.Tag is IndependentTag provisional &&
+                plan.Bounds(item.Host) is { } area &&
+                provisional.TagText.TrimEnd('-') is { Length: >= 1 and <= 3 } digits)
+            {
+                var options = PlanOpeningGraphics.Obstacles(plan, [], []);
+                var note = new OpeningNote(area, new(start, start, start), digits,
+                    Math.Max(2.5, 0.85 * digits.Length) * plan.Paper);
+                var candidates = options.Options(note);
+                if (candidates.Count == 0) candidates = options.Options(note, true);
+                // A previous new shelf may be the only obstacle. Only
+                // these new tags participate in the joint routing pass.
+                if (candidates.Count == 0 && shelvesToCheck.Count > 0)
+                {
+                    var slots = new HashSet<PlanBox>();
+                    var segments = new HashSet<(PlanPoint, PlanPoint)>();
+                    foreach (var s in shelvesToCheck)
+                    {
+                        slots.Add(s.Slot);
+                        segments.Add((s.Start, s.Bend));
+                        segments.Add((s.Bend, s.Head));
+                    }
+                    options = PlanOpeningGraphics.Obstacles(plan, slots, segments);
+                    candidates = options.Options(note);
+                    if (candidates.Count == 0) candidates = options.Options(note, true);
+                }
+                if (candidates.Count > 0)
+                {
+                    var route = candidates[0].Route;
+                    point = route.Head;
+                    start = route.End;
+                    elbowOverride = route.Bend;
+                    freeEnd = true;
+                }
+            }
+#endif
             bool outside = point == null;
             if (outside && room != null)
             {
@@ -498,7 +565,7 @@ internal sealed class PlanMarks(PlanContext plan)
                 continue;
             }
             var leader = outside || NeedsLeader(point.Value);
-            var bend = routed ? plan.Layout.ShelfBend(start, point.Value, relative.Shift(point.Value.X, point.Value.Y))
+            var bend = routed ? elbowOverride ?? plan.Layout.ShelfBend(start, point.Value, relative.Shift(point.Value.X, point.Value.Y))
                 ?? throw new InvalidOperationException("Не найдено положение полки.") : point.Value;
             if (!plan.TryCreate(item.Label, () =>
             {
@@ -550,9 +617,9 @@ internal sealed class PlanMarks(PlanContext plan)
                 plan.Layout.Leader(start, bend);
                 plan.Layout.Leader(bend, point.Value);
 #if REVIT2022_OR_GREATER
-                if (freeEnd && standard)
+                if (freeEnd && standard && plan.Bounds(item.Host) is { } footprint)
                     shelvesToCheck.Add(((IndependentTag)item.Tag, start, bend, point.Value,
-                        relative.Shift(point.Value.X, point.Value.Y)));
+                        relative.Shift(point.Value.X, point.Value.Y), footprint));
 #endif
             }
         }

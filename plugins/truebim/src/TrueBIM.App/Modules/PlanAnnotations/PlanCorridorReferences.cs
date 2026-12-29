@@ -175,6 +175,9 @@ internal sealed partial class PlanDimensions
                     row[i] = row[i] with { Preferred = facesHere.OrderBy(e => e.Gap(outer)).First().Reference };
             }
         }
+        if (ends.Count == 0 && Doc.GetElement(row[first].Reference.ElementId) is RevitLinkInstance)
+            SteppedFloorWitnesses(row, matches, outer, axis, approach, dir);
+
         // A doorway across the penultimate partition lets the same room
         // floor reach the far jamb and the inside face of the last wall.
         int inner = last - dir;
@@ -183,6 +186,71 @@ internal sealed partial class PlanDimensions
             matches[inner - 2 * dir].Any(o => o.Normal == -dir && o.Reference.ElementId == e.Reference.ElementId &&
                 o.Gap(axis) <= Tolerance)).ToList();
         if (room.Count == 1) row[inner] = row[inner] with { Preferred = room[0].Reference };
+    }
+
+    // The approach is bounded by a straight edge against the linked
+    // piers and a step from the backing wall to the thinner partition.
+    private void SteppedFloorWitnesses(List<Station> row, List<List<FloorEdge>> matches,
+        double outer, double axis, double approach, int dir)
+    {
+        // Three approach ticks followed by three pairs of end wall faces.
+        if (row.Count < 9) return;
+        int first = dir > 0 ? 0 : row.Count - 1;
+        int last = row.Count - 1 - first;
+        var starts = matches[first].Where(e => e.Normal == -dir && e.Gap(outer) <= Tolerance &&
+            e.Gap(approach) <= Tolerance && matches[first + dir].Any(a =>
+                a.Normal == dir && a.Reference.ElementId == e.Reference.ElementId &&
+                matches[first + 2 * dir].Any(b => b.Normal == dir && b.Reference.ElementId == e.Reference.ElementId &&
+                    PlanLayout.FloorStep(outer, approach, a.Low, a.High, b.Low, b.High)))).ToList();
+        if (starts.Count != 1 || Doc.GetElement(starts[0].Reference.ElementId) is not Floor entrance ||
+            Doc.GetElement(entrance.GroupId) is not Group group) return;
+
+        // In a vertical stack use the local leading edge of each room.
+        // In a single group keep the pier and the full-height door wall,
+        // using the continuous floor return at the thin partition.
+        var stacked = group.GroupType.Groups.Size > 1;
+        if (stacked && !RepeatedFloor(entrance, group)) return;
+        if (stacked && row[first].Preferred == null)
+            row[first] = row[first] with { Preferred = starts[0].Reference };
+
+        int jamb = last - 4 * dir;
+        int partition = jamb + dir;
+        if (row[jamb].Reference.ElementId != row[jamb - dir].Reference.ElementId ||
+            row[partition].Reference.ElementId != row[partition + dir].Reference.ElementId ||
+            row[last].Reference.ElementId != row[last - dir].Reference.ElementId) return;
+        // Follow a single floor through the door recess, across the bay
+        // and back along the cap. A coincident face alone is insufficient.
+        var pairs = (from a in matches[jamb]
+                     where a.Normal == -dir && a.Gap(outer) <= Tolerance && a.Gap(axis) <= Tolerance
+                     let id = a.Reference.ElementId
+                     where matches[jamb - dir].Any(o => o.Normal == -dir && o.Reference.ElementId == id &&
+                         PlanLayout.FloorStep(axis > outer ? a.High : a.Low, axis, o.Low, o.High, a.Low, a.High))
+                     from b in matches[partition]
+                     where b.Normal == dir && b.Reference.ElementId == id && b.Gap(axis) <= Tolerance &&
+                         b.Gap(outer) <= Tolerance && matches[last].Any(o => o.Normal == -dir &&
+                             o.Reference.ElementId == id && Math.Abs(axis > outer ? o.High - b.High : o.Low - b.Low) <= Tolerance)
+                     select (Door: a, Return: b)).ToList();
+        if (pairs.Count != 1 || Doc.GetElement(pairs[0].Door.Reference.ElementId) is not Floor room ||
+            room.GroupId != group.Id || stacked && !RepeatedFloor(room, group)) return;
+        int index = stacked ? jamb : partition;
+        if (row[index].Preferred == null)
+            row[index] = row[index] with { Preferred = (stacked ? pairs[0].Door : pairs[0].Return).Reference };
+    }
+
+    private bool RepeatedFloor(Floor floor, Group group)
+    {
+        static PlanBox Projection(BoundingBoxXYZ b) => new(b.Min.X, b.Min.Y, b.Max.X, b.Max.Y);
+        if (floor.get_BoundingBox(null) is not { } box) return false;
+        foreach (Group copy in group.GroupType.Groups)
+        {
+            if (copy.Id == group.Id) continue;
+            foreach (var id in copy.GetMemberIds())
+                if (Doc.GetElement(id) is Floor other && other.GetTypeId() == floor.GetTypeId() &&
+                    other.LevelId != floor.LevelId && other.get_BoundingBox(null) is { } candidate &&
+                    PlanLayout.StackedFloors(Projection(box), box.Max.Z, Projection(candidate), candidate.Max.Z))
+                    return true;
+        }
+        return false;
     }
 
     private Reference? CutEdge(Wall wall, double value, bool horizontal, double axis)
@@ -279,7 +347,7 @@ internal sealed partial class PlanDimensions
                 var line = Line.CreateBound(At(anchor.Value, axis, horizontal), At(value, axis, horizontal));
                 var measure = Doc.Create.NewDimension(View, line, refs);
                 Doc.Regenerate();
-                if (measure != null && PlanLayout.Matches(measure.Value, value - anchor.Value) &&
+                if (measure != null && PlanLayout.Matches(measure.Value, Math.Abs(value - anchor.Value)) &&
                     Math.Abs(Along(plan.Project(measure.Origin), horizontal) - (value + anchor.Value) / 2) <= Tolerance)
                     return candidate;
             }

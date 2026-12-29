@@ -77,9 +77,10 @@ internal sealed partial class PlanDimensions
                 continue;
             }
             if (locations.Count < 2 || locations.Max() - locations.Min() <= Tolerance) continue;
-            if (settings.BelowPartitionCut && PlanLayout.AboveBrickPartitionCut(wall.Name, bottom, cutHeight)) continue;
             var min = locations.Min();
             var max = locations.Max();
+            if (!inLining && TryRoundCut(hole, run, min, max, out var sill)) bottom = sill;
+            if (settings.BelowPartitionCut && PlanLayout.AboveBrickPartitionCut(wall.Name, bottom, cutHeight)) continue;
             if (inLining)
             {
                 // A high vent can belong to the separate insulation layer. Keep its
@@ -187,7 +188,11 @@ internal sealed partial class PlanDimensions
                 }
                 var a = ends.FirstOrDefault(e => Math.Abs(e.Station.Value - opening.Min) <= Tolerance);
                 var b = ends.FirstOrDefault(e => Math.Abs(e.Station.Value - opening.Max) <= Tolerance);
-                if (a == null || b == null) continue;
+                if (a == null || b == null)
+                {
+                    if (roundCuts.Contains(opening.Instance.Id)) RoundWidth(run, opening, sign, offset);
+                    continue;
+                }
                 bool left = opening.Min - run.Min <= run.Max - opening.Max;
                 var start = left ? a.Station : b.Station;
                 // Follow the recess up to a perpendicular partition on the same
@@ -241,6 +246,8 @@ internal sealed partial class PlanDimensions
                             (neighbour.Axis - start.Value) * s.Normal > 0)
                         .OrderBy(s => Math.Max(0, Math.Max(s.Low - run.Axis, run.Axis - s.High)))
                         .Select(s => s.Station).FirstOrDefault() ?? start;
+                    datum = RecessDatum(run, neighbour, opening, start, datum,
+                        left ? pair.Left.Station : pair.Right.Station, run.Axis + side * near);
                     if (Create([datum, pair.Left.Station, pair.Right.Station], run.Horizontal, run.Axis + side * near,
                         $"Отверстие и примыкание · стены {id}, {neighbour.Wall.Id}", run.Axis, keepSide: true))
                         measuredWalls.Add(neighbour.Wall.Id);
@@ -255,6 +262,11 @@ internal sealed partial class PlanDimensions
             var r = cut[i];
             if (l.Face.FaceNormal.DotProduct(axis) < 0.99999 || r.Face.FaceNormal.DotProduct(axis) > -0.99999) continue;
             withOpenings.Add(id);
+            // This jamb shares its short return with a shaft. Reserve the
+            // clear width on the room side before drawing the long section.
+            if (sillDoorSides.TryGetValue(id, out var roomSide) &&
+                Create([l.Station, r.Station], run.Horizontal, run.Axis + roomSide * offset,
+                    $"Ширина проёма у подоконника · стена {id}", run.Axis, keepSide: true)) continue;
             var ties = returns.Where(t => Math.Abs(t.Limit - l.Station.Value) <= Tolerance ||
                     Math.Abs(t.Limit - r.Station.Value) <= Tolerance)
                 .Where(t => !supports.Any(s => s.Horizontal == run.Horizontal &&
@@ -335,6 +347,14 @@ internal sealed partial class PlanDimensions
                     plan.Issues.RemoveRange(before, plan.Issues.Count - before);
                 }
             }
+            var bay = openingBays.FirstOrDefault(b => b.Jamb == run);
+            if (bay != null && stations.Count == 3)
+            {
+                var before = plan.Issues.Count;
+                if (Create(stations, run.Horizontal, run.Axis + bay.Direction * Step,
+                    $"Проём · стена {id}", run.Axis, keepSide: true)) continue;
+                plan.Issues.RemoveRange(before, plan.Issues.Count - before);
+            }
             if (!Create(stations, run.Horizontal, run.Axis + (ties?.Key ?? sign) * offset, $"Проём · стена {id}", run.Axis, keepSide: ties != null) &&
                 stations.Count > 2)
                 Create([l.Station, r.Station], run.Horizontal, run.Axis + sign * offset, $"Ширина проёма · стена {id}", run.Axis);
@@ -362,9 +382,10 @@ internal sealed partial class PlanDimensions
     // At a door return the two inside faces also give the clear room depth.
     // Prefer a real partition face at the far end of the opening wall. Do
     // not use a remote wall beyond a shaft just because it is parallel.
-    private Station? OppositeReturn(Run run, double cross)
+    private Station? OppositeReturn(Run run, double cross, Run? jamb = null)
     {
-        var joins = runs.Where(other => other.Horizontal != run.Horizontal && withOpenings.Contains(other.Wall.Id) &&
+        var joins = runs.Where(other => (jamb == null || other == jamb) &&
+            other.Horizontal != run.Horizontal && withOpenings.Contains(other.Wall.Id) &&
             Math.Min(Math.Abs(other.Min - run.Axis), Math.Abs(other.Max - run.Axis)) <= run.Wall.Width + Tolerance &&
             other.Axis >= run.Min - Tolerance && other.Axis <= run.Max + Tolerance);
         foreach (var join in joins)
@@ -386,7 +407,7 @@ internal sealed partial class PlanDimensions
 
     private readonly HashSet<ElementId> measuredWalls = [];
 
-    private void CrossWalls(bool firstPass, bool early = false)
+    private void CrossWalls(bool firstPass, bool early = false, bool atLining = false)
     {
         foreach (bool horizontal in new[] { true, false })
         {
@@ -400,6 +421,7 @@ internal sealed partial class PlanDimensions
             foreach (var run in pending)
             {
                 if (done.Contains(run.Wall.Id)) continue;
+                if (atLining && !openingBays.Any(b => b.Jamb == run)) continue;
                 bool atOpening = withOpenings.Contains(run.Wall.Id) ||
                     OppositeReturn(run, (run.Min + run.Max) / 2) != null;
                 if (firstPass != atOpening) continue;
@@ -414,50 +436,55 @@ internal sealed partial class PlanDimensions
                     var pair = sides[r.Wall.Id];
                     return OnFace(pair.Left, position) && OnFace(pair.Right, position);
                 }
-                List<Station> best = [];
-                double cross = 0;
-                bool tied = false;
-                foreach (double fraction in new[] { 0.5, 0.25, 0.75, 0.1, 0.9 })
+                (List<Station> Points, double Position, bool Tied) Candidate(Run subject)
                 {
-                    var position = run.Min + fraction * (run.Max - run.Min);
-                    if (!SolidAt(run, position)) continue;
-                    var section = pending.Where(r => !done.Contains(r.Wall.Id) && SolidAt(r, position)).ToList();
-                    var pair = sides[run.Wall.Id];
-                    var centre = (pair.Left.Station.Value + pair.Right.Station.Value) / 2;
-                    var bases = walls.Where(r => concrete.Contains(r.Wall.Id) && SolidAt(r, position))
-                        .Select(r => sides[r.Wall.Id])
-                        .Select(p => centre < p.Left.Station.Value ? p.Left.Station : p.Right.Station)
-                        .OrderBy(x => Math.Abs(x.Value - centre));
-                    var anchor = StructuralAnchor(run, horizontal, centre, position) ??
-                        bases.FirstOrDefault(b => b.Value <= pair.Left.Station.Value + Tolerance ||
-                        b.Value >= pair.Right.Station.Value - Tolerance);
-                    // Without a structural face use the adjacent partition:
-                    // the dimension then shows clear room width plus thickness.
-                    anchor ??= walls.Where(r => r.Wall.Id != run.Wall.Id && SolidAt(r, position) &&
-                            mainWalls.Contains(r.Wall.Id))
-                        .Select(r => sides[r.Wall.Id])
-                        .Select(p => centre < p.Left.Station.Value ? p.Left.Station : p.Right.Station)
-                        .Where(b => Math.Abs(b.Value - centre) > run.Wall.Width / 2 + Tolerance)
-                        .OrderBy(b => Math.Abs(b.Value - centre)).FirstOrDefault();
-                    var stations = new List<Station> { pair.Left.Station, pair.Right.Station };
-                    if (anchor != null)
+                    List<Station> best = [];
+                    double cross = 0;
+                    bool tied = false;
+                    foreach (double fraction in new[] { 0.5, 0.25, 0.75, 0.1, 0.9 })
                     {
-                        stations.Add(anchor);
-                        var low = Math.Min(centre, anchor.Value);
-                        var high = Math.Max(centre, anchor.Value);
-                        foreach (var r in section)
+                        var position = subject.Min + fraction * (subject.Max - subject.Min);
+                        if (!SolidAt(subject, position)) continue;
+                        var section = pending.Where(r => !done.Contains(r.Wall.Id) && SolidAt(r, position)).ToList();
+                        var pair = sides[subject.Wall.Id];
+                        var centre = (pair.Left.Station.Value + pair.Right.Station.Value) / 2;
+                        var bases = walls.Where(r => concrete.Contains(r.Wall.Id) && SolidAt(r, position))
+                            .Select(r => sides[r.Wall.Id])
+                            .Select(p => centre < p.Left.Station.Value ? p.Left.Station : p.Right.Station)
+                            .OrderBy(x => Math.Abs(x.Value - centre));
+                        var anchor = StructuralAnchor(subject, horizontal, centre, position) ??
+                            bases.FirstOrDefault(b => b.Value <= pair.Left.Station.Value + Tolerance ||
+                            b.Value >= pair.Right.Station.Value - Tolerance);
+                        // Without a structural face use the adjacent partition:
+                        // the dimension then shows clear room width plus thickness.
+                        anchor ??= walls.Where(r => r.Wall.Id != subject.Wall.Id && SolidAt(r, position) &&
+                                mainWalls.Contains(r.Wall.Id))
+                            .Select(r => sides[r.Wall.Id])
+                            .Select(p => centre < p.Left.Station.Value ? p.Left.Station : p.Right.Station)
+                            .Where(b => Math.Abs(b.Value - centre) > subject.Wall.Width / 2 + Tolerance)
+                            .OrderBy(b => Math.Abs(b.Value - centre)).FirstOrDefault();
+                        var stations = new List<Station> { pair.Left.Station, pair.Right.Station };
+                        if (anchor != null)
                         {
-                            var other = sides[r.Wall.Id];
-                            if (other.Left.Station.Value < low || other.Right.Station.Value > high) continue;
-                            stations.Add(other.Left.Station);
-                            stations.Add(other.Right.Station);
+                            stations.Add(anchor);
+                            var low = Math.Min(centre, anchor.Value);
+                            var high = Math.Max(centre, anchor.Value);
+                            foreach (var r in section)
+                            {
+                                var other = sides[r.Wall.Id];
+                                if (other.Left.Station.Value < low || other.Right.Station.Value > high) continue;
+                                stations.Add(other.Left.Station);
+                                stations.Add(other.Right.Station);
+                            }
                         }
+                        if (stations.Count <= best.Count) continue;
+                        best = stations;
+                        tied = anchor != null;
+                        cross = position;
                     }
-                    if (stations.Count <= best.Count) continue;
-                    best = stations;
-                    tied = anchor != null;
-                    cross = position;
+                    return (best, cross, tied);
                 }
+                var (best, cross, tied) = Candidate(run);
                 if (early && (best.Count != 3 || !best.Any(s => Doc.GetElement(s.Reference.ElementId) is RevitLinkInstance) ||
                     best.Max(s => s.Value) - best.Min(s => s.Value) < 4 * plan.Paper)) continue;
                 if (early && shortPier)
@@ -481,14 +508,133 @@ internal sealed partial class PlanDimensions
                     .Concat(Enumerable.Range(1, Math.Min(120, (int)((run.Max - run.Min) / plan.Paper)))
                         .Select(i => run.Min + i * plan.Paper))
                     .Where(x => SolidAt(run, x)).Distinct().ToList();
+                string Pair(Station a, Station b) => Key([a.Reference, b.Reference]);
+                bool Covered(Station a, Station b) =>
+                    measuredSpans.Contains(horizontal, Pair(a, b), a.Value, b.Value);
+                // A long return may cross another partition. Once the depth
+                // has been measured from the far side, keep the closer tie.
+                bool IntermediateFace(Run wall, Station depth, List<Station> tie)
+                {
+                    if (tie.Count != 3) return false;
+                    var edge = sides[wall.Wall.Id];
+                    return PlanCrossMeasurements.IntermediateFace(edge.Left.Station.Value,
+                        edge.Right.Station.Value, depth.Value, tie[2].Value);
+                }
                 var opposite = OppositeReturn(run, cross);
+                if (opposite != null && IntermediateFace(run, opposite, best) &&
+                    walls.Any(w => w.Wall.Id == opposite.Reference.ElementId && SolidAt(w, cross)) &&
+                    Covered(opposite, opposite.Value > best[1].Value ? best[1] : best[0]))
+                    opposite = null;
+                void ReserveSplitPier(Run wall)
+                {
+                    if (wall.Max - wall.Min > 5 * plan.Paper) return;
+                    // A separate short pier in line with this face can lose
+                    // its only outside label when the clear span gets a leader.
+                    foreach (var piece in pending.Where(r => r != wall && !done.Contains(r.Wall.Id) &&
+                        r.Max - r.Min < 4 * plan.Paper && Math.Abs(r.Axis - wall.Axis) <= Tolerance &&
+                        Math.Abs(r.Wall.Width - wall.Wall.Width) <= Tolerance &&
+                        Math.Min(Math.Abs(r.Min - wall.Max), Math.Abs(wall.Min - r.Max)) <= plan.Paper))
+                    {
+                        var single = Candidate(piece);
+                        if (single.Points.Count != 2 || OppositeReturn(piece, single.Position) != null) continue;
+                        var outwards = Math.Sign(piece.Min - wall.Min);
+                        int before = plan.Issues.Count;
+                        if (Create(single.Points, horizontal, single.Position + outwards * 5 * plan.Paper,
+                            $"Толщина простенка · стена {piece.Wall.Id}", single.Position, fixedSection: true))
+                        {
+                            done.Add(piece.Wall.Id);
+                            untied.Add(piece.Wall.Id);
+                        }
+                        else plan.Issues.RemoveRange(before, plan.Issues.Count - before);
+                    }
+                }
+                bool DrawTie(IReadOnlyList<Station> points, string label, List<double> positions)
+                {
+                    if (points.Count != 3 || early)
+                        return Create(points, horizontal, cross, label, cross, sections: positions);
+
+                    var own = sides[run.Wall.Id];
+                    var left = own.Left.Station;
+                    var right = own.Right.Station;
+                    var datum = points[2];
+                    bool before = datum.Value < left.Value - Tolerance;
+                    if (!before && datum.Value <= right.Value + Tolerance)
+                        return Create(points, horizontal, cross, label, cross, sections: positions);
+
+                    // A shared thickness can belong to two independent sections.
+                    // Only shorten a row when the *clear span* already exists.
+                    var inside = before ? left : right;
+                    if (Covered(inside, datum))
+                    {
+                        if (Covered(left, right))
+                        {
+                            // Rebuild both sides of the work list on repeat.
+                            // A complete existing four-face row has already
+                            // supplied the opposite width in this section.
+                            if (sides.TryGetValue(datum.Reference.ElementId, out var end) &&
+                                Covered(end.Left.Station, end.Right.Station) &&
+                                existing.Contains(Key([left.Reference, right.Reference,
+                                    end.Left.Station.Reference, end.Right.Station.Reference])))
+                                done.Add(datum.Reference.ElementId);
+                            plan.Existing++;
+                            return true;
+                        }
+                        return Create([left, right], horizontal, cross, label, cross, sections: positions);
+                    }
+
+                    // Ask the other partition for its own tie before consuming
+                    // it. An independent structural datum takes precedence.
+                    var other = pending.FirstOrDefault(r => r.Wall.Id == datum.Reference.ElementId &&
+                        r != run && !done.Contains(r.Wall.Id));
+                    if (other != null && !Covered(left, right))
+                    {
+                        var far = sides[other.Wall.Id];
+                        var contact = before ? far.Right.Station : far.Left.Station;
+                        var outside = before ? far.Left.Station : far.Right.Station;
+                        var reverse = Candidate(other);
+                        var anchor = OppositeReturn(other, reverse.Position) ??
+                            (reverse.Points.Count == 3 ? reverse.Points[2] : null);
+                        if (anchor != null && (!SolidAt(other, cross) || !IntermediateFace(other, anchor, reverse.Points)) &&
+                            Math.Abs(contact.Value - datum.Value) <= Tolerance &&
+                            Math.Abs(anchor.Value - inside.Value) <= Tolerance &&
+                            Pair(contact, anchor) == Pair(inside, datum) && !Covered(contact, outside))
+                        {
+                            var common = new[] { cross, reverse.Position }.Concat(positions).Distinct()
+                                .Where(x => SolidAt(run, x) && SolidAt(other, x)).ToList();
+                            if (common.Count > 0)
+                            {
+                                ReserveSplitPier(run);
+                                ReserveSplitPier(other);
+                                int start = plan.Issues.Count;
+                                var joined = new[] { left, right, contact, outside }.OrderBy(s => s.Value).ToList();
+                                // Keep the intended line of a return even
+                                // when Revit extends the far witnesses to it.
+                                if (WriteDimension(joined, horizontal, cross, label, cross,
+                                    sections: common, joinedTie: true))
+                                {
+                                    if (retryLabels != null)
+                                    {
+                                        var oppositeLabel = $"Толщина и привязка · стена {other.Wall.Id}";
+                                        if (retryLabels.Contains(oppositeLabel)) placedOnRetry.Add(oppositeLabel);
+                                    }
+                                    done.Add(other.Wall.Id);
+                                    return true;
+                                }
+                                // Keep the first tie and dimension only the
+                                // missing width when the opposite wall is visited.
+                                plan.Issues.RemoveRange(start, plan.Issues.Count - start);
+                            }
+                        }
+                    }
+                    return Create(points, horizontal, cross, label, cross, sections: positions);
+                }
                 if (opposite != null)
                 {
                     var sidesHere = sides[run.Wall.Id];
                     var label = $"Глубина у проёма · стена {run.Wall.Id}";
                     var issueCount = plan.Issues.Count;
                     var depth = new[] { sidesHere.Left.Station, sidesHere.Right.Station, opposite };
-                    if (Create(depth, horizontal, cross, label, cross, sections: sections))
+                    if (DrawTie(depth, label, sections))
                     {
                         done.Add(run.Wall.Id);
                         continue;
@@ -500,8 +646,7 @@ internal sealed partial class PlanDimensions
                 // The dimension is drawn in the section through the chosen walls.
                 // Keep its text clear of the wall hatching and the other direction.
                 int issueStart = plan.Issues.Count;
-                if (Create(best, horizontal, cross, $"Толщина и привязка · стена {run.Wall.Id}", cross,
-                    sections: sections.Where(SectionFits).ToList()))
+                if (DrawTie(best, $"Толщина и привязка · стена {run.Wall.Id}", sections.Where(SectionFits).ToList()))
                 {
                     // The single face used as a datum does not give the
                     // thickness of that wall. Only retire complete pairs.
