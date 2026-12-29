@@ -101,17 +101,19 @@ internal static class PlanDimensionLayout
     private static double Width(Label label, double size) =>
         Math.Max(1.6, (label.Text.Length == 0 ? 4 : label.Text.Length) * 0.66 + 0.18) * size;
 
-    public static void ReserveExisting(PlanContext plan, Dimension dim, bool release = false)
+    public static void ReserveExisting(PlanContext plan, Dimension dim, PlanLayout? destination = null,
+        PlanLayout? routes = null, bool release = false)
     {
+        var target = destination ?? plan.Layout;
         void Text(PlanBox box)
         {
-            if (release) plan.Layout.Release(box);
-            else plan.Layout.Reserve(box);
+            if (release) target.Release(box);
+            else target.Reserve(box);
         }
         void LineBox(PlanBox box)
         {
-            if (release) plan.Layout.ReleaseDimension(box);
-            else plan.Layout.Dimension(box);
+            if (release) target.ReleaseDimension(box);
+            else target.Dimension(box);
         }
         try
         {
@@ -124,6 +126,27 @@ internal static class PlanDimensionLayout
                     var size = TextSize(plan, dim);
                     foreach (var label in Read(dim))
                     {
+                        if (destination != null)
+                        {
+                            // A pipe row can run beside an existing shelf. Reserve the actual
+                            // route instead of blocking the full rectangle up to its text.
+                            double width = Width(label, size);
+                            var head = plan.Project(label.Position);
+                            target.Reserve(new PlanDimensionText(head, width, size + 1.1 * plan.Paper, horizontal)
+                                .Bounds.Expand(0.25 * plan.Paper));
+                            var centre = plan.Project(label.Origin);
+                            if (Math.Abs(horizontal ? head.Y - centre.Y : head.X - centre.X) > 0.01 * plan.Paper)
+                            {
+                                double sign = Math.Sign((label.Origin - label.Position).DotProduct(along));
+                                var elbow = plan.Project(label.Position + along * (sign * width * 0.43));
+                                target.Leader(centre, elbow);
+                                routes?.Leader(centre, elbow);
+                                routes?.Leader(elbow, plan.Project(label.Position - along * (sign * width * 0.43)));
+                            }
+                            target.Stroke(PlanBox.Span(plan.Project(label.Origin - along * (label.Length / 2)),
+                                plan.Project(label.Origin + along * (label.Length / 2))).Expand(0.18 * plan.Paper));
+                            continue;
+                        }
                         var bounds = new PlanDimensionText(plan.Project(label.Position), Width(label, size),
                             size + 1.65 * plan.Paper, horizontal).Bounds;
                         Text(bounds.Expand(0.35 * plan.Paper));
@@ -148,7 +171,8 @@ internal static class PlanDimensionLayout
 
     public static DimensionLane Arrange(PlanContext plan, Dimension dim, IReadOnlyList<double> stations,
         bool horizontal, double axis, double? wallAxis, bool keepSide, IReadOnlyList<double>? sections,
-        bool corridor, bool fixedSection, bool clearPiers, double? jointGrid, Dimension? previousJoint)
+        bool corridor, bool fixedSection = false, bool clearPiers = false, double? jointGrid = null,
+        Dimension? previousJoint = null)
     {
         double paper = plan.Paper;
         var size = TextSize(plan, dim);
@@ -218,8 +242,11 @@ internal static class PlanDimensionLayout
             bool shortTie = !corridor && wallAxis == axis && sections != null && widths.Count is >= 2 and <= 4;
             if (shortTie && !plan.Layout.FitsBesideMarkedOpening(lane.Point(stations[0], position),
                 lane.Point(stations[widths.Count], position), size + 1.65 * paper)) continue;
+            // ISZH uses a fixed row without a wall. Keep its through route
+            // without applying the wall section rules for AR labels.
             if (!lane.Fit(plan.Layout, stations, origin, widths, size + 1.65 * paper, wallAxis.HasValue,
-                through: wallAxis == axis || fixedSection, corridor: corridor, fixedSection: fixedSection)) continue;
+                through: wallAxis == axis || fixedSection, corridor: corridor,
+                fixedSection: fixedSection && wallAxis.HasValue)) continue;
             if (shortTie && lane.Labels.Any(label => !plan.Layout.FitsBesideMarkedOpening(
                 new(label.Bounds.Left, label.Bounds.Bottom), new(label.Bounds.Right, label.Bounds.Top),
                 label.Height + 0.35 * paper))) continue;

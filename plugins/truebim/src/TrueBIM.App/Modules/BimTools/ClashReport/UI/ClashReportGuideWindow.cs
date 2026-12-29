@@ -107,7 +107,7 @@ public sealed class ClashReportGuideWindow : TrueBimWindow
 
         body.Children.Add(CreateCallout(
             "Самый короткий сценарий",
-            "Добавить файл → выбрать строку → Показать в 3D → исправить модель → поставить статус «Исправленная» → Сохранить.",
+            "Добавить файл → выбрать строку → Показать в 3D → исправить модель → поставить статус «Исправлено» → Сохранить.",
             SuccessBrush,
             SuccessBackgroundBrush));
         return body;

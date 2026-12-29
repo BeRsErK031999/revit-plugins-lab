@@ -1,0 +1,12 @@
+{
+  "id": "RepeatSheets",
+  "text": "Листы по образцу",
+  "icon": "SheetNumbering",
+  "module": "RepeatSheets",
+  "command": "RepeatSheetsCommand",
+  "guid": "0CE4B55C-9C2F-4D80-BCCA-4605A52808E0",
+  "revitYears": [
+    "2024"
+  ],
+  "availability": "RebarDetailingCommandAvailability"
+}

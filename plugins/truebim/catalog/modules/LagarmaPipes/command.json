@@ -1,0 +1,11 @@
+{
+  "id": "LagarmaPipes",
+  "text": "ЛАГАРМА · Трубы Р11",
+  "icon": "ScheduleRegister",
+  "module": "Lagarma",
+  "command": "LagarmaPipesCommand",
+  "guid": "D7C1B046-1151-425D-B68B-14E7890F0A6D",
+  "revitYears": [
+    "2021"
+  ]
+}

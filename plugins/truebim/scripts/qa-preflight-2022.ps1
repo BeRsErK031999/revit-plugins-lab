@@ -86,7 +86,7 @@ try {
     Add-Check -Name "Installed add-in manifest" -Passed $true -Message $addinPath
 
     [xml] $addin = Get-Content $addinPath
-    $assemblyPath = [string] $addin.RevitAddIns.AddIn.Assembly
+    $assemblyPath = [string] $addin.SelectSingleNode('/RevitAddIns/AddIn[Name="TrueBIM"]/Assembly').InnerText
     if (-not (Test-AbsolutePath $assemblyPath)) {
         throw "Add-in Assembly path is not absolute: '$assemblyPath'."
     }

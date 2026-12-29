@@ -1,4 +1,4 @@
-#if REVIT2024_OR_GREATER && NET48
+#if TRUEBIM_SLAB_OPENINGS && (REVIT2022_OR_GREATER || TRUEBIM_SLAB_LEGACY)
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Structure;
 using static TrueBIM.App.Modules.SlabReinforcement.SlabGeometry;
@@ -16,7 +16,7 @@ internal static class SlabEnds
         var topType = o.Bars[direction];
         var bottomType = o.Bars[direction + 2];
         var endType = o.EndType(direction);
-        double leg = o.Leg(endType) * Mm, radius = endType.BarModelDiameter / 2;
+        double leg = o.Leg(endType) * Mm, radius = endType.ModelDiameter() / 2;
         var rows = new SortedDictionary<long, (List<Span> Upper, List<Span> Lower)>();
         foreach (var area in areas)
             foreach (var id in area.GetRebarInSystemIds())
@@ -83,8 +83,8 @@ internal static class SlabEnds
                     bool placed = false;
                     foreach (int side in new[] { 1, -1 })
                     {
-                        XYZ top = web + cross * (side * (radius + topType.BarModelDiameter / 2)) + g.N * g.Coord(p, g.N);
-                        XYZ bottom = web + cross * (side * (radius + bottomType.BarModelDiameter / 2)) + g.N * g.Coord(q, g.N);
+                        XYZ top = web + cross * (side * (radius + topType.ModelDiameter() / 2)) + g.N * g.Coord(p, g.N);
+                        XYZ bottom = web + cross * (side * (radius + bottomType.ModelDiameter() / 2)) + g.N * g.Coord(q, g.N);
                         double shift = CoverShift(g, top, bottom, inward, o.EndCover * Mm + radius, Math.Max(0, room));
                         if (double.IsNaN(shift))
                             continue;
@@ -119,7 +119,7 @@ internal static class SlabEnds
             {
                 int j = i + 1;
                 double pitch = j < list.Count ? list[j].Station - list[i].Station : 0;
-                if (pitch > Tolerance && Math.Abs(topType.BarModelDiameter - bottomType.BarModelDiameter) < Tolerance)
+                if (pitch > Tolerance && Math.Abs(topType.ModelDiameter() - bottomType.ModelDiameter()) < Tolerance)
                     while (j < list.Count && Math.Abs(list[j].Station - list[i].Station - (j - i) * pitch) < Tolerance && j - i < 1000)
                         j++;
                 var e = list[i];
@@ -131,7 +131,7 @@ internal static class SlabEnds
                     Line.CreateBound(e.Top, e.Bottom),
                     Line.CreateBound(e.Bottom, e.Bottom + arm)
                 };
-                var bar = Rebar.CreateFromCurvesAndShape(d, bend, endType, null, null, floor, normal, curves, RebarHookOrientation.Left, RebarHookOrientation.Left);
+                var bar = SlabApi.CreateBar(floor, bend, endType, normal, curves);
                 if (bar == null)
                     throw new InvalidOperationException($"Revit не принял форму 200 у ряда {e.Station / Mm:F0} мм.");
                 if (j - i > 1)

@@ -1,0 +1,23 @@
+<Project>
+  <PropertyGroup>
+    <RevitYear Condition="'$(RevitYear)' == ''">2024</RevitYear>
+    <RevitApiRoot Condition="'$(RevitApiRoot)' == ''">$(ProgramW6432)/Autodesk/Revit $(RevitYear)</RevitApiRoot>
+    <TargetFramework>net48</TargetFramework>
+    <TargetFramework Condition="$(RevitYear) &gt;= 2025">net8.0-windows</TargetFramework>
+    <TargetFramework Condition="'$(RevitYear)' == '2027'">net10.0-windows</TargetFramework>
+    <DefineConstants Condition="$(RevitYear) &gt;= 2020">$(DefineConstants);REVIT2020_OR_GREATER</DefineConstants>
+    <DefineConstants Condition="$(RevitYear) &gt;= 2021">$(DefineConstants);REVIT2021_OR_GREATER</DefineConstants>
+    <DefineConstants Condition="$(RevitYear) &gt;= 2022">$(DefineConstants);REVIT2022_OR_GREATER</DefineConstants>
+    <DefineConstants Condition="$(RevitYear) &gt;= 2023">$(DefineConstants);REVIT2023_OR_GREATER</DefineConstants>
+    <DefineConstants Condition="$(RevitYear) &gt;= 2024">$(DefineConstants);REVIT2024_OR_GREATER</DefineConstants>
+    <DefineConstants Condition="$(RevitYear) &gt;= 2026">$(DefineConstants);REVIT2026_OR_GREATER</DefineConstants>
+  </PropertyGroup>
+  <Target Name="ValidateStandaloneApi" BeforeTargets="ResolveReferences">
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(RevitYear)', '^20(19|2[0-7])$'))" Text="Expected Revit 2019-2027." />
+    <GetAssemblyIdentity AssemblyFiles="$(RevitApiRoot)/RevitAPI.dll;$(RevitApiRoot)/RevitAPIUI.dll">
+      <Output TaskParameter="Assemblies" ItemName="RevitIdentity" />
+    </GetAssemblyIdentity>
+    <Error Condition="!$([System.String]::Copy('%(RevitIdentity.Version)').StartsWith('$(RevitYear.Substring(2)).'))"
+           Text="Wrong API for Revit $(RevitYear): %(RevitIdentity.Identity)" />
+  </Target>
+</Project>

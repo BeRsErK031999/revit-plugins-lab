@@ -36,8 +36,10 @@ public sealed class ScheduleRegisterCommand : IExternalCommand
             ScheduleRegisterTemplateInspector inspector = new(new ScheduleRegisterTemplateValidator());
             ScheduleRegisterTemplateInspection inspection = inspector.Inspect(document);
             SchedulePlacementCollector collector = new();
+            IReadOnlyList<ScheduleRegisterTarget> targets = inspector.FindTargets(document, logger);
+            HashSet<long> registerIds = targets.Select(target => target.ScheduleId!.Value).ToHashSet();
             IReadOnlyList<ScheduleRegisterSheetOption> sheetOptions = new ScheduleRegisterSheetCatalogService()
-                .Collect(document, selectedElementIds);
+                .Collect(document, selectedElementIds, registerIds);
 
             logger.Info(
                 $"Schedule Register window opening. Document='{document.Title}'; "
@@ -49,7 +51,9 @@ public sealed class ScheduleRegisterCommand : IExternalCommand
                 settingsStorage,
                 collector.CollectParameterNames(document),
                 inspection,
-                sheetOptions);
+                sheetOptions,
+                targets,
+                RevitElementIds.GetValue(uiDocument.ActiveView.Id));
             if (RevitModalWindowService.ShowDialog(
                     window,
                     commandData.Application.MainWindowHandle) != true)
@@ -69,30 +73,11 @@ public sealed class ScheduleRegisterCommand : IExternalCommand
                 return Result.Succeeded;
             }
 
-            inspection = inspector.Inspect(document);
-            PrepareTemplate(
-                commandData.Application.Application,
-                uiDocument,
-                document,
-                selectedSheetIds,
-                settings,
-                inspection,
-                inspector,
-                logger);
-            inspection = inspector.Inspect(document);
-            if (!inspection.IsValid)
-            {
-                throw new InvalidOperationException(
-                    "Подготовленный шаблон не прошёл контрольную проверку: "
-                    + string.Join(" ", inspection.Validation.Issues));
-            }
-
-            ViewSchedule template = inspector.FindTemplate(document)
-                                    ?? throw new InvalidOperationException("Проверенный шаблон не найден перед копированием.");
             ScheduleRegisterCollectionResult collection = collector.Collect(
                 document,
                 selectedSheetIds,
-                settings);
+                settings,
+                registerIds);
             ScheduleRegisterAggregationResult aggregation = new ScheduleRegisterAggregationService()
                 .Aggregate(collection.Placements);
             logger.Info(
@@ -110,19 +95,59 @@ public sealed class ScheduleRegisterCommand : IExternalCommand
                 .Concat(aggregation.Warnings)
                 .Distinct()
                 .ToArray();
-            ScheduleRegisterCreationResult result = new ScheduleRegisterWriter(inspector, logger)
-                .Create(document, template, aggregation.Rows, warnings);
-            ViewSchedule? createdSchedule = document.GetElement(
-                RevitElementIds.Create(result.ScheduleId)) as ViewSchedule;
-            if (createdSchedule is not null)
+            ScheduleRegisterWriter writer = new(inspector, logger);
+            ScheduleRegisterCreationResult result;
+            if (window.UpdateTargetId is long targetId)
             {
-                uiDocument.ActiveView = createdSchedule;
+                if (!registerIds.Contains(targetId)
+                    || document.GetElement(RevitElementIds.Create(targetId)) is not ViewSchedule target)
+                {
+                    throw new InvalidOperationException("Выбранная ведомость недоступна.");
+                }
+
+                var rows = ConfirmUpdate(target, aggregation.Rows, selectedSheetIds.Length);
+                if (rows is null)
+                {
+                    return Result.Cancelled;
+                }
+
+                result = writer.Update(document, target, rows, warnings);
+            }
+            else
+            {
+                inspection = inspector.Inspect(document);
+                PrepareTemplate(
+                    commandData.Application.Application,
+                    uiDocument,
+                    document,
+                    selectedSheetIds,
+                    settings,
+                    inspection,
+                    inspector,
+                    logger);
+                inspection = inspector.Inspect(document);
+                if (!inspection.IsValid)
+                {
+                    throw new InvalidOperationException(
+                        "Подготовленный шаблон не прошёл контрольную проверку: "
+                        + string.Join(" ", inspection.Validation.Issues));
+                }
+
+                ViewSchedule template = inspector.FindTemplate(document)
+                                        ?? throw new InvalidOperationException("Проверенный шаблон не найден перед копированием.");
+                result = writer.Create(document, template, aggregation.Rows, warnings);
+            }
+            ViewSchedule? resultSchedule = document.GetElement(
+                RevitElementIds.Create(result.ScheduleId)) as ViewSchedule;
+            if (resultSchedule is not null && uiDocument.ActiveView.Id != resultSchedule.Id)
+            {
+                uiDocument.ActiveView = resultSchedule;
             }
 
             logger.Info(
                 $"Schedule Register completed. ScheduleId={result.ScheduleId}; "
                 + $"Name='{result.ScheduleName}'; Rows={result.RowCount}; Warnings={result.Warnings.Count}.");
-            ShowCompletion(result, selectedSheetIds.Length, collection.ExcludedByFilterCount);
+            ShowCompletion(result, selectedSheetIds.Length, collection.ExcludedByFilterCount, window.UpdateTargetId.HasValue);
             return Result.Succeeded;
         }
         catch (OperationCanceledException)
@@ -132,12 +157,12 @@ public sealed class ScheduleRegisterCommand : IExternalCommand
         }
         catch (Exception exception)
         {
-            logger.Error("Failed to create Schedule Register.", exception);
+            logger.Error("Schedule Register failed.", exception);
             message = exception.Message;
             TaskDialog dialog = new(DialogTitle)
             {
                 TitleAutoPrefix = false,
-                MainInstruction = "Не удалось создать ведомость спецификаций.",
+                MainInstruction = "Не удалось сформировать ведомость спецификаций.",
                 MainContent = "Изменения отменены. Подробности сохранены в логах TrueBIM.",
                 ExpandedContent = exception.Message,
                 CommonButtons = TaskDialogCommonButtons.Close
@@ -231,15 +256,76 @@ public sealed class ScheduleRegisterCommand : IExternalCommand
         dialog.Show();
     }
 
+    private static IReadOnlyList<ScheduleRegisterRow>? ConfirmUpdate(
+        ViewSchedule target, IReadOnlyList<ScheduleRegisterRow> rows, int sheetCount)
+    {
+        var snapshot = ScheduleRegisterTemplateInspector.CreateSnapshot(target);
+        var validation = new ScheduleRegisterTemplateValidator().Validate(snapshot);
+        if (!ScheduleRegisterTemplateInspector.CanUpdate(target, validation))
+        {
+            TaskDialog.Show(DialogTitle, "Проверьте заголовок, три столбца и отсутствие объединённых ячеек в строках данных. Ведомость не изменена.");
+            return null;
+        }
+
+        var previous = snapshot.HeaderRows.Skip(validation.DataStartRowIndex).ToArray();
+        ScheduleRegisterNotePlan plan = ScheduleRegisterNoteService.Match(previous, rows);
+        TaskDialog dialog = new(DialogTitle)
+        {
+            TitleAutoPrefix = false,
+            MainInstruction = $"Обновить «{target.Name}»?",
+            MainContent = $"Выбрано листов — {sheetCount}. Строк после пересчёта — {rows.Count}. "
+                          + "Все текущие строки будут заменены, включая добавленные вручную.",
+            CommonButtons = TaskDialogCommonButtons.Cancel,
+            DefaultButton = TaskDialogResult.Cancel,
+            AllowCancellation = true
+        };
+        if (plan.NoteCount == 0)
+        {
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Обновить ведомость");
+            return dialog.Show() == TaskDialogResult.CommandLink1 ? rows : null;
+        }
+
+        dialog.MainContent += Environment.NewLine + $"В столбце «Примечание» заполнено ячеек — {plan.NoteCount}.";
+        dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Сохранить примечания",
+            "Сопоставить строки по наименованию, а при совпадении названий также по листам.");
+        dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Очистить примечания и обновить");
+        TaskDialogResult choice = dialog.Show();
+        if (choice == TaskDialogResult.CommandLink2)
+        {
+            return rows;
+        }
+
+        if (choice != TaskDialogResult.CommandLink1)
+        {
+            return null;
+        }
+
+        if (plan.Unmatched.Count == 0)
+        {
+            return plan.Rows;
+        }
+
+        new TaskDialog(DialogTitle)
+        {
+            TitleAutoPrefix = false,
+            MainInstruction = "Не все примечания удалось сопоставить. Ведомость не изменена.",
+            MainContent = "Проверьте выбор листов и совпадающие наименования. Спорные строки приведены в подробностях.",
+            ExpandedContent = string.Join(Environment.NewLine, plan.Unmatched),
+            CommonButtons = TaskDialogCommonButtons.Close
+        }.Show();
+        return null;
+    }
+
     private static void ShowCompletion(
         ScheduleRegisterCreationResult result,
         int sheetCount,
-        int excludedCount)
+        int excludedCount,
+        bool updated)
     {
         TaskDialog dialog = new(DialogTitle)
         {
             TitleAutoPrefix = false,
-            MainInstruction = $"Создана «{result.ScheduleName}».",
+            MainInstruction = updated ? $"Обновлена «{result.ScheduleName}»." : $"Создана «{result.ScheduleName}».",
             MainContent = $"Обработано листов: {sheetCount}. Строк в ведомости: {result.RowCount}. Исключено фильтром: {excludedCount}.",
             CommonButtons = TaskDialogCommonButtons.Close
         };

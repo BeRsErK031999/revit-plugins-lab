@@ -1,0 +1,11 @@
+{
+  "id": "LagarmaFrame",
+  "text": "ЛАГАРМА · Нарезка рамкой",
+  "icon": "SelectionBox",
+  "module": "Lagarma",
+  "command": "LagarmaFrameCommand",
+  "guid": "D5ACF141-F48C-4904-BDF6-D16D56B05049",
+  "revitYears": [
+    "2021"
+  ]
+}

@@ -1,0 +1,11 @@
+<Project>
+  <!-- IszhCommands.cs is shared by the seven individually registered tools. -->
+  <Import Project="Print/Dependencies.targets" />
+  <Import Project="PlanAnnotations/Dependencies.targets" />
+  <ItemGroup>
+    <Compile Include="$(AppSource)/Commands/IszhCommands.cs;$(AppSource)/Commands/OpenPrintCommand.cs;$(AppSource)/Commands/PlanAnnotationsCommand.cs;$(AppSource)/Commands/ClashReportCommand.cs" />
+    <Compile Include="$(AppSource)/Modules/Print/**/*.cs;$(AppSource)/Modules/PlanAnnotations/**/*.cs;$(AppSource)/Modules/SelectionBox/**/*.cs;$(AppSource)/Modules/BimTools/ClashReport/**/*.cs" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+  </ItemGroup>
+</Project>

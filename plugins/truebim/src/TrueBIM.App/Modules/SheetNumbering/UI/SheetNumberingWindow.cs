@@ -693,6 +693,11 @@ public sealed class SheetNumberingWindow : TrueBimWindow
             return;
         }
 
+        AssignInvisibleDuplicateSuffixes();
+    }
+
+    private void AssignInvisibleDuplicateSuffixes()
+    {
         HashSet<long> previewSheetIds = previewRows
             .Where(row => row.IsSelected && !string.IsNullOrWhiteSpace(row.PreviewNumber))
             .Select(row => row.Sheet.ElementId)
@@ -1138,14 +1143,18 @@ public sealed class SheetNumberingWindow : TrueBimWindow
         return TrueBimUi.CreateSecondaryButton(text, icon, isEnabled: isEnabled, minWidth: minWidth);
     }
 
+    // Grouping and column sorting can put the same row at different view and source indices.
+    private int SelectedPreviewIndex =>
+        previewGrid.SelectedItem is PreviewRow row ? previewRows.IndexOf(row) : -1;
+
     private void MoveSelectedRowUp()
     {
-        ApplyManualOrderChange(orderService.MoveUp(previewRows.ToList(), previewGrid.SelectedIndex));
+        ApplyManualOrderChange(orderService.MoveUp(previewRows.ToList(), SelectedPreviewIndex));
     }
 
     private void MoveSelectedRowDown()
     {
-        ApplyManualOrderChange(orderService.MoveDown(previewRows.ToList(), previewGrid.SelectedIndex));
+        ApplyManualOrderChange(orderService.MoveDown(previewRows.ToList(), SelectedPreviewIndex));
     }
 
     private void MoveSelectedRowToPosition()
@@ -1156,7 +1165,7 @@ public sealed class SheetNumberingWindow : TrueBimWindow
             return;
         }
 
-        ApplyManualOrderChange(orderService.MoveToPosition(previewRows.ToList(), previewGrid.SelectedIndex, targetPosition));
+        ApplyManualOrderChange(orderService.MoveToPosition(previewRows.ToList(), SelectedPreviewIndex, targetPosition));
     }
 
     private void ApplyManualOrderChange(SheetPreviewOrderChange<PreviewRow> change)
@@ -1168,6 +1177,15 @@ public sealed class SheetNumberingWindow : TrueBimWindow
         }
 
         SelectPreviewOrder(PreviewOrder.Manual);
+        if (previewGrid.Items.SortDescriptions.Count > 0)
+        {
+            previewGrid.Items.SortDescriptions.Clear();
+            foreach (DataGridColumn column in previewGrid.Columns)
+            {
+                column.SortDirection = null;
+            }
+        }
+
         suppressSelectionLogging = true;
         previewRows.Clear();
 
@@ -1178,7 +1196,7 @@ public sealed class SheetNumberingWindow : TrueBimWindow
 
         suppressSelectionLogging = false;
         UpdatePositions();
-        previewGrid.SelectedIndex = change.SelectedIndex;
+        previewGrid.SelectedItem = previewRows[change.SelectedIndex];
         InvalidatePreview("Порядок листов изменен вручную. Выполните предпросмотр заново.");
         UpdateManualOrderButtons();
     }
@@ -1193,7 +1211,7 @@ public sealed class SheetNumberingWindow : TrueBimWindow
 
     private void UpdateManualOrderButtons()
     {
-        int index = previewGrid.SelectedIndex;
+        int index = SelectedPreviewIndex;
         bool hasSelection = index >= 0 && index < previewRows.Count;
         moveUpButton.IsEnabled = hasSelection && index > 0;
         moveDownButton.IsEnabled = hasSelection && index < previewRows.Count - 1;

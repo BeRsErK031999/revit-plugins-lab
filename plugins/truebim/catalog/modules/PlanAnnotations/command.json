@@ -1,0 +1,11 @@
+{
+  "id": "PlanAnnotations",
+  "text": "Оформление планов",
+  "icon": "DatumExtents",
+  "module": "PlanAnnotations",
+  "command": "PlanAnnotationsCommand",
+  "guid": "33C6FB29-6142-44E0-8E04-EFB7C44FDA75",
+  "revitYears": [
+    "2024"
+  ]
+}

@@ -55,12 +55,15 @@ internal static class SlabReinforcementService
         return list;
     }
 
-#if REVIT2024_OR_GREATER && NET48
+#if REVIT2022_OR_GREATER || TRUEBIM_SLAB_LEGACY
     internal static SlabResult Apply(Floor floor, XYZ direction, Line? firstEdge, Line? secondEdge, SlabOptions options)
     {
         var d = floor.Document;
         var geometry = new SlabGeometry(floor, direction);
         options.Validate(geometry);
+#if TRUEBIM_SLAB_LEGACY
+        SlabBackground.ValidateLegacyHost(floor, geometry);
+#endif
         var straight = SlabOptions.Shape(d, "000");
         var bend = SlabOptions.Shape(d, "200");
         var owned = Owned(floor);

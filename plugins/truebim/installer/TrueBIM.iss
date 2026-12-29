@@ -1,5 +1,5 @@
 #define AppName "TrueBIM"
-#define AppVersion "0.2.108"
+#define AppVersion "0.2.133"
 #define Publisher "TrueBIM"
 
 #ifndef ExcludeRevit2019
@@ -27,6 +27,9 @@
   #endif
 #endif
 #ifndef ExcludeRevit2022
+  #if !FileExists("..\..\..\dist\revit\2022\Modules\Structures\TrueBIM.Structures.Revit2022.dll") || !FileExists("..\..\..\dist\revit\2022\Modules\Structures\TrueBIM.Structures.Pdf.exe")
+    #error Missing Structures for Revit 2022. Run build-installer.ps1 first.
+  #endif
   #if !FileExists("..\..\..\dist\revit\2022\TrueBIM.App.dll")
     #error Missing dist\revit\2022\TrueBIM.App.dll. Run build-installer.ps1 first.
   #endif
@@ -43,6 +46,9 @@
   #endif
 #endif
 #ifndef ExcludeRevit2024
+  #if !FileExists("..\..\..\dist\revit\2024\Modules\Structures\TrueBIM.Structures.Revit2024.dll") || !FileExists("..\..\..\dist\revit\2024\Modules\Structures\TrueBIM.Structures.Pdf.exe")
+    #error Missing Structures for Revit 2024. Run build-installer.ps1 first.
+  #endif
   #if !FileExists("..\..\..\dist\revit\2024\TrueBIM.App.dll")
     #error Missing dist\revit\2024\TrueBIM.App.dll. Run build-installer.ps1 first.
   #endif
@@ -432,6 +438,9 @@ begin
   ManifestPath := AddinDir + '\TrueBIM.addin';
   ForceDirectories(AddinDir);
 
+  StringChangeEx(AssemblyPath, '&', '&amp;', True);
+  StringChangeEx(AssemblyPath, '<', '&lt;', True);
+  StringChangeEx(AssemblyPath, '>', '&gt;', True);
   SetArrayLength(ManifestLines, 11);
   ManifestLines[0] := '<?xml version="1.0" encoding="utf-8" standalone="no"?>';
   ManifestLines[1] := '<RevitAddIns>';

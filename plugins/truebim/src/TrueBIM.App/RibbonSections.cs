@@ -24,7 +24,7 @@ public static class RibbonSections
 
     public static bool Show(string panel, string section) => panel == section;
 
-    internal static Action Bind(ComboBox selector, Dictionary<string, RibbonPanel> panels, RibbonItem? menu)
+    internal static Action Bind(ComboBox selector, Dictionary<string, RibbonPanel> panels, RibbonItem? menu, RibbonItem? structures = null)
     {
         var members = new Dictionary<string, string>();
         string saved = All;
@@ -43,6 +43,7 @@ public static class RibbonSections
         {
             foreach (var panel in panels) panel.Value.Visible = Show(panel.Key, section);
             if (menu != null) menu.Visible = section == All;
+            if (structures != null) structures.Visible = section == All || section == TrueBimRibbon.KrPanelName;
         }
         var active = members[selector.Current.Name];
         Apply(active);

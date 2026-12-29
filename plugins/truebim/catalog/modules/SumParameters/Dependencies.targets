@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup>
+    <Page Include="$(AppSource)/Modules/$(ModulePath)/*.xaml" Link="Modules/$(ModulePath)/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

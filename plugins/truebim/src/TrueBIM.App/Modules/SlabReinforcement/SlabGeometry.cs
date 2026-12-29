@@ -55,15 +55,14 @@ internal sealed class SlabGeometry
         if (length > shortCurveTolerance)
         {
             using var segment = Line.CreateBound(a, b);
-            return !EdgesNear(a, b).Any(border => border.Intersect(segment) == SetComparisonResult.Overlap);
+            return !EdgesNear(a, b).Any(border => SlabApi.Intersection(border, segment) == SetComparisonResult.Overlap);
         }
         // A real concrete web can be narrower than the shortest line Revit can create.
         // Intersect its supporting line and keep only hits on the requested segment.
         var mid = (a + b) / 2;
         using var test = Line.CreateUnbound(a, (b - a) / length);
         foreach (var border in EdgesNear(a, b))
-            if (border.Intersect(test, out var hits) == SetComparisonResult.Overlap && hits != null &&
-                hits.Cast<IntersectionResult>().Any(h => h.XYZPoint.DistanceTo(mid) <= length / 2 + 1e-9))
+            if (SlabApi.OverlapPoints(border, test).Any(p => p.DistanceTo(mid) <= length / 2 + 1e-9))
                 return false;
         return true;
     }
@@ -100,9 +99,8 @@ internal sealed class SlabGeometry
             length
         };
         foreach (var border in EdgesNear(start, end))
-            if (border.Intersect(ray, out var hits) == SetComparisonResult.Overlap && hits != null)
-                foreach (IntersectionResult hit in hits)
-                    cuts.Add((hit.XYZPoint - start).DotProduct(axis));
+            foreach (var point in SlabApi.OverlapPoints(border, ray))
+                cuts.Add((point - start).DotProduct(axis));
         double prev = 0;
         foreach (double next in cuts)
         {

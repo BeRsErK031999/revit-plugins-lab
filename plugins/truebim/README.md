@@ -1,6 +1,14 @@
 # TrueBIM
 
-В **0.2.108** в меню **TrueBIM → Инструменты → Параметры** появились [«Перечень значений»](docs/assets/ScheduleLists.pdf) для Revit 2022–2024 и [«Сумма параметров»](docs/sum-parameters.md) для Revit 2024. Откройте спецификацию для записи перечней по группам или выделите элементы для подсчёта сумм.
+В разделе ИСЖ команда [«Оформление труб»](docs/iszh.md#оформление-труб) размещает марки и размеры по образцу оформленного плана. Откройте чистый план и проверьте результат перед подтверждением. Наведите указатель на любую из десяти кнопок ИСЖ и нажмите **F1**, чтобы открыть [методичку с иллюстрациями](src/TrueBIM.App/Modules/Iszh/Guide/index.html).
+
+В меню **КР** доступны [сравнение сеток плиты с ЛИРА до записи и поиск различий DXF](modules/structures/docs/iso-comparison.md), [изополя на стенах](modules/structures/docs/iso-wall-match.md) и [детали примыканий](modules/structures/docs/wall-details.md). Для каждой из этих задач достаточно общей установки TrueBIM для Revit 2022 или 2024.
+
+В **0.2.120** команды [армирования и выпуска КЖ](modules/structures/README.md) находятся на вкладке **TrueBIM** в меню **КР** для Revit 2022 и 2024. Выберите «Все разделы» или «КР». Для обрамления отверстий с предпросмотром в Revit 2024 используйте существующую команду «Обрамление отверстий». Сначала проверьте работу на копии проекта.
+
+[Переход с отдельной установки](installer/README.md) · [Сборка одной команды](modules/structures/README.md#сборка-одной-команды)
+
+В меню **TrueBIM → Инструменты → Параметры** доступны [«Перечень значений»](docs/assets/ScheduleLists.pdf) для Revit 2022–2024 и [«Сумма параметров»](docs/sum-parameters.md) для Revit 2019–2027. Откройте спецификацию для записи перечней по группам или выделите элементы для подсчёта сумм.
 
 В **0.2.107** список **TrueBIM → Раздел** переключает набор команд на ленте. В [панели ИСЖ](docs/iszh.md) собраны девять инструментов для листов, размеров, обрезки, коллизий, раскраски и экспорта. Начальный раздел можно выбрать при установке.
 
@@ -154,7 +162,7 @@ The first installed module is `sheet-numbering`. The app also contains core ribb
 - `Координация > Замена семейств` — замена экземпляров между категориями с фильтром по видам/проекту, сохранением положения и проверкой параметров/аннотаций. Тот же инструмент открывается из диспетчера семейств. См. [docs/family-replacement.md](docs/family-replacement.md).
 - `БИМ > Видимость` - active-view category visibility control. It lets users turn controllable Revit categories on and off in the current view, with grouping, search, status text, logging, manual QA notes, and automated ribbon metadata smoke tests.
 - `Проверка модели > Проверка параметров` - read-only validation of instance/type parameters against a manually selected CSV/XLSX requirements table, with optional loaded-link scope and CSV error export. See [docs/parameter-audit.md](docs/parameter-audit.md).
-- `Оформление > Ведомость спецификаций` - builds a new manual register from sheets checked in a searchable project sheet list, with bulk selection of sheets containing schedules, segment aggregation, duplicate diagnostics, optional parameter filtering, self-repair of filled template rows, and safe structural recovery. Filter and template settings open from the creation window. See [docs/schedule-register.md](docs/schedule-register.md).
+- `Оформление > Ведомость спецификаций` - creates or updates a register from sheets grouped by the current Project Browser organization. Updating replaces manual rows and offers to keep or clear notes. The command supports search, bulk selection, segment aggregation, duplicate diagnostics, parameter filtering and template recovery. See [docs/schedule-register.md](docs/schedule-register.md).
 
 ## Current completion status
 
@@ -173,9 +181,30 @@ Technical targets:
 
 ## Отдельные установщики для каталога Академии
 
-Из корня репозитория запустите `./plugins/truebim/catalog/Build-Standalone.ps1 -RevitYear 2021`. Скрипт собирает команды каталога с API установленного Revit 2021. Параметр `-CatalogId` ограничивает сборку выбранными командами, `-OutputDirectory` задаёт папку для EXE. По умолчанию целевой версией остаётся Revit 2024. Установщики разных лет имеют отдельные записи удаления и размещают манифесты в каталоге Addins соответствующего года.
+Список [academy.json](catalog/academy.json) фиксирует 38 карточек Revit. Для каждой версии 2019–2027 сборщик использует 37 команд TrueBIM и отдельную [«Маркировку панелей»](../vernadskogo/README.md). Внутренние инструменты и самостоятельные команды модуля Structures в список не входят.
 
-Для Revit 2021 сборщик выпускает 36 EXE TrueBIM, включая «Обрамление отверстий». Ещё один установщик, «Маркировка панелей», собирается в [проекте Вернадского](../vernadskogo/README.md). «Армирование плит» пока доступно для Revit 2024. Для переноса на 2021 требуется реализовать точное размещение и исключение рядов фоновой арматуры средствами этой версии API.
+Из корня репозитория в PowerShell 7.2+ выполните нужную команду.
+
+```powershell
+$build = './plugins/truebim/catalog/Build-Academy.ps1'
+& $build -List
+& $build -Years 2021,2024 -CatalogId SheetNumbering,PanelMarking -OutputDirectory ./dist/example
+& $build -RevitApiRoots @{ '2019'='D:\API\2019'; '2020'='D:\API\2020'; '2027'='D:\API\2027' }
+./plugins/truebim/scripts/test-catalog.ps1 -AcademyOnly -CatalogDirectory ./dist/catalog -Unpacker D:\Tools\innounp.exe -EvidencePath ./dist/checks.json
+```
+
+По умолчанию результат записывается в `dist/catalog/<год>`. Для повторной сборки выберите новую выходную папку. Если цель не собирается, сценарий продолжает остальные и в конце перечисляет ошибки. Для проверки одного года передайте `-Years 2021` обоим сценариям. Обычный `Build-Standalone.ps1` сохраняет значение по умолчанию 2024 и принимает каталог библиотек через `-RevitApiRoot`. Сборка для 2027 ищет SDK 10 в локальном `tools/.dotnet` или в выбранной установке dotnet. Тесты «Вернадского» используют SDK 8. Ссылочные библиотеки Autodesk в EXE не включаются.
+
+Статическая проверка контролирует год ссылок на API, доступность классов, регистрацию, иконки и состав EXE. Манифест «Вернадского» создаётся при установке. Установку, удаление, совместную работу соседних лет, открытие из меню и результат на копии модели проверяйте отдельно.
+
+### Ограничения отдельных команд
+
+- В 2019–2021 «Армирование плит» требует цельную прямоугольную плиту без отверстий и скосов. Раскладка использует области с постоянным шагом. Несовпадение стержней с расчётом вызывает откат. Ограничение относится только к армированию, «Обрамление отверстий» собирается отдельно.
+- В 2019–2021 «Разделить контуры» ищет и выделяет элементы с несколькими областями. Разделение с сохранением привязок требует Revit 2022 или новее.
+- В 2019–2022 «Рамка выбора» запрашивает подтверждение для локальных элементов или повторный выбор внутри связи. Смешанный выбор поддерживается с 2023.
+- До 2022 встроенный PDF-экспорт недоступен. Для PDF нужен совместимый драйвер. Системные потолки заменяются перекрытиями только при явном выборе этого режима. Есть ограничения фильтров пустых значений при импорте таблиц и раскраске.
+
+### Архив проверок
 
 11.12.2026 все 37 пакетов для Revit 2021 прошли установку и штатное удаление в Windows Sandbox. Проверены публичные классы из манифестов, ссылки установленных DLL на API 2021 и сохранность двух параллельно установленных пакетов 2024. На DLL из пяти установщиков прошли 95 тестов .NET Framework 4.8, в том числе расчёт падения напряжения, нумерация листов и панелей, именование фасадов витражей и группировка отверстий. Функциональная проверка этих сборок на моделях Revit 2021 ещё предстоит.
 

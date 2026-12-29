@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TrueBIM.Structures.Core\TrueBIM.Structures.Core.csproj" />
+    <Compile Include="..\..\src\TrueBIM.Structures.Revit\Readers\SlabGeometry.cs" Link="SlabGeometry.cs" />
+  </ItemGroup>
+</Project>

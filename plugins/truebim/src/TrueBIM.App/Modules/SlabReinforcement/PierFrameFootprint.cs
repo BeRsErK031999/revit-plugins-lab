@@ -60,7 +60,7 @@ internal sealed class PierFrameFootprint : IDisposable
         double gap = double.MaxValue;
         foreach (var outline in outlines)
         {
-            if (outline.Any(c => hole.Any(h => c.Intersect(h) != SetComparisonResult.Disjoint))) return 0;
+            if (outline.Any(c => hole.Any(h => SlabApi.Intersection(c, h) != SetComparisonResult.Disjoint))) return 0;
             gap = Math.Min(gap, OpeningPier.Closest(hole, outline).Width);
         }
         return gap;

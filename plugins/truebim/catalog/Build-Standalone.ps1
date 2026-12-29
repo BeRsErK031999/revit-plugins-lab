@@ -1,13 +1,15 @@
 [CmdletBinding()]
 param(
     [string[]] $CatalogId,
+    [switch] $List,
     [string] $OutputDirectory = (Join-Path $PSScriptRoot '../artifacts/catalog'),
     [string] $Compiler = (Join-Path $env:LOCALAPPDATA 'Programs/Inno Setup 6/ISCC.exe'),
-    [ValidateSet('2021','2024')] [string] $RevitYear = '2024'
+    [string] $RevitApiRoot,
+    [ValidateSet('2019','2020','2021','2022','2023','2024','2025','2026','2027')] [string] $RevitYear = '2024'
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../scripts/resolve-dotnet-sdk.ps1')
-$dotnet = Resolve-DotNetSdk
+. (Join-Path $PSScriptRoot '../../Invoke-RevitBuild.ps1')
 $version = ([xml](Get-Content -Raw (Join-Path $PSScriptRoot '../Version.props'))).Project.PropertyGroup.Version
 $installerVersion = "$version.1"
 $commands = @(Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot 'commands.json') | ConvertFrom-Json)
@@ -19,16 +21,36 @@ foreach ($definition in $definitions) {
     }
     $commands += $item
 }
+$structures = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot '../modules/structures/module.json') | ConvertFrom-Json
+foreach ($item in $structures.commands) {
+    if ($item.id -in $commands.id -or $item.guid -in $commands.guid) { throw "Duplicate catalog entry $($item.id)" }
+    $commands += $item
+}
 foreach ($id in $CatalogId) {
     if ($id -notin $commands.id) { throw "Unknown command: $id" }
 }
 $unsupported = @($commands | Where-Object { $_.revitYears -and $RevitYear -notin $_.revitYears })
+if ($List) {
+    $commands | Where-Object { $_.id -notin $unsupported.id -and (!$CatalogId -or $_.id -in $CatalogId) } |
+        Sort-Object id | Select-Object id, text, command, @{ Name = 'RevitYear'; Expression = { $RevitYear } }
+    return
+}
+$dotnet = Resolve-DotNetSdk
+if (!$RevitApiRoot) { $RevitApiRoot = Join-Path $env:ProgramW6432 "Autodesk/Revit $RevitYear" }
+$RevitApiRoot = (Resolve-Path -LiteralPath $RevitApiRoot).Path
 foreach ($item in $unsupported) {
     if ($item.id -in $CatalogId) { throw "$($item.id) does not support Revit $RevitYear." }
     if (!$CatalogId) { Write-Warning "Skipping $($item.id) for Revit $RevitYear." }
 }
 $output = [IO.Directory]::CreateDirectory($OutputDirectory).FullName
+$selected = @($structures.commands | Where-Object {
+    (!$CatalogId -or $_.id -in $CatalogId) -and $RevitYear -in $_.revitYears
+})
+if ($selected.Count) {
+    & (Join-Path $PSScriptRoot 'Build-StructuresCatalog.ps1') -Items $selected -Year $RevitYear -OutputDirectory $output -Compiler $Compiler -ProductVersion $installerVersion -DotNet $dotnet
+}
 foreach ($item in $commands) {
+    if ($item.id -in $structures.commands.id) { continue }
     if ($CatalogId -and $item.id -notin $CatalogId) { continue }
     if ($item.id -in $unsupported.id) { continue }
     $id = $item.id
@@ -43,7 +65,12 @@ foreach ($item in $commands) {
             if ($item.availability) { "static IExternalCommandAvailability Availability(TrueBIM.App.Commands.$($item.availability) value) => value;" }
         )
         @('using Autodesk.Revit.UI;', 'internal static class CatalogEntryPoints {') + $checks + '}' | Set-Content -Encoding UTF8 -LiteralPath $contract
-        & $dotnet build (Join-Path $PSScriptRoot 'Standalone.csproj') -c Release -o $payload "-p:BaseIntermediateOutputPath=$work/obj/" "-p:CatalogContract=$contract" "-p:RevitYear=$RevitYear" "-p:CatalogId=$id" "-p:CommandClass=$($item.command)" "-p:ModulePath=$($item.module)" --nologo
+        Invoke-RevitBuild $dotnet $RevitYear $work @(
+            (Join-Path $PSScriptRoot 'Standalone.csproj'), '-c', 'Release', '-o', $payload, '--nologo',
+            "-p:BaseIntermediateOutputPath=$work/obj/", "-p:CatalogContract=$contract",
+            "-p:RevitYear=$RevitYear", "-p:RevitApiRoot=$RevitApiRoot", "-p:CatalogId=$id",
+            "-p:CommandClass=$($item.command)", "-p:ModulePath=$($item.module)"
+        )
         if ($LASTEXITCODE -ne 0) { throw "Build failed: $id" }
         $library = "TrueBIM.Catalog.$id"
         if (!(Test-Path (Join-Path $payload "$library.dll"))) { throw "Missing assembly: $library" }

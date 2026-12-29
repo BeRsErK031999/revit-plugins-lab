@@ -19,6 +19,11 @@ public sealed class SelectionBoxCommand : IExternalCommand
             SelectionBoxRequest.Start(commandData.Application);
             return Result.Succeeded;
         }
+        catch (Exception exception) when (exception is Autodesk.Revit.Exceptions.OperationCanceledException
+            or System.OperationCanceledException)
+        {
+            return Result.Cancelled;
+        }
         catch (InvalidOperationException exception)
         {
             TaskDialog.Show("Рамка выбора", exception.Message);

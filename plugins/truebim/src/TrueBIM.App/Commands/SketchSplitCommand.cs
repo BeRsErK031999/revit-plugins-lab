@@ -1,7 +1,7 @@
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
-#if REVIT2022_OR_GREATER
+#if REVIT2022_OR_GREATER || TRUEBIM_SKETCH_PREVIEW
 using TrueBIM.App.Modules.SketchSplit;
 #endif
 
@@ -14,7 +14,7 @@ public sealed class SketchSplitCommand : IExternalCommand
 
     public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
     {
-#if REVIT2022_OR_GREATER
+#if REVIT2022_OR_GREATER || TRUEBIM_SKETCH_PREVIEW
         var ui = data.Application.ActiveUIDocument;
         if (ui == null || ui.Document.IsFamilyDocument) return Result.Cancelled;
         var doc = ui.Document;
@@ -27,12 +27,25 @@ public sealed class SketchSplitCommand : IExternalCommand
         var candidates = choice == TaskDialogResult.CommandLink1
             ? new FilteredElementCollector(doc).WherePasses(new ElementMulticlassFilter(new[] { typeof(Floor), typeof(Ceiling) })).WhereElementIsNotElementType().ToElements()
             : selected.Select(doc.GetElement).Where(e => e is Floor or Ceiling).ToList();
+#if REVIT2022_OR_GREATER
         var service = new SketchSplitService();
+#else
+        scope.Dispose();
+#endif
         var found = new List<(Element Element, int Count)>();
         var issues = new List<string>();
         foreach (var e in candidates)
         {
-            try { int count = service.CountParts(e); if (count > 1) found.Add((e, count)); }
+            try
+            {
+#if TRUEBIM_SKETCH_PREVIEW
+                var sketch = SketchIslands.GetSketch(e) ?? throw new InvalidOperationException("Не найден однозначный эскиз.");
+                int count = SketchIslands.Read(sketch).Count;
+#else
+                int count = service.CountParts(e);
+#endif
+                if (count > 1) found.Add((e, count));
+            }
             catch (Exception ex) { issues.Add($"ID {e.Id}: {ex.Message}"); }
         }
         if (found.Count == 0)
@@ -48,6 +61,13 @@ public sealed class SketchSplitCommand : IExternalCommand
                 (x.Element.Pinned ? " · закреплён" : "") + (x.Element.GroupId != ElementId.InvalidElementId ? $" · группа {x.Element.GroupId}" : ""))) + Details(issues),
             CommonButtons = TaskDialogCommonButtons.Cancel
         };
+#if TRUEBIM_SKETCH_PREVIEW
+        preview.MainContent = "В Revit 2019–2021 доступен только поиск. Для разделения с сохранением привязок нужен Revit 2022 или новее. Геометрия не изменится.";
+        preview.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Выделить найденные элементы");
+        if (preview.Show() != TaskDialogResult.CommandLink1) return Result.Cancelled;
+        ui.Selection.SetElementIds(found.Select(item => item.Element.Id).ToList());
+        return Result.Succeeded;
+#else
         preview.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Разделить найденные элементы");
         if (preview.Show() != TaskDialogResult.CommandLink1) return Result.Cancelled;
         bool allowGroup = false, allowPin = false;
@@ -81,12 +101,13 @@ public sealed class SketchSplitCommand : IExternalCommand
             ExpandedContent = string.Join("\n", issues)
         }.Show();
         return Result.Succeeded;
+#endif
 #else
         TaskDialog.Show(Title,"Редактирование эскизов этой командой доступно с Revit 2022.");
         return Result.Cancelled;
 #endif
     }
-#if REVIT2022_OR_GREATER
+#if REVIT2022_OR_GREATER || TRUEBIM_SKETCH_PREVIEW
     private static string Details(List<string> items) => items.Count == 0 ? "" : "\n" + string.Join("\n", items);
     private static TaskDialogResult Protection(string title, string skip, string process, string info)
     {

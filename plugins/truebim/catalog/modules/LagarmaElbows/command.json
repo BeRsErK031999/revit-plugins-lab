@@ -1,0 +1,11 @@
+{
+  "id": "LagarmaElbows",
+  "text": "ЛАГАРМА · Отводы Р20",
+  "icon": "ScheduleRegister",
+  "module": "Lagarma",
+  "command": "LagarmaElbowsCommand",
+  "guid": "D8B1811A-2B0C-4217-B3E3-9293FD9E72F4",
+  "revitYears": [
+    "2021"
+  ]
+}

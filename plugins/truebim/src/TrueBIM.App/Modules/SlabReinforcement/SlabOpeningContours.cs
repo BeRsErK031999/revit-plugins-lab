@@ -11,8 +11,10 @@ internal static class SlabOpeningContours
     {
         var sketchOwner = SlabApi.OpeningSketchOwner(floor.Document);
         var result = new List<SlabOpeningContour>();
-        var bottomSides = new HashSet<int>(InnerLoops(g.Bottom)
-            .SelectMany(loop => loop.Edges.Select(e => Side(e, g.Bottom).Id)));
+        // GeometryObject.Equals compares Revit's internal geometry identifiers, including
+        // in 2019/2020 where GeometryObject.Id is not exposed. Keep the faces in this read only.
+        var bottomSides = new HashSet<Face>(InnerLoops(g.Bottom)
+            .SelectMany(loop => loop.Edges.Select(e => Side(e, g.Bottom))));
         foreach (var loop in InnerLoops(g.Top))
         {
             var owners = new HashSet<ElementId>();
@@ -69,7 +71,7 @@ internal static class SlabOpeningContours
     }
 
     private static Face Side(Edge edge, Face face) =>
-        edge.GetFace(0).Id == face.Id ? edge.GetFace(1) : edge.GetFace(0);
+        edge.GetFace(0).Equals(face) ? edge.GetFace(1) : edge.GetFace(0);
 
     private static HashSet<ElementId> Sources(Floor floor, Face face, Func<Sketch, Element?> sketchOwner)
     {
@@ -85,12 +87,12 @@ internal static class SlabOpeningContours
         return ids;
     }
 
-    private static bool ReachesBottom(Floor floor, Face side, HashSet<ElementId> sources, HashSet<int> bottomSides, SlabGeometry g, Func<Sketch, Element?> sketchOwner)
+    private static bool ReachesBottom(Floor floor, Face side, HashSet<ElementId> sources, HashSet<Face> bottomSides, SlabGeometry g, Func<Sketch, Element?> sketchOwner)
     {
-        if (bottomSides.Contains(side.Id)) return true;
+        if (bottomSides.Contains(side)) return true;
         // A stepped cut or a layered slab can split the reveal into several faces.
         var pending = new Queue<Face>();
-        var seen = new HashSet<int> { side.Id, g.Top.Id, g.Bottom.Id };
+        var seen = new HashSet<Face> { side, g.Top, g.Bottom };
         pending.Enqueue(side);
         while (pending.Count > 0)
         {
@@ -99,8 +101,8 @@ internal static class SlabOpeningContours
             foreach (Edge edge in loop)
             {
                 var other = Side(edge, face);
-                if (!seen.Add(other.Id) || !Sources(floor, other, sketchOwner).Overlaps(sources)) continue;
-                if (bottomSides.Contains(other.Id)) return true;
+                if (!seen.Add(other) || !Sources(floor, other, sketchOwner).Overlaps(sources)) continue;
+                if (bottomSides.Contains(other)) return true;
                 pending.Enqueue(other);
             }
         }

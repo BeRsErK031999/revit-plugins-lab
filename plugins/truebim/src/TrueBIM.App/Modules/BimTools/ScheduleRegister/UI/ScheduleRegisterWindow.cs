@@ -28,6 +28,11 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
         VerticalAlignment = VerticalAlignment.Center
     };
     private readonly Button runButton;
+    private readonly Button updateButton;
+    private readonly ComboBox targetBox = new() { Style = TrueBimStyles.CreateComboBoxStyle() };
+    private readonly TextBlock targetHint = new() { TextWrapping = TextWrapping.Wrap, Foreground = TrueBimBrushes.TextSecondary };
+    private readonly ScheduleRegisterSheetGroups groups;
+    private readonly ScheduleRegisterTarget? activeTarget;
     private readonly Button readinessButton;
     private readonly Border readinessCard;
     private readonly Border sheetCard;
@@ -40,7 +45,9 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
         ScheduleRegisterSettingsStorage settingsStorage,
         IReadOnlyList<string> parameterNames,
         ScheduleRegisterTemplateInspection templateInspection,
-        IReadOnlyList<ScheduleRegisterSheetOption> sheetOptions)
+        IReadOnlyList<ScheduleRegisterSheetOption> sheetOptions,
+        IReadOnlyList<ScheduleRegisterTarget>? targets = null,
+        long? activeViewId = null)
     {
         this.settingsStorage = settingsStorage ?? throw new ArgumentNullException(nameof(settingsStorage));
         this.parameterNames = parameterNames ?? throw new ArgumentNullException(nameof(parameterNames));
@@ -50,7 +57,7 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
 
         Title = "Ведомость спецификаций";
         Width = 980;
-        Height = 740;
+        Height = 820;
         MinWidth = 780;
         MinHeight = 600;
         ResizeMode = ResizeMode.CanResize;
@@ -64,12 +71,13 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
 
         sheetView = CollectionViewSource.GetDefaultView(sheets);
         sheetView.Filter = MatchesSearch;
+        groups = new ScheduleRegisterSheetGroups(sheetView, sheets, UpdateSelection);
         searchInput.MinWidth = 300;
         AutomationProperties.SetName(searchInput, "Поиск листов");
         searchInput.TextChanged += (_, _) =>
         {
             sheetView.Refresh();
-            RefreshState();
+            RefreshSelectionState(expand: true);
         };
 
         runButton = TrueBimUi.CreatePrimaryButton(
@@ -78,6 +86,18 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
             Confirm,
             minWidth: 175);
         AutomationProperties.SetName(runButton, "Создать ведомость по выбранным листам");
+
+        targets ??= Array.Empty<ScheduleRegisterTarget>();
+        activeTarget = targets.FirstOrDefault(target => target.ScheduleId == activeViewId);
+        targetBox.DisplayMemberPath = nameof(ScheduleRegisterTarget.Name);
+        targetBox.ItemsSource = new[] { new ScheduleRegisterTarget(activeTarget?.ScheduleId, "- ведомость в открытом окне") }
+            .Concat(targets).ToArray();
+        targetBox.SelectedIndex = 0;
+        AutomationProperties.SetName(targetBox, "Ведомость для обновления");
+        updateButton = TrueBimUi.CreateSecondaryButton(
+            "Обновить существующую ведомость", TrueBimIcon.Refresh, ConfirmUpdate, minWidth: 270);
+        AutomationProperties.SetName(updateButton, "Обновить существующую ведомость");
+        targetBox.SelectionChanged += (_, _) => RefreshSelectionState();
 
         readinessCard = CreateReadinessCard();
         sheetCard = CreateSheetCard();
@@ -97,8 +117,8 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
 
         ApplyTrueBimShell(
             TrueBimUi.CreateHeader(
-                "Создание ведомости спецификаций",
-                "Снимите галочки с лишних листов, проверьте фильтр в настройках и нажмите «Создать ведомость».",
+                "Ведомость спецификаций",
+                "Отметьте листы для создания новой ведомости или обновления существующей.",
                 TrueBimIcon.ScheduleRegister),
             CreateCommandBar(),
             CreateBody(),
@@ -115,6 +135,8 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
         };
         RefreshState();
     }
+
+    public long? UpdateTargetId { get; private set; }
 
     public IReadOnlyList<long> SelectedSheetIds => sheets
         .Where(sheet => sheet.IsSelected)
@@ -199,11 +221,24 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
         Grid body = new();
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         body.Children.Add(readinessCard);
 
         Grid.SetRow(sheetCard, 1);
         body.Children.Add(sheetCard);
+        StackPanel update = new() { Margin = new Thickness(0, 10, 0, 0) };
+        update.Children.Add(TrueBimUi.CreateFieldLabel("Ведомость для обновления"));
+        DockPanel actions = new();
+        DockPanel.SetDock(updateButton, Dock.Right);
+        updateButton.Margin = new Thickness(8, 0, 0, 0);
+        actions.Children.Add(updateButton);
+        actions.Children.Add(targetBox);
+        update.Children.Add(actions);
+        targetHint.Margin = new Thickness(0, 4, 0, 0);
+        update.Children.Add(targetHint);
+        Grid.SetRow(update, 2);
+        body.Children.Add(update);
         return body;
     }
 
@@ -253,7 +288,7 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
         content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         content.Children.Add(new TextBlock
         {
-            Text = "Листы для обработки",
+            Text = "Листы из Диспетчера проекта",
             FontSize = TrueBimTheme.SectionTitleFontSize,
             FontWeight = FontWeights.SemiBold,
             Foreground = TrueBimBrushes.TextPrimary,
@@ -281,6 +316,7 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
             CanUserAddRows = false,
             CanUserDeleteRows = false,
             CanUserReorderColumns = false,
+            CanUserSortColumns = false,
             IsReadOnly = true,
             ItemsSource = sheetView,
             SelectionMode = DataGridSelectionMode.Extended,
@@ -293,11 +329,17 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
                       + "Для нескольких выделенных строк можно переключить галочки пробелом."
         };
         ScrollViewer.SetCanContentScroll(grid, true);
+        for (int level = 0; level < sheetView.GroupDescriptions.Count; level++)
+        {
+            grid.GroupStyle.Add(ScheduleRegisterSheetGroups.CreateStyle(level));
+        }
+
+        VirtualizingPanel.SetIsVirtualizingWhenGrouping(grid, true);
         VirtualizingPanel.SetIsVirtualizing(grid, true);
         VirtualizingPanel.SetVirtualizationMode(grid, VirtualizationMode.Recycling);
         grid.PreviewKeyDown += (_, args) =>
         {
-            if (args.Key != Key.Space)
+            if (args.Key != Key.Space || args.OriginalSource is CheckBox)
             {
                 return;
             }
@@ -322,9 +364,9 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
             nameof(ScheduleRegisterSheetOption.SheetName),
             new DataGridLength(1, DataGridLengthUnitType.Star)));
         grid.Columns.Add(CreateTextColumn(
-            "Размещено спецификаций",
+            "Спецификаций",
             nameof(ScheduleRegisterSheetOption.PlacedSchedulesText),
-            170));
+            140));
         return grid;
     }
 
@@ -469,7 +511,7 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
         RefreshSelectionState();
     }
 
-    private void RefreshSelectionState()
+    private void RefreshSelectionState(bool expand = false)
     {
         int sheetCount = sheets.Count;
         int selectedCount = sheets.Count(sheet => sheet.IsSelected);
@@ -478,7 +520,7 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
         int hiddenSelectedCount = selectedCount - visibleSheets.Count(sheet => sheet.IsSelected);
         if (sheetCount == 0)
         {
-            footerStatus.Text = "В проекте нет обычных листов для обработки.";
+            footerStatus.Text = "В Диспетчере проекта нет доступных листов для обработки.";
             footerStatus.Foreground = TrueBimBrushes.Danger;
         }
         else
@@ -491,7 +533,7 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
                 : $" Выбрано вне поиска: {hiddenSelectedCount}.";
             string readinessStatus = templateCanProceed
                 ? string.Empty
-                : " Готовность требует внимания — откройте её кнопкой рядом с поиском.";
+                : " Для создания проверьте готовность кнопкой рядом с поиском.";
             footerStatus.Text = $"Выбрано листов: {selectedCount} из {sheetCount}. "
                                 + $"На них размещено спецификаций: {placementCount}."
                                 + searchStatus
@@ -504,6 +546,15 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
         }
 
         runButton.IsEnabled = selectedCount > 0 && templateCanProceed;
+        groups.Refresh(visibleSheets, expand);
+        var target = targetBox.SelectedItem as ScheduleRegisterTarget;
+        updateButton.IsEnabled = selectedCount > 0 && target?.ScheduleId != null
+                                 && ScheduleRegisterSettingsStorage.Validate(currentSettings).Count == 0;
+        targetHint.Text = targetBox.SelectedIndex == 0
+            ? activeTarget is null
+                ? "Активный вид не является ведомостью спецификаций. Выберите ведомость из списка."
+                : $"Открыта в Revit — {activeTarget.Name}"
+            : "При пересчёте строки, добавленные вручную, будут удалены.";
     }
 
     private void UpdateReadinessButton()
@@ -566,6 +617,17 @@ public sealed class ScheduleRegisterWindow : TrueBimWindow
             + "Откройте «Настройки» и выберите эталонный проект .rvt или шаблон .rte.",
             TrueBimUiSeverity.Danger,
             false);
+    }
+
+    private void ConfirmUpdate(object sender, RoutedEventArgs args)
+    {
+        RefreshState();
+        if (updateButton.IsEnabled && targetBox.SelectedItem is ScheduleRegisterTarget { ScheduleId: long id })
+        {
+            UpdateTargetId = id;
+            DialogResult = true;
+            Close();
+        }
     }
 
     private void Confirm(object sender, RoutedEventArgs args)

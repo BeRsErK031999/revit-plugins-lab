@@ -1,5 +1,6 @@
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Events;
+using TrueBIM.App.Modules.ActivityContext;
 using TrueBIM.App.Modules.BimTools.FamilyManager.UI;
 using TrueBIM.App.Modules.ScheduleColumnCollapse.Services;
 using TrueBIM.App.Modules.ViewVisibility.UI;
@@ -14,6 +15,7 @@ namespace TrueBIM.App;
 public sealed class App : IExternalApplication
 {
     private const string TabName = "TrueBIM";
+    private readonly RevitActivityMonitor activity = new();
     private Action? syncSection;
     private void OnSectionIdle(object? sender, IdlingEventArgs args) => syncSection?.Invoke();
     private static readonly RibbonTabLogo TabLogo = new(TabName);
@@ -22,6 +24,9 @@ public sealed class App : IExternalApplication
     {
         NetFrameworkAssemblyResolver.Register();
         application.ViewActivated += OnViewActivated;
+#if TRUEBIM_STRUCTURES
+        StructuresRuntime.Start(application);
+#endif
 
         try
         {
@@ -38,6 +43,7 @@ public sealed class App : IExternalApplication
         var shortcuts = RibbonSections.Shortcuts(panels).ToArray();
         var sections = new Dictionary<string, RibbonPanel>();
         RibbonItem? menu = null;
+        RibbonItem? structures = null;
         foreach (TrueBimRibbonPanelDefinition definition in panels.Concat(shortcuts))
         {
             RibbonPanel panel = application.CreateRibbonPanel(TabName, definition.Name);
@@ -64,18 +70,26 @@ public sealed class App : IExternalApplication
             {
                 foreach (TrueBimRibbonButtonDefinition button in definition.Buttons)
                 {
+#if TRUEBIM_STRUCTURES
+                    if (button.Name == "TrueBIM_StructuresMenu" && !StructuresRuntime.Ready) continue;
+#endif
                     var item = panel.AddItem(CreateButtonData(button));
+                    if (button.Name == "TrueBIM_StructuresMenu") structures = item;
                     InitializeButton(item, button);
                     if (button.Name == "TrueBIM_DisciplinesMenu") menu = item;
                 }
             }
         }
 
-        syncSection = RibbonSections.Bind(selector, sections, menu);
+        syncSection = RibbonSections.Bind(selector, sections, menu, structures);
         application.Idling += OnSectionIdle;
         RegisterFamilyManagerPane(application);
         // Revit can still replace the tab headers during startup, including on the home screen.
         application.Idling += OnFirstIdle;
+        activity.Start(application);
+#if TRUEBIM_SLAB_OPENINGS
+        Modules.SlabReinforcement.SlabDialogSession.Start(application.ControlledApplication);
+#endif
         return Result.Succeeded;
 
         void OnFirstIdle(object? sender, IdlingEventArgs args)
@@ -87,9 +101,14 @@ public sealed class App : IExternalApplication
 
     public Result OnShutdown(UIControlledApplication application)
     {
-#if REVIT2024_OR_GREATER && NET48
-        Commands.SumParametersCommand.Shutdown();
+#if TRUEBIM_SLAB_OPENINGS
+        Modules.SlabReinforcement.SlabDialogSession.Stop(application.ControlledApplication);
 #endif
+#if TRUEBIM_STRUCTURES
+        StructuresRuntime.Stop(application);
+#endif
+        activity.Stop(application);
+        Commands.SumParametersCommand.Shutdown();
         application.Idling -= OnSectionIdle;
         syncSection = null;
         SelectionBoxRequest.CancelPending();
@@ -155,6 +174,19 @@ public sealed class App : IExternalApplication
 
     private static void InitializeButton(RibbonItem ribbonItem, TrueBimRibbonButtonDefinition button)
     {
+        if (button.PanelName == TrueBimRibbon.IszhPanelName && ribbonItem is PushButton command &&
+            Modules.Iszh.IszhGuide.ForButton(button.Name) is string help)
+        {
+            try
+            {
+                command.SetContextualHelp(new ContextualHelp(ContextualHelpType.Url, help));
+                command.ToolTip = button.Tooltip + "\nF1 — методичка со снимками экрана.";
+            }
+            catch (Autodesk.Revit.Exceptions.ArgumentException e)
+            {
+                System.Diagnostics.Trace.WriteLine("TrueBIM ИСЖ · " + e.Message);
+            }
+        }
         if (ribbonItem is not PulldownButton pulldown)
         {
             return;
@@ -208,7 +240,12 @@ public sealed class App : IExternalApplication
         PushButtonData buttonData = new(
             item.Name,
             item.Text,
+#if TRUEBIM_STRUCTURES
+            item.CommandClassName.StartsWith(StructuresRuntime.Namespace, StringComparison.Ordinal)
+                ? StructuresRuntime.Path : typeof(App).Assembly.Location,
+#else
             typeof(App).Assembly.Location,
+#endif
             item.CommandClassName);
         buttonData.Image = IconFactory.CreateImage(item.Icon, TrueBimTheme.IconSizeRibbonSmall);
         buttonData.LargeImage = IconFactory.CreateImage(item.Icon, TrueBimTheme.IconSizeRibbon);

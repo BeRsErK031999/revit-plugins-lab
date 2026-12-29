@@ -114,6 +114,24 @@ function Resolve-InnoCompiler {
     throw "Inno Setup compiler was not found. Install Inno Setup 6 or pass -InnoCompilerPath."
 }
 
+function Build-Structures {
+    param([string] $Year, [string] $ApiRoot, [string] $Destination)
+    $source = Join-Path $trueBimRoot 'modules\structures'
+    Assert-ModuleSupportsYear -ModuleDirectory $source -Year $Year
+    $oldPath = $env:PATH
+    try {
+        $env:PATH = (Split-Path -Parent $dotnetPath) + ';' + $oldPath
+        & (Join-Path $source 'build.ps1') -RevitYear $Year -RevitDir $ApiRoot -Destination $Destination
+    } finally { $env:PATH = $oldPath }
+    foreach ($part in 'Core.dll','Slabs.dll','UI.dll',"Revit$Year.dll",'Pdf.exe') {
+        $path = Join-Path $Destination "TrueBIM.Structures.$part"
+        $identity = [Reflection.AssemblyName]::GetAssemblyName($path)
+        if ($identity.Version -ne [version]"$releaseVersion.0" -or $identity.Name -cne [IO.Path]::GetFileNameWithoutExtension($path)) {
+            throw "Unexpected Structures assembly for Revit $Year at '$path'."
+        }
+    }
+}
+
 function New-AddinManifest {
     param(
         [Parameter(Mandatory = $true)]
@@ -123,6 +141,7 @@ function New-AddinManifest {
         [string] $AssemblyPath
     )
 
+    $AssemblyPath = [Security.SecurityElement]::Escape($AssemblyPath)
     $manifest = @"
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <RevitAddIns>
@@ -171,7 +190,10 @@ function Assert-Manifest {
     }
 
     [xml] $manifest = Get-Content -LiteralPath $Path
-    $assemblyPath = [string] $manifest.RevitAddIns.AddIn.Assembly
+    $assemblyPath = [string] $manifest.SelectSingleNode('/RevitAddIns/AddIn[Name="TrueBIM"]/Assembly').InnerText
+    if ($manifest.SelectNodes('/RevitAddIns/AddIn').Count -ne 1) {
+        throw "Expected one TrueBIM registration in '$Path'."
+    }
     if ([string]::IsNullOrWhiteSpace($assemblyPath)) {
         throw "Manifest '$Path' does not contain an Assembly path."
     }
@@ -345,6 +367,9 @@ foreach ($year in $revitYears) {
 
     $manifestPath = Join-Path $distYearRoot "TrueBIM.addin"
     $defaultAssemblyPath = Join-Path (Join-Path $defaultInstallRoot $year) "TrueBIM.App.dll"
+    if ($year -in '2022','2024') {
+        Build-Structures -Year $year -ApiRoot $revitApiRoot -Destination (Join-Path $distYearRoot 'Modules\Structures')
+    }
     New-AddinManifest -Path $manifestPath -AssemblyPath $defaultAssemblyPath
 
     Assert-Manifest -Path $manifestPath -Year $year

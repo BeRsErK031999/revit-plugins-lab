@@ -1,10 +1,42 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
+using TrueBIM.App.Services.Logging;
 
 namespace TrueBIM.App.Modules.Iszh;
 
 internal static class IszhAction
 {
+    internal static void Log(string text, Exception? error = null)
+    {
+        try
+        {
+            var log = new FileTrueBimLogger(new TrueBimLogPaths());
+            if (error == null) log.Info("ИСЖ · " + text);
+            else log.Error("ИСЖ · " + text, error);
+        }
+        catch (System.IO.IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    internal static Result RunLogged(string title, UIDocument ui, IntPtr owner,
+        Func<UIDocument, IntPtr, Result> run, ref string message)
+    {
+        try
+        {
+            Log($"{title} · Revit {ui.Application.Application.VersionNumber}, TrueBIM {typeof(IszhAction).Assembly.GetName().Version}, вид {ui.ActiveView?.Id} ({ui.ActiveView?.ViewType})");
+            var result = run(ui, owner);
+            Log($"{title} · {result}");
+            return result;
+        }
+        catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
+        catch (Exception ex)
+        {
+            message = title + " · " + ex.Message;
+            Log(title, ex);
+            return Result.Failed;
+        }
+    }
+
     public static bool Project(ExternalCommandData data, out UIDocument ui)
     {
         ui = data.Application.ActiveUIDocument;

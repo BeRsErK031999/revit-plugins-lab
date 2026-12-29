@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.IO.Compression" />
+    <ProjectReference Include="..\..\src\TrueBIM.Structures.Core\TrueBIM.Structures.Core.csproj" />
+    <ProjectReference Include="..\..\src\TrueBIM.Structures.Slabs\TrueBIM.Structures.Slabs.csproj" />
+    <ProjectReference Include="..\..\src\TrueBIM.Structures.UI\TrueBIM.Structures.UI.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Command">
+    <Assembly>__ABSOLUTE_PROBE_DLL__</Assembly>
+    <AddInId>67B22C86-B1C6-44BD-8348-A946704F2D59</AddInId>
+    <FullClassName>TrueBIM.Structures.Revit.SlabProbe</FullClassName>
+    <Text>TrueBIM.Structures — проверка записи на копии</Text>
+    <VendorId>TRBM</VendorId>
+    <VendorDescription>TrueBIM.Structures integration probe</VendorDescription>
+  </AddIn>
+</RevitAddIns>

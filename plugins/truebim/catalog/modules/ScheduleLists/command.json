@@ -1,0 +1,12 @@
+{
+  "id": "ScheduleLists",
+  "text": "Перечень значений",
+  "icon": "Parameters",
+  "module": "ScheduleLists",
+  "command": "ScheduleListsCommand",
+  "guid": "31324CDD-494A-4492-96D6-3D44486627CE",
+  "revitYears": [
+    "2024"
+  ],
+  "availability": "ScheduleListsAvailability"
+}

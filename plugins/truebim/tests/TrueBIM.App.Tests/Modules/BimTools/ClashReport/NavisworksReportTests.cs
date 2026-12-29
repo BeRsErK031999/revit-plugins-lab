@@ -230,7 +230,7 @@ public sealed class NavisworksReportTests : IDisposable
     }
 
     [Fact]
-    public void FalsePositiveUsesApprovedBucketAndKeepsItsReviewLabel()
+    public void LegacyIgnoredUsesNativeApprovedBucketAndLabel()
     {
         var report = Open();
         report.Items[0].Status = ClashStatus.Ignored;
@@ -242,9 +242,37 @@ public sealed class NavisworksReportTests : IDisposable
         Assert.Equal("0", (string?)summary.Attribute("active"));
         var result = xml.Descendants().First(e => e.Name.LocalName == "clashresult");
         Assert.Equal("approved", (string?)result.Attribute("status"));
-        Assert.Equal(ClashStatus.Ignored, Open().Items[0].Status);
+        Assert.Equal("Утверждено", result.Elements().Single(e => e.Name.LocalName == "resultstatus").Value);
+        Assert.Equal(ClashStatus.Approved, Open().Items[0].Status);
         var comment = xml.Descendants().Last(e => e.Name.LocalName == "comment");
         Assert.Equal(new[] { "user", "body", "createddate" }, comment.Elements().Select(e => e.Name.LocalName));
+    }
+
+    [Fact]
+    public void LegacyApprovedLabelIsReadWithoutRewritingTheReport()
+    {
+        var original = File.ReadAllText(Report).Replace("status=\"active\"", "status=\"approved\"")
+            .Replace(">Active<", ">Не коллизия<");
+        File.WriteAllText(Report, original);
+        var report = Open();
+        Assert.Equal(ClashStatus.Approved, report.Items[0].Status);
+        Assert.False(report.SharedReport!.HasChanges);
+        Assert.Equal(original, File.ReadAllText(Report));
+    }
+
+    [Fact]
+    public void ReviewedRoundTripsWithNativeLabelAndCounters()
+    {
+        File.WriteAllText(Report, File.ReadAllText(Report).Replace("active=\"1\"", "active=\"1\" reviewed=\"0\""));
+        var report = Open();
+        report.Items[0].Status = ClashStatus.Reviewed;
+        report.SharedReport!.Save();
+        var xml = XDocument.Load(Report);
+        var result = xml.Descendants().First(e => e.Name.LocalName == "clashresult");
+        Assert.Equal("reviewed", (string?)result.Attribute("status"));
+        Assert.Equal("Проанализировано", result.Elements().Single(e => e.Name.LocalName == "resultstatus").Value);
+        Assert.Equal("1", (string?)xml.Descendants().First(e => e.Name.LocalName == "summary").Attribute("reviewed"));
+        Assert.Equal(ClashStatus.Reviewed, Open().Items[0].Status);
     }
 
     [Fact]

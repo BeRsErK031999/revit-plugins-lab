@@ -1,0 +1,11 @@
+{
+  "id": "LinkedOpenings",
+  "text": "Отверстия по связи ИОС",
+  "icon": "OpeningViews",
+  "module": "LinkedOpenings",
+  "command": "LinkedOpeningsCommand",
+  "guid": "372A529B-D490-4F86-B18F-EF228C9A1FF7",
+  "revitYears": [
+    "2024"
+  ]
+}

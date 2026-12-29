@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <OutputType>Exe</OutputType>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\..\src\KR.Rebar.Core\KR.Rebar.Core.csproj" />
-    <Compile Include="..\..\src\KR.Rebar.Revit2024\Readers\SlabGeometry.cs" Link="SlabGeometry.cs" />
-  </ItemGroup>
-</Project>

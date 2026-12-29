@@ -58,6 +58,7 @@ internal sealed class SlabWindow : TrueBimWindow
     };
     internal SlabWindow(Floor floor, int manualCount, int oldFrames)
     {
+        var saved = SlabDialogSession.For(floor.Document).Slab;
         Title = "Армирование плиты";
         Width = 675;
         Height = 755;
@@ -98,6 +99,15 @@ internal sealed class SlabWindow : TrueBimWindow
         panel.Children.Add(new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         Content = panel;
         Heading($"Плита {floor.Id} · {floor.Name}");
+#if TRUEBIM_SLAB_LEGACY
+        body.Children.Add(new TextBlock
+        {
+            Text = "Revit 2019–2021. Только прямоугольные плиты без вырезов. " +
+                "При изменении шага создаются отдельные области. Если Revit сместит ряды, операция отменится.",
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 8)
+        });
+#endif
         var types = new FilteredElementCollector(floor.Document).OfClass(typeof(RebarBarType)).Cast<RebarBarType>().OrderBy(t => t.Name).Select(t => new BarChoice(t)).ToList();
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(135) });
@@ -132,6 +142,8 @@ internal sealed class SlabWindow : TrueBimWindow
             };
             bars[i].SelectedItem = types.FirstOrDefault(b => b.Type.Name.Contains(hints[i]) && Math.Abs(b.Type.NominalDiameter() / SlabGeometry.Mm - 10) < .1 && b.Type.Name.Contains("п.м.")) ?? types.FirstOrDefault();
             depths[i] = Number(i == 0 || i == 3 ? "45" : "35");
+            RememberType(bars[i], saved["Bar" + i], types, b => b.Type.UniqueId);
+            RememberText(depths[i], saved["Depth" + i]);
             Cell(grid, new TextBlock { Text = labels[i], VerticalAlignment = VerticalAlignment.Center }, i + 1, 0);
             Cell(grid, bars[i], i + 1, 1);
             Cell(grid, depths[i], i + 1, 2);
@@ -141,11 +153,14 @@ internal sealed class SlabWindow : TrueBimWindow
         stirrup.ItemsSource = types;
         stirrup.SelectedItem = types.FirstOrDefault(b => OpeningBarTypes.IsBend(b.Type.Name) &&
             Math.Abs(b.Type.NominalDiameter() / SlabGeometry.Mm - 10) < 0.1) ?? bars[0].SelectedItem;
+        RememberType(stirrup, saved["Stirrup"], types, b => b.Type.UniqueId);
         stirrup.Margin = new Thickness(0, 2, 8, 2);
         Cell(grid, new TextBlock { Text = "Хомуты Х1", VerticalAlignment = VerticalAlignment.Center }, 5, 0);
         Cell(grid, stirrup, 5, 1);
         body.Children.Add(grid);
         Note("После нажатия «Армировать» выделите грань плиты вдоль буквенных осей.");
+        RememberText(step, saved["Step"]);
+        RememberText(cover, saved["Cover"]);
         Row(body, "Шаг для всех четырёх слоёв, мм", step);
         Row(body, "Защитный слой у торцов и отверстий, мм", cover);
         Note("Боковой отступ до оси крайнего ряда — 50 мм.");
@@ -156,6 +171,11 @@ internal sealed class SlabWindow : TrueBimWindow
         List<string> LayerGrades() => bars.Select(b => SlabMaterialGrades.SteelFromBarName((b.SelectedItem as BarChoice)?.Type.Name ?? "")).Distinct().ToList();
         var grades = LayerGrades();
         steel.Text = grades.Count == 1 ? grades[0] : "";
+        RememberGrade(concrete, saved["Concrete"]);
+        RememberGrade(steel, saved["Steel"]);
+        RememberText(concreteFactor, saved["Factor"]);
+        RememberText(manual, saved["Manual"]);
+        auto.IsChecked = saved.Automatic;
         Row(calc, "Класс бетона", concrete);
         Row(calc, "Класс арматуры для расчёта", steel);
         var gradeNote = new TextBlock { TextWrapping = TextWrapping.Wrap };
@@ -194,8 +214,19 @@ internal sealed class SlabWindow : TrueBimWindow
         var symbols = new FilteredElementCollector(floor.Document).OfClass(typeof(FamilySymbol)).OfCategory(BuiltInCategory.OST_GenericModel).Cast<FamilySymbol>().Where(s => s.Family.FamilyPlacementType == FamilyPlacementType.WorkPlaneBased).OrderBy(s => s.FamilyName).ThenBy(s => s.Name).Select(s => new FrameChoice(s)).ToList();
         frame.ItemsSource = symbols;
         frame.SelectedItem = symbols.FirstOrDefault(s => s.Type.FamilyName == "(Сборка) Каркас • 303" && s.Type.Name == "Крф-2");
+        RememberType(frame, saved["Frame"], symbols, s => s.Type.UniqueId);
         if (frame.SelectedItem is FrameChoice selected)
             mark.Text = selected.Type.Name;
+        RememberText(mark, saved["Mark"]);
+        RememberText(stepX, saved["StepX"]);
+        RememberText(stepY, saved["StepY"]);
+        frames.IsChecked = saved.PlaceFrames;
+        // Deleting manual reinforcement or existing frames requires a fresh choice on each floor.
+        Closed += (_, _) =>
+        {
+            saved.Automatic = auto.IsChecked == true;
+            saved.PlaceFrames = frames.IsChecked == true;
+        };
         Row(framePanel, "Семейство и тип", frame);
         Row(framePanel, "Марка экземпляра", mark);
         Row(framePanel, "Шаг по буквенным осям, мм", stepX);
@@ -214,6 +245,32 @@ internal sealed class SlabWindow : TrueBimWindow
             body.Children.Add(removeManual);
             Note("Отбор по двум словам в параметре типа «• Фильтр» — «Перекрытия» и «Фоновая».");
         }
+    }
+
+    internal static void RememberText(TextBox field, SlabDialogSession.Input saved)
+    {
+        if (saved.Value != null) field.Text = saved.Value;
+        field.TextChanged += (_, _) => saved.Value = field.Text;
+    }
+
+    internal static void RememberType<T>(ComboBox field, SlabDialogSession.Input saved,
+        IEnumerable<T> choices, Func<T, string> id) where T : class
+    {
+        field.SelectedItem = saved.Resolve(choices, id, field.SelectedItem as T);
+        field.SelectionChanged += (_, _) =>
+        {
+            if (field.SelectedItem is T item) saved.Value = id(item);
+        };
+    }
+
+    private void RememberGrade(ComboBox field, SlabDialogSession.Input saved)
+    {
+        if (saved.Value != null) field.Text = saved.Value;
+        string initial = field.Text;
+        Closed += (_, _) =>
+        {
+            if (field.Text != initial) saved.Value = field.Text;
+        };
     }
 
     private static void Toggle(CheckBox check, UIElement yes, UIElement? no = null)

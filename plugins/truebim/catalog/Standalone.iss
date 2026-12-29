@@ -29,6 +29,11 @@ Source: "{#Payload}\Licenses\*"; DestDir: "{app}\TrueBIM.Catalog.{#CatalogId}\Li
 Source: "{#Payload}\command-*.png"; DestDir: "{app}\TrueBIM.Catalog.{#CatalogId}"; Flags: ignoreversion
 Source: "{#Manifest}"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: ResolveIconPaths
 
+#ifdef Structures
+Source: "{#Payload}\TrueBIM.Structures.Pdf.exe"; DestDir: "{app}\TrueBIM.Catalog.{#CatalogId}"; Flags: ignoreversion
+Source: "{#Payload}\third-party.md"; DestDir: "{app}\TrueBIM.Catalog.{#CatalogId}"; Flags: ignoreversion
+#endif
+
 [Code]
 procedure ResolveIconPaths;
 var

@@ -1,0 +1,11 @@
+{
+  "id": "IszhSheetExport",
+  "text": "Экспорт листов",
+  "icon": "Print",
+  "module": "Iszh",
+  "command": "IszhSheetExportCommand",
+  "guid": "39289460-3969-48CD-AE03-B848C092CBA8",
+  "revitYears": [
+    "2024"
+  ]
+}

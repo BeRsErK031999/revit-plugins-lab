@@ -1,0 +1,11 @@
+{
+  "id": "IszhGridDimensions",
+  "text": "Наружные размеры на плане",
+  "icon": "DatumExtents",
+  "module": "Iszh",
+  "command": "IszhGridDimensionsCommand",
+  "guid": "6687B379-F870-4EB7-BD38-DF4105B3C97C",
+  "revitYears": [
+    "2024"
+  ]
+}

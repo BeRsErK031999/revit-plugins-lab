@@ -1,4 +1,4 @@
-#if REVIT2024_OR_GREATER && NET48
+#if TRUEBIM_SLAB_OPENINGS && (REVIT2022_OR_GREATER || TRUEBIM_SLAB_LEGACY)
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
@@ -40,7 +40,7 @@ public sealed class SlabReinforcementCommand : IExternalCommand
             {
                 report.MainIcon = TaskDialogIcon.TaskDialogIconWarning;
                 report.MainInstruction = $"Армирование плиты {floor.Id} · требуется проверка торцов";
-                report.ExpandedContent = "ID фоновых стержней для проверки: " + string.Join(", ", result.ReviewBars.OrderBy(id => id.Value));
+                report.ExpandedContent = "ID фоновых стержней для проверки: " + string.Join(", ", result.ReviewBars.OrderBy(Services.RevitElementIds.GetValue));
                 report.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Выделить ряды с пропущенными торцами");
             }
 

@@ -1,0 +1,11 @@
+{
+  "id": "IszhScheduleExcel",
+  "text": "Экспорт в Excel",
+  "icon": "ScheduleRegister",
+  "module": "Iszh",
+  "command": "IszhScheduleExcelCommand",
+  "guid": "75C276C2-CF46-49AE-9E79-8E5753BE91E7",
+  "revitYears": [
+    "2024"
+  ]
+}

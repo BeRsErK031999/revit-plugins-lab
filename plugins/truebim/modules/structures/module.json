@@ -1,0 +1,199 @@
+{
+  "id": "structures",
+  "name": "КР · Армирование и выпуск КЖ",
+  "revitVersions": [
+    "2022",
+    "2024"
+  ],
+  "commands": [
+    {
+      "id": "KrSlab",
+      "text": "Сетки плиты и торцы",
+      "command": "TrueBIM.Structures.Revit.SlabCommand",
+      "icon": "RebarSplit",
+      "guid": "ebe318f9-641d-496c-8e46-09aa64c61348",
+      "revitYears": [
+        "2022",
+        "2024"
+      ],
+      "applicationGuid": "c5c7e180-6c96-4abb-87d7-cfd8b9cb058d"
+    },
+    {
+      "id": "KrArea",
+      "text": "Армирование по площади",
+      "command": "TrueBIM.Structures.Revit.Area.AreaCommand",
+      "icon": "RebarSplit",
+      "guid": "178a7281-2116-4168-9bcd-7ccf3ef0903c",
+      "revitYears": [
+        "2022",
+        "2024"
+      ]
+    },
+    {
+      "id": "KrWall",
+      "text": "Армирование стен",
+      "command": "TrueBIM.Structures.Revit.Vertical.WallCommand",
+      "icon": "WallFinishing",
+      "guid": "cc3b99af-8557-446f-95f7-c7be1a4d3f76",
+      "revitYears": [
+        "2022",
+        "2024"
+      ]
+    },
+    {
+      "id": "KrCage",
+      "text": "Колонны и пилоны",
+      "command": "TrueBIM.Structures.Revit.Vertical.CageCommand",
+      "icon": "RebarSplit",
+      "guid": "2134ca72-8ef9-4340-ba7d-81f3927ec0cb",
+      "revitYears": [
+        "2022",
+        "2024"
+      ]
+    },
+    {
+      "id": "KrRegistry",
+      "text": "Реестр ТЗА",
+      "command": "TrueBIM.Structures.Revit.Vertical.RegistryCommand",
+      "icon": "ScheduleRegister",
+      "guid": "17fed7ff-66ef-4065-8294-79d019222b95",
+      "revitYears": [
+        "2022",
+        "2024"
+      ]
+    },
+    {
+      "id": "KrIso",
+      "text": "Изополя ЛИРА",
+      "command": "TrueBIM.Structures.Revit.IsoFields.IsoCommand",
+      "icon": "IsoFieldRebar",
+      "guid": "54dacf53-1632-4268-ac08-e78e6437f9d4",
+      "revitYears": [
+        "2022",
+        "2024"
+      ]
+    },
+    {
+      "id": "KrAudit",
+      "text": "Проверка As",
+      "command": "TrueBIM.Structures.Revit.IsoFields.AuditCommand",
+      "icon": "Check",
+      "guid": "d77c9964-6987-4383-a7be-121e3e6e17d1",
+      "revitYears": [
+        "2022",
+        "2024"
+      ]
+    },
+    {
+      "id": "KrReference",
+      "text": "Справочник ЖБ",
+      "command": "TrueBIM.Structures.Revit.ReferenceCommand",
+      "icon": "Check",
+      "guid": "b122f1b2-599e-4573-9e0a-20077fe8614a",
+      "revitYears": [
+        "2022",
+        "2024"
+      ]
+    },
+    {
+      "id": "KrRebar3D",
+      "text": "Арматура в 3D",
+      "command": "TrueBIM.Structures.Revit.Team.Rebar3DCommand",
+      "icon": "Visibility",
+      "guid": "94ed0052-abf1-43d5-9db4-8795a158fabd",
+      "revitYears": [
+        "2022",
+        "2024"
+      ]
+    },
+    {
+      "id": "KrSheets",
+      "text": "Листы и виды КЖ",
+      "command": "TrueBIM.Structures.Revit.Sheets.SheetsCommand",
+      "icon": "SheetNumbering",
+      "guid": "4cfaa597-55c1-4fbe-8b2f-dc14b505504e",
+      "revitYears": [
+        "2022",
+        "2024"
+      ]
+    },
+    {
+      "id": "KrDetail",
+      "text": "Оформление КЖ",
+      "command": "TrueBIM.Structures.Revit.Sheets.DetailCommand",
+      "icon": "DatumExtents",
+      "guid": "a4ac006d-5ba8-48ac-8a63-bdcbc3577afa",
+      "revitYears": [
+        "2022",
+        "2024"
+      ]
+    },
+    {
+      "id": "KrPlace",
+      "text": "Размещение на листе",
+      "command": "TrueBIM.Structures.Revit.Sheets.PlaceCommand",
+      "icon": "SheetNumbering",
+      "guid": "74664478-3f49-4032-a32d-2e16c70b261d",
+      "revitYears": [
+        "2022",
+        "2024"
+      ]
+    },
+    {
+      "id": "KrPublish",
+      "text": "Выпуск КЖ в PDF и DWG",
+      "command": "TrueBIM.Structures.Revit.Sheets.PublishCommand",
+      "icon": "Print",
+      "guid": "7f12b585-a662-423b-9db7-b700b69d8d6a",
+      "revitYears": [
+        "2022",
+        "2024"
+      ]
+    },
+    {
+      "id": "KrPdf",
+      "text": "Заменить страницы PDF",
+      "command": "TrueBIM.Structures.Revit.PdfCommand",
+      "icon": "Check",
+      "guid": "8589590d-ba10-4269-88a6-83e39d20c231",
+      "revitYears": [
+        "2022",
+        "2024"
+      ]
+    },
+    {
+      "id": "KrTeam",
+      "text": "Команда и чат",
+      "command": "TrueBIM.Structures.Revit.Team.TeamCommand",
+      "icon": "Worksets",
+      "guid": "da4304dc-a438-4d5d-baf3-aefaaedca7c5",
+      "revitYears": [
+        "2022",
+        "2024"
+      ],
+      "applicationGuid": "13fa0a0f-c79a-4116-bf1a-701b84a64375"
+    },
+    {
+      "id": "KrLog",
+      "text": "Журнал проекта",
+      "command": "TrueBIM.Structures.Revit.Team.LogCommand",
+      "icon": "Check",
+      "guid": "1be7d53f-f38f-4189-a586-316e947156ce",
+      "revitYears": [
+        "2022",
+        "2024"
+      ],
+      "applicationGuid": "9d789431-e0ed-4f2d-a205-a3f10784cb95"
+    },
+    {
+      "id": "KrOpenings",
+      "text": "Обрамление отверстий с предпросмотром",
+      "command": "TrueBIM.Structures.Revit.OpeningReview.SlabOpeningsCommand",
+      "icon": "RebarSplit",
+      "guid": "3231ba32-1738-4a2a-bb3f-36ed62ece405",
+      "revitYears": [
+        "2024"
+      ]
+    }
+  ]
+}

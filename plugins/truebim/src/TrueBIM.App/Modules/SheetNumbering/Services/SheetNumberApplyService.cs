@@ -27,27 +27,33 @@ public sealed class SheetNumberApplyService
                 FailedCount: 0);
         }
 
-        SheetNumberApplyResult? validationFailure = ValidateChangedSheets(document, changedChanges, unchangedCount);
-        if (validationFailure is not null)
+        Dictionary<long, ViewSheet> sheetsById = new FilteredElementCollector(document)
+            .OfClass(typeof(ViewSheet))
+            .Cast<ViewSheet>()
+            .ToDictionary(sheet => RevitElementIds.GetValue(sheet.Id));
+        IReadOnlyList<SheetNumberChange>? writes = SheetNumberWritePlan.Create(
+            changedChanges,
+            sheetsById.ToDictionary(pair => pair.Key, pair => pair.Value.SheetNumber));
+        if (writes is null)
         {
-            return validationFailure;
+            return Failure(unchangedCount, changedChanges.Count,
+                "Номера листов изменились или заняты. Выполните предпросмотр заново.");
         }
 
-        Dictionary<long, ViewSheet> sheetsById = changedChanges
-            .ToDictionary(
-                change => change.ElementId,
-                change => (ViewSheet)document.GetElement(RevitElementIds.Create(change.ElementId)));
         using Transaction transaction = new(document, "TrueBIM Sheet Numbering");
         transaction.Start();
 
         try
         {
-            foreach (SheetNumberChange change in changedChanges)
+            foreach (SheetNumberChange change in writes)
             {
                 sheetsById[change.ElementId].SheetNumber = change.NewNumber;
             }
 
-            transaction.Commit();
+            if (transaction.Commit() != TransactionStatus.Committed)
+            {
+                return Failure(unchangedCount, changedChanges.Count, "Revit не подтвердил запись номеров.");
+            }
         }
         catch (Exception exception) when (
             exception is Autodesk.Revit.Exceptions.ArgumentException
@@ -77,54 +83,17 @@ public sealed class SheetNumberApplyService
             FailedCount: 0);
     }
 
-    private static SheetNumberApplyResult? ValidateChangedSheets(
-        Document document,
-        IReadOnlyList<SheetNumberChange> changedChanges,
-        int unchangedCount)
-    {
-        foreach (SheetNumberChange change in changedChanges)
-        {
-            if (string.IsNullOrWhiteSpace(change.NewNumber))
-            {
-                return Failure(
-                    unchangedCount: unchangedCount,
-                    failedCount: 1,
-                    message: "Apply validation failed: new sheet number is empty.");
-            }
-
-            Element? element = document.GetElement(RevitElementIds.Create(change.ElementId));
-            if (element is null)
-            {
-                return Failure(
-                    unchangedCount: unchangedCount,
-                    skippedCount: 1,
-                    message: "Apply validation failed: a target sheet was not found.");
-            }
-
-            if (element is not ViewSheet)
-            {
-                return Failure(
-                    unchangedCount: unchangedCount,
-                    failedCount: 1,
-                    message: "Apply validation failed: a target element is not a sheet.");
-            }
-        }
-
-        return null;
-    }
-
     private static SheetNumberApplyResult Failure(
         int unchangedCount,
-        int skippedCount = 0,
-        int failedCount = 0,
-        string message = "Apply validation failed.")
+        int failedCount,
+        string message)
     {
         return new SheetNumberApplyResult(
             Succeeded: false,
             Message: message,
             ChangedCount: 0,
             UnchangedCount: unchangedCount,
-            SkippedCount: skippedCount,
+            SkippedCount: 0,
             FailedCount: failedCount);
     }
 }

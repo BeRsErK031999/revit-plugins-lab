@@ -66,18 +66,18 @@ public static class TrueBimRibbon
         new(IszhPanelName, "TrueBIM_IszhCropView", "Обрезка вида",
             $"{CommandNamespace}.{nameof(IszhCropViewCommand)}", TrueBimIcon.Cut,
             "Обрезает план, разрез или фасад по прямоугольнику, указанному на экране."),
-        new(IszhPanelName, "TrueBIM_IszhGridDimensions", "Наружные размеры на плане",
-            $"{CommandNamespace}.{nameof(IszhGridDimensionsCommand)}", TrueBimIcon.DatumExtents,
-            "Ставит шаги осей и общий габарит на плане этажа с просмотром результата."),
         new(IszhPanelName, "TrueBIM_IszhPipeDimensions", "Размеры на плане",
             $"{CommandNamespace}.{nameof(IszhPipeDimensionsCommand)}", TrueBimIcon.AutoDimensions,
-            "Привязывает выбранные параллельные трубы к оси на плане. Укажите место размерной линии."),
+            "За один запуск ставит шаги осей, общий габарит и привязки труб. Образец, оси и положение линий определяются автоматически."),
+        new(IszhPanelName, "TrueBIM_IszhPipePlan", "Оформление труб",
+            $"{CommandNamespace}.{nameof(IszhPipePlanCommand)}", TrueBimIcon.AutoTags,
+            "Оформляет трубы на активном плане по выбранному образцу. Показывает результат и позволяет отменить изменения."),
         new(IszhPanelName, "TrueBIM_IszhScheduleExcel", "Экспорт в Excel",
             $"{CommandNamespace}.{nameof(IszhScheduleExcelCommand)}", TrueBimIcon.Export,
             "Сохраняет отображаемые строки спецификации Revit в книге XLSX."),
         new(IszhPanelName, "TrueBIM_IszhPipeClashes", "Просмотр коллизий",
             $"{CommandNamespace}.{nameof(IszhPipeClashesCommand)}", TrueBimIcon.ClashReport,
-            "Проверяет пересечения выделенных труб в текущей модели или открывает отчёт XML."),
+            "Находит пересечения выделенных труб в модели и связях АР и КР, показывает выбранную пару в 3D или открывает отчёт XML."),
         new(IszhPanelName, "TrueBIM_IszhSheetExport", "Экспорт листов",
             $"{CommandNamespace}.{nameof(IszhSheetExportCommand)}", TrueBimIcon.Print,
             "Открывает печать и экспорт листов или разделяет PDF активного листа по рамкам."),
@@ -126,8 +126,8 @@ public static class TrueBimRibbon
             "Ведомость\nспецификаций",
             $"{CommandNamespace}.{nameof(ScheduleRegisterCommand)}",
             TrueBimIcon.ScheduleRegister,
-            "Создаёт ведомость по листам, отмеченным галочками в окне команды.",
-            "Откройте команду, снимите галочки с лишних листов и нажмите «Создать ведомость». Фильтр и источник восстановления шаблона доступны по кнопке «Настройки» в этом же окне. TrueBIM прочитает названия из первой строки шапки, объединит сегменты и заполнит новую копию шаблона."),
+            "Создаёт или обновляет ведомость по листам, отмеченным галочками.",
+            "Выберите листы в группах Диспетчера проекта. Создайте новую ведомость или обновите открытую в Revit либо выбранную из списка. При обновлении ручные строки удаляются, а примечания можно сохранить или очистить."),
         new(
             ArPanelName,
             "TrueBIM_FloorFinishing",
@@ -160,6 +160,16 @@ public static class TrueBimRibbon
             TrueBimIcon.AutoTags,
             "Ставит марки и размерные цепочки на маркировочном или кладочном плане.",
             "Выберите типы марок, состав цепочек и область работы. Перед сохранением проверьте результат на активном плане."),
+#if REVIT2022_OR_GREATER
+        new(
+            ArPanelName,
+            "TrueBIM_LinkedOpenings",
+            "Отверстия по связи ИОС",
+            $"{CommandNamespace}.{nameof(LinkedOpeningsCommand)}",
+            TrueBimIcon.Cut,
+            "Вырезает отверстия в стенах и перекрытиях по выбранным категориям связанной модели.",
+            "Выберите связь, вид или этаж, семейства и зазор. Поддерживаются Revit 2022 и новее."),
+#endif
         new(
             ArPanelName,
             "TrueBIM_SketchSplit",
@@ -375,7 +385,6 @@ public static class TrueBimRibbon
             "Выберите источник и текстовый параметр экземпляра. Проверьте перечни по группам перед записью.",
             $"{CommandNamespace}.{nameof(ScheduleListsAvailability)}"),
 #endif
-#if REVIT2024_OR_GREATER && NET48
         new(
             ParametersPanelName,
             "TrueBIM_SumParameters",
@@ -384,7 +393,6 @@ public static class TrueBimRibbon
             TrueBimIcon.SumParameters,
             "Суммирует числа и показывает уникальные текстовые значения выделенных элементов.",
             "Выберите элементы и нажмите «Получить». Для чисел доступны округление, коэффициент и копирование результата."),
-#endif
         new(
             ParametersPanelName,
             "TrueBIM_ParaManager",
@@ -498,6 +506,44 @@ public static class TrueBimRibbon
         ], IsStacked: true),
         new(ToolsPanelName,
         [
+#if TRUEBIM_STRUCTURES
+            Menu("TrueBIM_StructuresMenu", "КР", TrueBimIcon.RebarSplit,
+                "Армирование, проверка и выпуск КЖ. Обрамление отверстий в Revit 2024 доступно в разделе КР.",
+            [
+                new("TrueBIM_KrSlab", "Сетки плиты и торцы", "TrueBIM.Structures.Revit.SlabCommand", TrueBimIcon.RebarSplit,
+                    "Создать или обновить отдельные стержни, массивы и торцевые скобы с проверкой на плане и разрезах."),
+                new("TrueBIM_KrArea", "Армирование по площади", "TrueBIM.Structures.Revit.Area.AreaCommand", TrueBimIcon.RebarSplit,
+                    "Разместить систему армирования Revit на свободной прямоугольной плите."),
+                new("TrueBIM_KrWall", "Армирование стен", "TrueBIM.Structures.Revit.Vertical.WallCommand", TrueBimIcon.WallFinishing,
+                    "Настроить сетки, проёмы и усиления для одной стены или группы."),
+                new("TrueBIM_KrCage", "Колонны и пилоны", "TrueBIM.Structures.Revit.Vertical.CageCommand", TrueBimIcon.RebarSplit,
+                    "Задать стержни, хомуты, выпуски и привязки каркаса."),
+                new("TrueBIM_KrRegistry", "Реестр ТЗА", "TrueBIM.Structures.Revit.Vertical.RegistryCommand", TrueBimIcon.ScheduleRegister,
+                    "Открыть сохранённую схему армирования для группы конструкций."),
+                new("TrueBIM_KrIso", "Изополя ЛИРА", "TrueBIM.Structures.Revit.IsoFields.IsoCommand", TrueBimIcon.IsoFieldRebar,
+                    "Совместить карту ЛИРА с плитой, проверить дефицит и подобрать сетки.", BeginsGroup: true),
+                new("TrueBIM_KrAudit", "Проверка As", "TrueBIM.Structures.Revit.IsoFields.AuditCommand", TrueBimIcon.Check,
+                    "Сравнить стержни плиты с требуемой площадью армирования по четырём направлениям."),
+                new("TrueBIM_KrReference", "Справочник ЖБ", "TrueBIM.Structures.Revit.ReferenceCommand", TrueBimIcon.ScheduleLists,
+                    "Проверить площадь по шагу и количеству, анкеровку и нахлёст."),
+                new("TrueBIM_KrRebar3D", "Арматура в 3D", "TrueBIM.Structures.Revit.Team.Rebar3DCommand", TrueBimIcon.Visibility,
+                    "Изменить видимость арматуры на активном трёхмерном виде."),
+                new("TrueBIM_KrSheets", "Листы и виды КЖ", "TrueBIM.Structures.Revit.Sheets.SheetsCommand", TrueBimIcon.SheetNumbering,
+                    "Скопировать листы и виды, проверить имена и номера.", BeginsGroup: true),
+                new("TrueBIM_KrDetail", "Оформление КЖ", "TrueBIM.Structures.Revit.Sheets.DetailCommand", TrueBimIcon.DatumExtents,
+                    "Расставить оси и размеры конструкций на виде."),
+                new("TrueBIM_KrPlace", "Размещение на листе", "TrueBIM.Structures.Revit.Sheets.PlaceCommand", TrueBimIcon.SheetNumbering,
+                    "Разместить виды и спецификации на листе с проверкой границ."),
+                new("TrueBIM_KrPublish", "Выпуск КЖ в PDF и DWG", "TrueBIM.Structures.Revit.Sheets.PublishCommand", TrueBimIcon.Print,
+                    "Выбрать листы КЖ, напечатать или экспортировать комплект."),
+                new("TrueBIM_KrPdf", "Заменить страницы PDF", "TrueBIM.Structures.Revit.PdfCommand", TrueBimIcon.Pdf,
+                    "Заменить страницы в копии комплекта с сохранением оригинала."),
+                new("TrueBIM_KrTeam", "Команда и чат", "TrueBIM.Structures.Revit.Team.TeamCommand", TrueBimIcon.Worksets,
+                    "Открыть чат и состояние участников текущего проекта.", BeginsGroup: true),
+                new("TrueBIM_KrLog", "Журнал проекта", "TrueBIM.Structures.Revit.Team.LogCommand", TrueBimIcon.Logs,
+                    "Открыть локальную историю и диагностику модуля КР.")
+            ]),
+#endif
             Menu("TrueBIM_ModelMenu", "Модель", TrueBimIcon.Family,
                 "Семейства, связи RVT, геометрия и проверка модели.",
             [
@@ -517,9 +563,7 @@ public static class TrueBimRibbon
 #if REVIT2022_OR_GREATER && NET48
                 MenuItem("TrueBIM_ScheduleLists"),
 #endif
-#if REVIT2024_OR_GREATER && NET48
                 MenuItem("TrueBIM_SumParameters"),
-#endif
                 MenuItem("TrueBIM_ParaManager"),
                 MenuItem("TrueBIM_SharedParameterInspector"),
                 MenuItem("TrueBIM_CreateWorksets", beginsGroup: true)
@@ -542,6 +586,9 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_SketchSplit", prefix: "АР"),
                 MenuItem("TrueBIM_PlanAnnotations", prefix: "АР"),
                 MenuItem("TrueBIM_Tep", prefix: "АР"),
+#if REVIT2022_OR_GREATER
+                MenuItem("TrueBIM_LinkedOpenings", prefix: "АР"),
+#endif
                 MenuItem("TrueBIM_IsoFieldRebar", beginsGroup: true, prefix: "КР"),
                 MenuItem("TrueBIM_Lintels", prefix: "КР"),
                 MenuItem("TrueBIM_RebarSplit", prefix: "КР"),
@@ -566,8 +613,8 @@ public static class TrueBimRibbon
             InPanel("TrueBIM_IszhBatchSheets", IszhPanelName),
             InPanel("TrueBIM_SheetNumbering", IszhPanelName) with { Name = "TrueBIM_IszhSheetNumbering" },
             InPanel("TrueBIM_IszhSheetExport", IszhPanelName),
-            InPanel("TrueBIM_IszhGridDimensions", IszhPanelName),
             InPanel("TrueBIM_IszhPipeDimensions", IszhPanelName),
+            InPanel("TrueBIM_IszhPipePlan", IszhPanelName),
             InPanel("TrueBIM_IszhCropView", IszhPanelName),
             InPanel("TrueBIM_IszhPipeClashes", IszhPanelName),
             InPanel("TrueBIM_ColorByParameter", IszhPanelName) with

@@ -1,0 +1,11 @@
+{
+  "id": "IszhPipeClashes",
+  "text": "Просмотр коллизий",
+  "icon": "ClashReport",
+  "module": "Iszh",
+  "command": "IszhPipeClashesCommand",
+  "guid": "F3410AF2-37ED-4620-A610-7CF69AB679D1",
+  "revitYears": [
+    "2024"
+  ]
+}

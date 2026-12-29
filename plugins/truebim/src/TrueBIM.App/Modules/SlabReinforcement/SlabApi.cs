@@ -6,7 +6,46 @@ namespace TrueBIM.App.Modules.SlabReinforcement;
 
 internal static class SlabApi
 {
-#if REVIT2024_OR_GREATER
+    internal static Rebar? CreateBar(Floor floor, RebarShape shape, RebarBarType type, XYZ normal, IList<Curve> curves)
+    {
+#if REVIT2026_OR_GREATER
+        using var ends = new BarTerminationsData(floor.Document)
+        {
+            TerminationOrientationAtStart = RebarTerminationOrientation.Left,
+            TerminationOrientationAtEnd = RebarTerminationOrientation.Left
+        };
+        return Rebar.CreateFromCurvesAndShape(floor.Document, shape, type, floor, normal, curves, ends);
+#else
+        return Rebar.CreateFromCurvesAndShape(floor.Document, shape, type, null, null, floor, normal, curves,
+            RebarHookOrientation.Left, RebarHookOrientation.Left);
+#endif
+    }
+
+    internal static SetComparisonResult Intersection(Curve first, Curve second)
+    {
+#if REVIT2026_OR_GREATER
+        using var hit = first.Intersect(second, CurveIntersectResultOption.Simple);
+        return hit.Result;
+#else
+        return first.Intersect(second);
+#endif
+    }
+
+    internal static IEnumerable<XYZ> OverlapPoints(Curve first, Curve second)
+    {
+#if REVIT2026_OR_GREATER
+        using var hit = first.Intersect(second, CurveIntersectResultOption.Detailed);
+        if (hit.Result == SetComparisonResult.Overlap)
+            foreach (var point in hit.GetOverlaps())
+                yield return point.Point;
+#else
+        if (first.Intersect(second, out var hits) == SetComparisonResult.Overlap && hits != null)
+            foreach (IntersectionResult hit in hits)
+                yield return hit.XYZPoint;
+#endif
+    }
+
+#if REVIT2022_OR_GREATER
     internal static double NominalDiameter(this RebarBarType type) => type.BarNominalDiameter;
     internal static double ModelDiameter(this RebarBarType type) => type.BarModelDiameter;
     internal static bool IsLength(Definition definition) => definition.GetDataType() == SpecTypeId.Length;

@@ -1,0 +1,11 @@
+{
+  "id": "BatchLinks",
+  "text": "Пакетные связи RVT",
+  "icon": "Worksets",
+  "module": "BatchLinks",
+  "command": "BatchLinksCommand",
+  "guid": "1DF3CF53-6D10-47EF-B0FF-D3A26B0BD3AC",
+  "revitYears": [
+    "2024"
+  ]
+}

@@ -1,4 +1,4 @@
-#if REVIT2024_OR_GREATER && NET48
+#if TRUEBIM_SLAB_OPENINGS && (REVIT2022_OR_GREATER || TRUEBIM_SLAB_LEGACY)
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Structure;
 using static TrueBIM.App.Modules.SlabReinforcement.SlabGeometry;

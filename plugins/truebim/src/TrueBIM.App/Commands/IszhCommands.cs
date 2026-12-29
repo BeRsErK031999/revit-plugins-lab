@@ -18,6 +18,17 @@ public sealed class IszhBatchSheetsCommand : IExternalCommand
 }
 
 [Transaction(TransactionMode.Manual)]
+public sealed class IszhPipePlanCommand : IExternalCommand
+{
+    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
+    {
+        if (!IszhAction.Project(data, out var ui)) return Result.Cancelled;
+        return IszhAction.RunLogged("Оформление труб", ui, data.Application.MainWindowHandle,
+            PipeAnnotationDialog.Run, ref message);
+    }
+}
+
+[Transaction(TransactionMode.Manual)]
 public sealed class IszhCropViewCommand : IExternalCommand
 {
     public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
@@ -30,38 +41,27 @@ public sealed class IszhCropViewCommand : IExternalCommand
 }
 
 [Transaction(TransactionMode.Manual)]
-public sealed class IszhGridDimensionsCommand : IExternalCommand
-{
-    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
-    {
-        if (!IszhAction.Project(data, out var ui)) return Result.Cancelled;
-        try { return PlanTools.Run(ui, data.Application.MainWindowHandle, pipes: false); }
-        catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
-        catch (Exception ex) { message = "Наружные размеры на плане · " + ex.Message; return Result.Failed; }
-    }
-}
-
-[Transaction(TransactionMode.Manual)]
 public sealed class IszhPipeDimensionsCommand : IExternalCommand
 {
     public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
     {
         if (!IszhAction.Project(data, out var ui)) return Result.Cancelled;
-        try { return PlanTools.Run(ui, data.Application.MainWindowHandle, pipes: true); }
+        try { return PlanTools.Run(ui, data.Application.MainWindowHandle); }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
         catch (Exception ex) { message = "Размеры на плане · " + ex.Message; return Result.Failed; }
     }
 }
 
-[Transaction(TransactionMode.ReadOnly)]
+// Revit 2023 rejects ViewSchedule.GetTableData in ReadOnly mode even for
+// reading displayed cells. The export itself opens no model transaction.
+[Transaction(TransactionMode.Manual)]
 public sealed class IszhScheduleExcelCommand : IExternalCommand
 {
     public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
     {
         if (!IszhAction.Project(data, out var ui)) return Result.Cancelled;
-        try { return ScheduleExcel.Run(ui, data.Application.MainWindowHandle); }
-        catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
-        catch (Exception ex) { message = "Экспорт в Excel · " + ex.Message; return Result.Failed; }
+        return IszhAction.RunLogged("Экспорт в Excel", ui, data.Application.MainWindowHandle,
+            ScheduleExcel.Run, ref message);
     }
 }
 

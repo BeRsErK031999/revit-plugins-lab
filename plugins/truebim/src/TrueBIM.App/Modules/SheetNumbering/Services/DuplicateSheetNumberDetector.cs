@@ -35,7 +35,11 @@ public sealed class DuplicateSheetNumberDetector : IDuplicateSheetNumberDetector
         IReadOnlyList<SheetNumberPreview> previews,
         IReadOnlyList<SheetInfo> existingSheets)
     {
+        // The preview already checks the final numbers of every participating sheet,
+        // including unchanged rows. Only sheets outside it keep a separate reservation.
+        HashSet<long> previewSheetIds = new(previews.Select(preview => preview.Sheet.ElementId));
         Dictionary<string, IReadOnlyList<SheetInfo>> existingByNumber = existingSheets
+            .Where(sheet => !previewSheetIds.Contains(sheet.ElementId))
             .GroupBy(sheet => sheet.CurrentNumber, SheetNumberComparer)
             .ToDictionary(
                 group => group.First().CurrentNumber,
@@ -51,20 +55,9 @@ public sealed class DuplicateSheetNumberDetector : IDuplicateSheetNumberDetector
                 continue;
             }
 
-            HashSet<long> previewSheetIds = new(previewGroup.Select(preview => preview.Sheet.ElementId));
-
-            List<SheetInfo> existingConflicts = matches
-                .Where(sheet => !previewSheetIds.Contains(sheet.ElementId))
-                .ToList();
-
-            if (existingConflicts.Count == 0)
-            {
-                continue;
-            }
-
             List<SheetInfo> conflictingSheets = previewGroup
                 .Select(preview => preview.Sheet)
-                .Concat(existingConflicts)
+                .Concat(matches)
                 .ToList();
 
             yield return new DuplicateSheetNumberIssue(

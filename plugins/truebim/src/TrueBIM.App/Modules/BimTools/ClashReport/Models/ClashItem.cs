@@ -37,7 +37,7 @@ public sealed class ClashItem : INotifyPropertyChanged
         X = x;
         Y = y;
         Z = z;
-        this.status = status;
+        this.status = ClashStatuses.Canonical(status);
         this.comment = comment?.Trim() ?? string.Empty;
         ReportElement1 = new ClashElementInfo("", "", element1SourceName?.Trim() ?? "");
         ReportElement2 = new ClashElementInfo("", "", element2SourceName?.Trim() ?? "");
@@ -121,6 +121,7 @@ public sealed class ClashItem : INotifyPropertyChanged
         get => status;
         set
         {
+            value = ClashStatuses.Canonical(value);
             if (status == value)
             {
                 return;

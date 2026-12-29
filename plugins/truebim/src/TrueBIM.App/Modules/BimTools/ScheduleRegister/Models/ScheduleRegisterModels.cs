@@ -62,7 +62,12 @@ public sealed record ScheduleRegisterRow(
     long ScheduleId,
     string SheetNumbers,
     string ScheduleTitle,
-    string ScheduleBrowserName);
+    string ScheduleBrowserName)
+{
+    public string Note { get; init; } = string.Empty;
+}
+
+public sealed record ScheduleRegisterTarget(long? ScheduleId, string Name);
 
 public sealed record ScheduleRegisterAggregationResult(
     IReadOnlyList<ScheduleRegisterRow> Rows,
@@ -102,12 +107,14 @@ public sealed class ScheduleRegisterSheetOption : INotifyPropertyChanged
         string sheetNumber,
         string sheetName,
         int placedScheduleCount,
-        bool isSelected = true)
+        bool isSelected = true,
+        IReadOnlyList<string>? folders = null)
     {
         SheetId = sheetId;
         SheetNumber = sheetNumber;
         SheetName = sheetName;
         PlacedScheduleCount = placedScheduleCount;
+        Folders = folders ?? Array.Empty<string>();
         this.isSelected = isSelected;
     }
 
@@ -120,6 +127,8 @@ public sealed class ScheduleRegisterSheetOption : INotifyPropertyChanged
     public string SheetName { get; }
 
     public int PlacedScheduleCount { get; }
+
+    public IReadOnlyList<string> Folders { get; }
 
     public string PlacedSchedulesText => PlacedScheduleCount == 0
         ? "Нет"

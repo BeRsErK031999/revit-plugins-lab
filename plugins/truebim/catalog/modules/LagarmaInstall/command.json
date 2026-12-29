@@ -1,0 +1,11 @@
+{
+  "id": "LagarmaInstall",
+  "text": "ЛАГАРМА · Монтаж Р11",
+  "icon": "ScheduleRegister",
+  "module": "Lagarma",
+  "command": "LagarmaInstallCommand",
+  "guid": "59B787FC-BA85-4C49-A035-7052DDF3D172",
+  "revitYears": [
+    "2021"
+  ]
+}

@@ -49,13 +49,15 @@ $report = foreach ($year in $Years) {
     $xmlValid = $false
     $assemblyPath = ""
     $assemblyFound = $false
+    $krRegistered = $false
+    $krValid = $true
     $manifestPathEncodingValid = $false
     $errorMessage = ""
 
     if ($manifestInstalled) {
         try {
             [xml] $manifest = Get-Content -LiteralPath $manifestPath
-            $assemblyPath = [string] $manifest.RevitAddIns.AddIn.Assembly
+            $assemblyPath = [string] $manifest.SelectSingleNode('/RevitAddIns/AddIn[Name="TrueBIM"]/Assembly').InnerText
             $manifestPathEncodingValid = -not (
                 [string]::IsNullOrWhiteSpace($assemblyPath) -or
                 $assemblyPath.Contains([string] [char] 0xFFFD) -or
@@ -63,8 +65,20 @@ $report = foreach ($year in $Years) {
             )
             $xmlValid = $manifestPathEncodingValid
             $assemblyFound = $xmlValid -and (Test-Path -LiteralPath $assemblyPath)
+            $krDir = Join-Path $versionInstallRoot 'Modules\Structures'
+            $krRegistered = $manifest.SelectNodes('/RevitAddIns/AddIn').Count -ne 1
+            $krValid = !$krRegistered -and !(Test-Path -LiteralPath "$versionInstallRoot\Modules\KR.Rebar") -and
+                ((Test-Path -LiteralPath $krDir) -eq ($year -in '2022','2024'))
+            if ($krValid -and $year -in '2022','2024') {
+                $version = [Reflection.AssemblyName]::GetAssemblyName($expectedDllPath).Version
+                foreach ($name in 'Core.dll','UI.dll','Slabs.dll',"Revit$year.dll",'Pdf.exe') {
+                    $binary = [Reflection.AssemblyName]::GetAssemblyName("$krDir\TrueBIM.Structures.$name")
+                    if ($binary.Version -ne $version -or $binary.Name -cne [IO.Path]::GetFileNameWithoutExtension("TrueBIM.Structures.$name")) { $krValid = $false }
+                }
+            }
         }
         catch {
+            $krValid = $false
             $errorMessage = $_.Exception.Message
         }
     }
@@ -93,7 +107,7 @@ $report = foreach ($year in $Years) {
         -and $isoFieldThreePointsFound
     $net8PayloadOk = $year -notin @("2025", "2026") -or $depsFound
     $smokeTested = $SmokeTestedYears -contains $year
-    $successful = $manifestInstalled -and $xmlValid -and $assemblyFound -and $payloadDllFound -and $net8PayloadOk -and $isoFieldGuideFound -and $isoFieldGuideAssetsFound
+    $successful = $manifestInstalled -and $xmlValid -and $assemblyFound -and $payloadDllFound -and $net8PayloadOk -and $isoFieldGuideFound -and $isoFieldGuideAssetsFound -and $krValid
 
     [pscustomobject]@{
         RevitVersion = $year
@@ -106,6 +120,7 @@ $report = foreach ($year in $Years) {
         ManifestPathEncodingValid = $manifestPathEncodingValid
         AssemblyPath = $assemblyPath
         AssemblyFound = $assemblyFound
+        StructuresValid = $krValid
         Net8DepsFound = if ($year -in @("2025", "2026")) { $depsFound } else { $null }
         Net8RuntimeConfigFound = if ($year -in @("2025", "2026")) { $runtimeConfigFound } else { $null }
         IsoFieldGuideFound = $isoFieldGuideFound

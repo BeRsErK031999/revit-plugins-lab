@@ -54,6 +54,10 @@
     <DefineConstants>$(DefineConstants);TRUEBIM_SLAB_OPENINGS</DefineConstants>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net48' and ('$(RevitVersion)' == '2022' or '$(RevitVersion)' == '2024')">
+    <DefineConstants>$(DefineConstants);TRUEBIM_STRUCTURES</DefineConstants>
+  </PropertyGroup>
+
   <Target Name="ValidateRevitApiTarget" BeforeTargets="ResolveReferences">
     <Error
       Condition="'$(TargetFramework)' == 'net48' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(RevitVersion)', '^(2019|2020|2021|2022|2023|2024)$'))"
@@ -109,11 +113,17 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../../modules/structures/src/TrueBIM.Structures.UI/ReinforcementSessions.cs" Link="Modules/SlabReinforcement/ReinforcementSessions.cs" />
     <EmbeddedResource Include="UI/truebim-shift.png" LogicalName="TrueBIM.TabLogo.png" />
+    <EmbeddedResource Include="Modules/Iszh/Guide/*.html;Modules/Iszh/Guide/*.png"
+                      LogicalName="TrueBIM.IszhGuide.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../standards/common/*.json" LogicalName="TrueBIM.Groups.common.%(Filename)" />
     <EmbeddedResource Include="../../standards/experimental/*.json" LogicalName="TrueBIM.Groups.experimental.%(Filename)" />
     <EmbeddedResource Include="../../standards/project/*.json" LogicalName="TrueBIM.Groups.project.%(Filename)" />
     <Compile Include="../TrueBIM.UpdateShared/*.cs" Link="Modules/Updates/Shared/%(Filename)%(Extension)" />
+    <Compile Condition="'$(RevitVersion)' == '2021' or '$(RevitVersion)' == '2024'"
+             Include="../../modules/structures/src/TrueBIM.Structures.Revit/OpeningReview/OpeningBarPlanner.cs;../../modules/structures/src/TrueBIM.Structures.Revit/OpeningReview/OpeningBendRule.cs"
+             Link="Modules/SlabReinforcement/%(Filename)%(Extension)" />
     <Using Remove="System.Drawing" />
     <Using Remove="System.Windows.Forms" />
     <PackageReference Include="ACadSharp" Version="3.6.35" />
