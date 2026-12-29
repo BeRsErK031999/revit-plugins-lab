@@ -348,6 +348,7 @@ internal sealed partial class AcousticWindow
                 else helper.Text = "Сохранённая копия. Пары и данные можно пересчитать. Для нового поиска и цветовых планов прочитайте модель.";
             }
             if (grid.CanUserAddRows)
+            {
                 shortcuts.Children.Add(Link("＋ Строка", () =>
                 {
                     if (!CommitTables()) return;
@@ -359,11 +360,46 @@ internal sealed partial class AcousticWindow
                     grid.Focus();
                     grid.BeginEdit();
                 }, "Добавить строку. Удаление выбранных строк — Delete."));
+                var remove = Link("Удалить", () => RemoveRows(grid, view, name),
+                    "Выберите одну или несколько строк для удаления из расчёта. Пустая строка внизу предназначена для ввода.");
+                ToolTipService.SetShowOnDisabled(remove, true);
+                void UpdateRemove() => remove.IsEnabled = grid.SelectedItems.Cast<object>().Any(IsDataRow);
+                grid.SelectionChanged += (_, _) => UpdateRemove();
+                UpdateRemove();
+                shortcuts.Children.Add(remove);
+                CommandManager.AddPreviewExecutedHandler(grid, (_, e) =>
+                {
+                    if (e.Command != DataGrid.DeleteCommand) return;
+                    e.Handled = true;
+                    RemoveRows(grid, view, name);
+                });
+                ((System.Collections.Specialized.INotifyCollectionChanged)view).CollectionChanged += (_, _) => Count();
+            }
             tools.Children.Add(shortcuts);
         }
         Put(dock, helper, Dock.Top);
         dock.Children.Add(content);
         return tab;
+    }
+
+    private static bool IsDataRow(object item) => item != CollectionView.NewItemPlaceholder;
+
+    private void RemoveRows(DataGrid grid, ListCollectionView view, string page)
+    {
+        var selected = grid.SelectedItems.Cast<object>().Where(IsDataRow).ToArray();
+        if (selected.Length == 0) return;
+        var note = page is "Источники" or "Заполнения"
+            ? "Элементы в Revit сохранятся."
+            : "Проверьте назначения, которые используют удалённые коды.";
+        if (!Allow($"Удалить выбранные строки из раздела «{page}» ({selected.Length})?\n{note}")) return;
+
+        // A mistaken row may still be in edit mode, with an invalid number or an incomplete key.
+        grid.CancelEdit(DataGridEditingUnit.Cell);
+        grid.CancelEdit(DataGridEditingUnit.Row);
+        foreach (var item in selected)
+            if (view.Contains(item)) view.Remove(item);
+        InvalidateInputs();
+        message.Text = $"«{page}» · удалено строк: {selected.Length}. {note}";
     }
 
     private TextBox Search(TabItem tab, string hint)

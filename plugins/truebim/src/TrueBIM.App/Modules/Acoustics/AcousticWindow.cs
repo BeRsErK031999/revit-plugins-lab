@@ -225,16 +225,6 @@ internal sealed partial class AcousticWindow : TrueBimWindow
                 if (e.Column.SortMemberPath == nameof(PathCase.Verified)) Changed();
                 else InvalidateInputs(e.Row.Item);
             };
-            if (add)
-            {
-                System.Windows.Input.CommandManager.AddPreviewExecutedHandler(g, (_, e) =>
-                {
-                    if (e.Command != DataGrid.DeleteCommand) return;
-                    int count = g.SelectedItems.Cast<object>().Count(i => i != CollectionView.NewItemPlaceholder);
-                    if (count > 0 && !Allow($"Удалить выбранные строки ({count})? Назначения по удалённым кодам потребуется проверить заново.")) e.Handled = true;
-                    else if (count > 0) InvalidateInputs();
-                });
-            }
         }
         return g;
     }
@@ -259,7 +249,7 @@ internal sealed partial class AcousticWindow : TrueBimWindow
             ("SourceB", "B₁ 1 кГц", 95), ("ReceiverB", "B₂ 1 кГц", 95), ("Kind", "Вид", 130), ("Element", "Элемент", 310),
             ("Layers", "Слои, мм", 420), ("Warning", "Что проверить", 550));
         casesTab = Page("Пары", "Площадь брутто, толщина основного слоя. Проверьте r₁ от источника до ограждения и r₂ до рабочего места. Изначально r₁ равен высоте или половине стороны равновеликого квадрата, r₂ = 1 м. Пустые B₁ и B₂ дают V₁/20 и V₂/10.", pairs);
-        Page("Заполнения", "Нет проёмов в общем ограждении — оставьте таблицу пустой. Для каждого проёма проверьте ключ пары, площадь и конструкцию с 16 значениями R. Для обратного направления нужна отдельная строка.",
+        Page("Заполнения", "Нет проёмов — оставьте таблицу пустой. Последняя пустая строка служит для ввода. Выберите ключ пары, площадь и заполнение из «Справочники → Конструкции» (16 значений R). Для обратного направления нужна отдельная строка.",
             Table(Data.Inserts, true, true, ("Pair", "Ключ пары", 225), ("Id", "ID", 120), ("Kind", "Вид", 155), ("Area", "S, м²", 100), ("Material", "Заполнение", 200), ("Notes", "Основание", 410)));
         Page("Источники", "Для каждого включённого прибора выберите помещение и карточку из «Оборудования». Без карточки вклад не рассчитывается. Добавляйте только недостающие приборы. Один источник учитывается во всех парах своей комнаты.",
             Table(Data.Sources, true, true, ("On", "Вкл.", 56), ("Zone", "Помещение", 230), ("Name", "Источник", 250), ("Device", "Карточка", 238),
