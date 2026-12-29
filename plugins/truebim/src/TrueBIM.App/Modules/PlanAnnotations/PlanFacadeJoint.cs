@@ -161,7 +161,16 @@ internal sealed partial class PlanDimensions
                     // return. Revit retains the original end as an unbounded
                     // reference plane before the new cut face in this wall.
                     // Accept only a resolved plane through the actual end.
-                    for (int i = 1; i < Math.Min(face.Id, 128); i++)
+#if REVIT2021_OR_GREATER
+                    var faceId = face.Id;
+#else
+                    // Older APIs expose the wall face index in the local
+                    // surface reference. Do not guess for nested geometry.
+                    var parts = face.Reference.ConvertToStableRepresentation(doc).Split(':');
+                    if (parts.Length != 3 || parts[0] != wall.UniqueId || parts[2] != "SURFACE" ||
+                        !int.TryParse(parts[1], out var faceId)) continue;
+#endif
+                    for (int i = 1; i < Math.Min(faceId, 128); i++)
                     {
                         var reference = Reference.ParseFromStableRepresentation(doc, $"{wall.UniqueId}:{i}:SURFACE");
                         if (wall.GetGeometryObjectFromReference(reference) is PlanarFace plane &&
