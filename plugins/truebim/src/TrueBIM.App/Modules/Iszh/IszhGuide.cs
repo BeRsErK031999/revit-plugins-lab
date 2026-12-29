@@ -13,8 +13,13 @@ internal static class IszhGuide
 
     public static string? ForButton(string button)
     {
-        if (!button.StartsWith(Prefix, StringComparison.Ordinal)) return null;
-        var topic = button.Substring(Prefix.Length);
+        var topic = button switch
+        {
+            "TrueBIM_SystemDesignation" => "SystemDesignation",
+            "TrueBIM_EngineeringParameters" => "EngineeringParameters",
+            _ when button.StartsWith(Prefix, StringComparison.Ordinal) => button.Substring(Prefix.Length),
+            _ => ""
+        };
         if (topic.Length == 0 || !topic.All(c => c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z')) return null;
         return Index.Value is string url ? url + "#" + topic : null;
     }
