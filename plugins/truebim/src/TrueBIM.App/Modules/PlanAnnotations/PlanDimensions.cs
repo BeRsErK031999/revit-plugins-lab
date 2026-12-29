@@ -613,6 +613,11 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         if (corner is { } turn && retryLabels == null && ordered.Count == 3)
             returnsAtOpenings.Add(new(turn.Jamb.Wall.Id, turn.Host, placed!, lane!, ordered.Select(s => s.Value).ToArray()));
         lane!.Reserve(plan.Layout, corridor);
+#if REVIT2022_OR_GREATER
+        if (wallAxis.HasValue && wallAxis != axis && !corridor && replace == null && jointGrid == null &&
+            !diameter && ordered.Count <= 3 && ordered.All(s => Doc.GetElement(s.Reference.ElementId) is Wall))
+            openingRows.Add(new(placed!, ordered, horizontal, lane.Axis, recovering));
+#endif
         if (wallAxis == axis && !corridor && replace == null && jointGrid == null && !diameter && ordered.Count <= 3)
             drawn.Add(new(placed!, ordered, horizontal, lane.Axis, recovering));
         if (recovering)

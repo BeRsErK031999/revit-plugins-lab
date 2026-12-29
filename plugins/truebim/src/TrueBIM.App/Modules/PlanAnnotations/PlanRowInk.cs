@@ -2,6 +2,12 @@ namespace TrueBIM.App.Modules.PlanAnnotations;
 
 public sealed partial class PlanLayout
 {
+    // The print exporter reads dimensions and tags. Keep the occupied
+    // areas of notes, room labels and view symbols as well.
+    private PlanBox[] annotationAreas = [];
+
+    internal void RememberAnnotations() => annotationAreas = occupied.ToArray();
+
     // One exported annotation in view coordinates. Keep the actual sloping
     // strokes, including the two halves of each diagonal tick.
     public sealed class RowInk(double paper)
@@ -106,6 +112,23 @@ public sealed partial class PlanLayout
                     !(Middle(a, b) && original?.lines.Any(s => Middle(s, b)) == true)) || other.labels.Any(b => Cuts(a, b))) &&
                 !labels.Any(a => other.lines.Any(b => Cuts(b, a)) || other.labels.Any(a.Expand(0.1 * paper).Intersects));
         }
+
+        // Revit can suppress the leader of a number placed almost
+        // directly under its segment. The shelf must reach the text,
+        // not just share a coordinate with a distant dimension line.
+        public bool HasShelf(PlanPoint head, bool horizontal)
+        {
+            double Along(PlanPoint p) => horizontal ? p.X : p.Y;
+            double Across(PlanPoint p) => horizontal ? p.Y : p.X;
+            bool Level(PlanPoint p) => Math.Abs(Across(p) - Across(head)) < 0.01 * paper;
+            return lines.Any(s => !s.Tick && Level(s.A) && Level(s.B) &&
+                Math.Min(Along(s.A), Along(s.B)) < Along(head) - 0.5 * paper &&
+                Math.Max(Along(s.A), Along(s.B)) > Along(head) + 0.5 * paper);
+        }
+
+        internal bool ClearsAnnotations(PlanLayout layout) =>
+            layout.annotationAreas.All(b => !labels.Any(b.Intersects) &&
+                !lines.Any(s => Crosses(s.A, s.B, b.Expand((s.Tick ? 0.25 : 0.1) * paper))));
 
         internal bool HasNumbers(int count) => lines.Count > 0 && labels.Count == count;
 

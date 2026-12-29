@@ -23,6 +23,25 @@ public sealed class PlanRowInkTests
         Assert.True(row.AtTick(witness));
     }
 
+    [Theory]
+    [InlineData(true, 100)]
+    [InlineData(false, 120)]
+    public void DisplacedNumberNeedsItsOwnPrintedShelf(bool horizontal, double paper)
+    {
+        var ink = new Ink(paper);
+        PlanPoint At(double x, double y) => horizontal ? new(x * paper, y * paper) : new(y * paper, x * paper);
+        var head = At(-3, -5);
+        ink.Line(At(-2, 0), At(2, 0));
+        ink.Line(At(0, 0), At(-1, -5));
+        ink.Label(head, 4 * paper, 2.5 * paper, horizontal);
+        ink.Line(At(-4, -6), At(-1, -6));
+        ink.Line(At(1, -5), At(5, -5));
+        Assert.False(ink.HasShelf(head, horizontal));
+        ink.Line(At(-1, -5), At(-5, -5));
+        Assert.True(ink.HasShelf(head, horizontal));
+        Assert.False(ink.HasShelf(head, !horizontal));
+    }
+
     [Fact]
     public void SlopingLeaderBlocksTheTickOnlyWhereInkTouches()
     {

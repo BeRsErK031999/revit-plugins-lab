@@ -60,6 +60,7 @@ internal sealed partial class PlanDimensions
         // Do not recursively reopen ties from the additional widths.
         var adjacent = final.ExposedWidths(pending);
         if (adjacent.Count > 0) final = Retry(adjacent, includeFirstPass: false);
+        FitOpeningTies(pending, final);
 #endif
         Report(pending, final);
     }
@@ -115,6 +116,7 @@ internal sealed partial class PlanDimensions
 #if REVIT2022_OR_GREATER
         final.CheckMovedRows();
         drawn.AddRange(final.drawn);
+        openingRows.AddRange(final.openingRows);
 #endif
         plan.Chains += snapshot.Chains;
         return final;

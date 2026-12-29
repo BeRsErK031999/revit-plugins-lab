@@ -523,9 +523,12 @@ internal sealed partial class PlanDimensions
                         edge.Right.Station.Value, depth.Value, tie[2].Value);
                 }
                 var opposite = OppositeReturn(run, cross);
+                // The complete depth row is also visible on a second run.
+                // Only a depth supplied by another row needs the closer tie.
                 if (opposite != null && IntermediateFace(run, opposite, best) &&
                     walls.Any(w => w.Wall.Id == opposite.Reference.ElementId && SolidAt(w, cross)) &&
-                    Covered(opposite, opposite.Value > best[1].Value ? best[1] : best[0]))
+                    Covered(opposite, opposite.Value > best[1].Value ? best[1] : best[0]) &&
+                    !existing.Contains(Key([best[0].Reference, best[1].Reference, opposite.Reference])))
                     opposite = null;
                 void ReserveSplitPier(Run wall)
                 {

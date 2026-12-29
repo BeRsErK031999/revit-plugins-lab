@@ -133,6 +133,7 @@ internal sealed class PlanContext
                     Layout.GridContinuation(PlanBox.Span(a, b).Expand(0.08 * Paper));
             }
         }
+        Layout.RememberAnnotations();
         foreach (var dimension in Dimensions.Where(d => d is not SpotDimension))
             PlanDimensionLayout.ReserveExisting(this, dimension);
     }
