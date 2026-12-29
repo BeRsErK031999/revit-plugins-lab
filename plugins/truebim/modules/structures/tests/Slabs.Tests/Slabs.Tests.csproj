@@ -4,6 +4,8 @@
     <LangVersion>12</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\..\src\TrueBIM.Structures.Revit\IsoFields\CadRegistration.cs" Link="CadRegistration.cs" />
+    <Compile Include="..\..\src\TrueBIM.Structures.Revit\IsoFields\CadSet.cs" Link="CadSet.cs" />
     <Compile Include="..\..\src\TrueBIM.Structures.Revit\Area\AreaLayout.cs" Link="AreaLayout.cs" />
     <Compile Include="..\..\src\TrueBIM.Structures.Revit\OpeningReview\OpeningBendRule.cs" Link="OpeningBendRule.cs" />
     <Compile Include="..\..\src\TrueBIM.Structures.Revit\OpeningReview\IsExternalInit.cs" Link="IsExternalInit.cs" />

@@ -22,19 +22,34 @@ namespace TrueBIM.Structures.Revit.IsoFields
                 var app=data.Application;
                 var ui=app.ActiveUIDocument;
                 if(ui==null || ui.Document.IsFamilyDocument || ui.Document.IsLinked)
-                    return Explain("Откройте проект с несущей плитой.");
+                    return Explain("Откройте проект Revit.");
                 if(AtomicUpdate.IsPending || App.Active!=null)
                     return Explain("Завершите текущую операцию и закройте окно армирования плиты.");
                 var doc=ui.Document;
                 var ids=ui.Selection.GetElementIds();
-                if(ids.Count>0 && doc.GetElement(ids.First()) is Wall)
-                    return WallIsoCommand.Show(app,ids);
-                if(ids.Count>1)return Explain("Выберите одну плиту или группу из одних стен.");
-                if(ids.Count==0)
+                if(ids.Count>0)
+                {
+                    bool walls=ids.All(i=>doc.GetElement(i) is Wall);
+                    bool slab=ids.Count==1 && doc.GetElement(ids.First()) is Floor;
+                    if(!walls && !slab)return CadWorkflow.Show(app);
+                    using var mode=new TaskDialog(Title){MainInstruction="Как открыть изополя?",
+                        CommonButtons=TaskDialogCommonButtons.Cancel};
+                    mode.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Связь САПР · DXF/DWG",
+                        "Совместить чертёж или шесть карт по точкам на конструкциях.");
+                    mode.AddCommandLink(TaskDialogCommandLinkId.CommandLink2,walls?"Совместить со стенами Revit":"Открыть расчёт для выбранной плиты",
+                        "Работа с численными полями ЛИРА.");
+                    var result=mode.Show();
+                    if(result==TaskDialogResult.CommandLink1)return CadWorkflow.Show(app);
+                    if(result!=TaskDialogResult.CommandLink2)return Result.Cancelled;
+                    if(walls)return WallIsoCommand.Show(app,ids);
+                }
+                else
                 {
                     using(var choice=new TaskDialog(Title){MainInstruction="Как открыть изополя?",
                         CommonButtons=TaskDialogCommonButtons.Cancel})
                     {
+                        choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink4,"Связь САПР · DXF/DWG",
+                            "Загрузить один чертёж или шесть карт ЛИРА, совместить по точкам или обновить связи.");
                         choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Выбрать плиту Revit",
                             "Совместить поля с контуром, поместить на план или подобрать сетки.");
                         choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink2,"Открыть весь расчёт",
@@ -42,6 +57,7 @@ namespace TrueBIM.Structures.Revit.IsoFields
                         choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink3,"Совместить со стенами Revit",
                             "Выбрать стены, сверить ASP по отчёту CSV и открыть 3D-предпросмотр на гранях.");
                         var resultMode=choice.Show();
+                        if(resultMode==TaskDialogResult.CommandLink4)return CadWorkflow.Show(app);
                         if(resultMode==TaskDialogResult.CommandLink3)return WallIsoCommand.Pick(app);
                         if(resultMode==TaskDialogResult.CommandLink2)
                         {
