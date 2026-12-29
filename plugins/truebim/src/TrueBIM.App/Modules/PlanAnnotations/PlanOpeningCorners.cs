@@ -174,6 +174,35 @@ public sealed partial class PlanLayout
                 }
                 if (Above()) continue;
 
+                // A long shelf trapped below a row of openings may fit upright
+                // beyond a dashed grid. Keep the number at the same height and
+                // pass only the horizontal leader through a measured gap.
+                bool AcrossGrid()
+                {
+                    if (note.Half <= 5 * paper || patterned.Count == 0) return false;
+                    var text = Label(note);
+                    foreach (var offset in new[] { 0, -.5, .5, -.9, .9 })
+                    for (int step = 2; step <= 60; step++)
+                    foreach (var side in new[] { -1, 1 })
+                    {
+                        var tip = centre.Shift(0, offset * dy);
+                        var bend = tip.Shift(side * step * .5 * paper, 0);
+                        if (!patterned.Any(g => g.Top - g.Bottom > g.Right - g.Left && Crosses(tip, bend, g))) continue;
+                        var head = new PlanPoint(bend.X, route.Head.Y);
+                        if (Math.Abs(bend.Y - head.Y) < text.Right + .3 * paper) continue;
+                        var label = new PlanBox(head.X - text.Top, head.Y + text.Left, head.X - text.Bottom, head.Y + text.Right);
+                        var bar = new PlanBox(head.X, Math.Min(bend.Y, head.Y - note.Half),
+                            head.X, Math.Max(bend.Y, head.Y + note.Half)).Expand(.046 * paper);
+                        var c = new Choice(new(tip, bend, head), label, bar, 0) { Vertical = true, ThroughGap = true };
+                        if (grids.Any(bar.Intersects) || !ClearOfCuts(c, i, .3) ||
+                            peers.Any(j => Conflict(c, i, current[j])) || !Fits(c, i)) continue;
+                        current[i] = c;
+                        return true;
+                    }
+                    return false;
+                }
+                if (AcrossGrid()) continue;
+
                 // Nested outlines have no clear ray from the inside. Stop the
                 // free end just short of the visible edge, within the tagged
                 // family bounds. Keep the actual Revit reference unchanged.
