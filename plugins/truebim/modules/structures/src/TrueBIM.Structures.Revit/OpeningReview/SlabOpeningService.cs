@@ -22,7 +22,7 @@ internal sealed record OpeningSettings(double A, double B, double Cover, double 
 }
 internal sealed record OpeningResult(OpeningPreview View, string Signature);
 
-internal static class SlabOpeningService
+internal static partial class SlabOpeningService
 {
     internal static List<OpeningLayer>[] ReadLayers(Floor floor, SlabGeometry g)
     {
@@ -70,8 +70,6 @@ internal static class SlabOpeningService
         return layers;
     }
 
-    private sealed record Detail(RebarBarType Type, bool Bend, XYZ Normal, XYZ[] Points);
-
     internal static OpeningResult Evaluate(Floor floor, SlabGeometry g, OpeningSettings o, SlabOpeningPlan plan, string? approved = null)
     {
         var doc = floor.Document;
@@ -96,114 +94,10 @@ internal static class SlabOpeningService
             warnings.Add($"Вырезов только для проверки границ бетона — {g.Loops.Count - 1 - plan.HoleCount}. Проверьте эскизные и нестандартные отверстия.");
         if (baseStamp == "" && all.Any(b => !RebarWriter.IsOpening(b)))
             warnings.Add("На плите есть сторонние стержни. Они сохраняются. Проверьте их положение и отсутствие двойного обрамления.");
-        var details = new List<Detail>();
-        using var collector = new FilteredElementCollector(doc);
-        var types = collector.OfClass(typeof(RebarBarType)).Cast<RebarBarType>().ToList();
-        using var solids = new GeometryCache();
-        RebarBarType TypeFor(double diameter, bool bend)
-        {
-            var sized = types.Where(t => Math.Abs(t.NominalDiameter() / Mm - diameter) < .05).ToList();
-            var matches = sized.Where(t => bend ? OpeningBarTypes.IsBend(t.Name) : OpeningBarTypes.IsStraight(t.Name)).ToList();
-            if (!bend && matches.Count == 0)
-            {
-                // Plan with the source's physical diameter. Duplicate only when placing a straight bar.
-                matches = sized.Where(t => OpeningBarTypes.IsBend(t.Name)).ToList();
-                if (matches.Count == 0)
-                {
-                    var background = sized.Where(SlabOptions.IsBackground)
-                        .GroupBy(t => OpeningBarTypes.IsGenericBackgroundMetre(t.Name) ? 0 : OpeningBarTypes.IsMetre(t.Name) ? 1 : 2)
-                        .OrderBy(group => group.Key).FirstOrDefault()?.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
-                    if (background != null && background.All(t =>
-                        OpeningBarTypes.MetreName(t.Name) == OpeningBarTypes.MetreName(background[0].Name) &&
-                        Math.Abs(t.ModelDiameter() - background[0].ModelDiameter()) < Tolerance))
-                        return background[0];
-                }
-                if (matches.Count == 0)
-                    throw new InvalidOperationException($"Для создания «ПП.Обр.» Ø{diameter:g} п.м. загрузите тип обрамления или однозначный фоновый тип этого диаметра.");
-            }
-            string name = bend ? "(ПП.Обр.) без п.м." : "(ПП.Обр.) для прямого обрамления";
-            if (matches.Count != 1) throw new InvalidOperationException($"Для Ø{diameter:g} мм требуется один тип {name}. Найдено: {matches.Count}.");
-            return matches[0];
-        }
-        if (groups.Count > 0)
-        {
-            var diameters = o.Layers.Select(l => TypeFor(l.Diameter, false).ModelDiameter() / Mm).ToArray();
-            if (o.A < o.Cover + diameters.Max() / 2 - .05 || o.B < diameters.Max() - .05)
-                throw new InvalidOperationException("Увеличьте a для соблюдения защитного слоя или b для размещения двух отдельных стержней.");
-            foreach (int i in new[] { 0, 2 })
-                if (Math.Abs(o.Layers[i].Depth - o.Layers[i + 1].Depth) + .05 < (diameters[i] + diameters[i + 1]) / 2)
-                    throw new InvalidOperationException("Отметки пересекающихся направлений обрамления приводят к наложению стержней.");
-        }
-        if (groups.Count > 0)
-        {
-            double top = Enumerable.Range(0, 2).Max(i => o.Layers[i].Depth + TypeFor(o.Layers[i].Diameter, false).ModelDiameter() / Mm / 2);
-            double bottom = Enumerable.Range(2, 2).Max(i => o.Layers[i].Depth + TypeFor(o.Layers[i].Diameter, false).ModelDiameter() / Mm / 2);
-            if (top + bottom > g.Thickness / Mm + .05)
-                throw new InvalidOperationException("Верхние и нижние слои обрамления не помещаются по толщине плиты.");
-        }
-        for (int dir = 0; dir < 2 && groups.Count > 0; dir++)
-        {
-
-            var layers = new[] { o.Layers[dir], o.Layers[dir + 2] };
-            var bars = layers.Select(l => TypeFor(l.Diameter, false)).ToArray();
-            var anchors = layers.Select(l => SlabLayoutRules.OpeningAnchor(l.Diameter, o.Rs, o.Rbt)).ToArray();
-            var depths = new[] { layers[0].Depth * Mm, g.Thickness - layers[1].Depth * Mm };
-            for (int i = 0; i < 2; i++)
-                if (layers[i].Depth * Mm < bars[i].ModelDiameter() / 2 ||
-                    depths[1] - depths[0] + Tolerance < (bars[0].ModelDiameter() + bars[1].ModelDiameter()) / 2)
-                    throw new InvalidOperationException("Проверьте отметки осей обрамления по толщине плиты.");
-            double radius = bars.Max(t => t.ModelDiameter()) / 2;
-            if (!solids.Concrete.TryGetValue(radius, out var solid))
-            {
-                solids.Concrete.Add(radius, solid = SlabBands.CoveredSolid(g, o.Cover * Mm + radius));
-                solids.Outer.Add(radius, SlabBands.Offset(contours[0], g.N, o.Cover * Mm + radius, true));
-            }
-            double lan = anchors.Max();
-            var runs = plan.Runs(g, dir, o, lan);
-            foreach (var (run, lo, hi) in SupportedOpeningRun.Read(runs, g, contours[0], solid, o.Cover + radius / Mm, lan))
-            {
-                var row = run.Row;
-                XYZ axis = run.Axis, origin = g.Origin + run.Cross * (row.Station * Mm);
-                XYZ Point(double along, int layer) => origin + axis * (along * Mm) - g.N * depths[layer];
-                bool left = lo > row.Start - lan + .05, right = hi < row.End + lan - .05;
-                string location = $"{(dir == 0 ? "Буквы" : "Цифры")}, ряд {row.Station:F0} мм, участок {row.Start:F0}…{row.End:F0} мм";
-                if (hi <= lo || (left && right))
-                {
-                    warnings.Add(location + (hi <= lo
-                        ? ": ряд пересекает контур с учётом защитного слоя."
-                        : ": для полной анкеровки недостаточно места с обеих сторон."));
-                    continue;
-                }
-                if (!left && !right)
-                {
-                    for (int i = 0; i < 2; i++)
-                        details.Add(new(bars[i], false, g.N, new[] { Point(row.Start - anchors[i], i), Point(row.End + anchors[i], i) }));
-                    continue;
-                }
-                double web = left ? lo : hi;
-                XYZ webPlan = origin + axis * (web * Mm);
-                if (solids.Outer[radius].Any(c => c.Distance(webPlan) <= Tolerance))
-                {
-                    warnings.Add(location + ": места для анкеровки у наружного края плиты недостаточно.");
-                    continue;
-                }
-                if (Math.Abs(layers[0].Diameter - layers[1].Diameter) > .05)
-                {
-                    warnings.Add(location + ": верх и низ имеют разные диаметры, для общей формы 200 требуется решение конструктора.");
-                    continue;
-                }
-                var type = TypeFor(layers[0].Diameter, true);
-                if (Math.Abs(type.ModelDiameter() / 2 - radius) > Tolerance)
-                    throw new InvalidOperationException("У выбранных типов форм 000 и 200 разные физические диаметры. Проверьте защитный слой.");
-                double tip = left ? row.End + lan : row.Start - lan;
-                var points = new[] { Point(tip, 0), Point(web, 0), Point(web, 1), Point(tip, 1) };
-                details.Add(new(type, true, axis.CrossProduct(g.N), points));
-            }
-        }
+        var details = PlanBars(doc, g, o, plan, contours[0], warnings);
         bool hasFrames = OpeningPierFrames.HasFrames(floor);
         if (plan.Piers.Count != 0 && (o.FrameType == null || !OpeningPierFrames.IsMetreType(o.FrameType)))
             throw new InvalidOperationException("Выберите погонный каркас в перешейках.");
-        if (details.Count > 25000) throw new InvalidOperationException("Превышено 25 000 стержней за одну операцию.");
         var preview = new OpeningPreview { Straight = details.Count(d => !d.Bend), Bends = details.Count(d => d.Bend),
             Warnings = warnings };
         var requested = new Dictionary<string, Detail>(StringComparer.Ordinal);
@@ -221,7 +115,7 @@ internal static class SlabOpeningService
             if (old.TryGetValue(key, out var existing) &&
                 (existing.GetShapeId() != shapes[detail.Bend].Id ||
                  doc.GetElement(existing.GetTypeId()).Name != target ||
-                 !new SlabEndCheck(existing, new List<XYZ[]> { detail.Points }).Matches()))
+                 !detail.Check(existing).Matches()))
                 throw new InvalidOperationException("Геометрия старого обрамления изменилась. Проверьте ID " + existing.Id.NumericValue());
             if (!detail.Bend && registered.Add(detail.Type.Id))
             {
@@ -230,6 +124,8 @@ internal static class SlabOpeningService
             }
             var part = detail.Bend ? PathKind.Bend : -g.Coord(detail.Points[0], g.N) < g.Thickness / 2 ? PathKind.Top : PathKind.Bottom;
             var caption = (detail.Bend ? "200" : "000") + " · " + target;
+            if (detail.Bend)
+                caption += $" · ветвь {(detail.Points[0].DistanceTo(detail.Points[1]) + detail.Type.ModelDiameter() / 2) / Mm:0.##} мм";
             preview.Paths.Add(basis.Path(part, detail.Points, caption));
         }
 
@@ -244,6 +140,8 @@ internal static class SlabOpeningService
         if (groups.Count > 0)
             labels.Add("Анкеровка по слоям " + string.Join(" / ", o.Layers.Select(l =>
                 SlabLayoutRules.OpeningAnchor(l.Diameter, o.Rs, o.Rbt).ToString("0"))) + " мм.");
+        int split = details.Count(d => d.Companion);
+        if (split != 0) labels.Add($"Длинных деталей заменено — {split}. В каждом ряду две прямые и форма 200 с ветвью Lan.");
         var review = new PierFrameReview();
         bool checkFrames = hasFrames || plan.Piers.Count != 0;
         bool saveChoice = plan.Piers.Count > 0 && !blocked &&
@@ -311,7 +209,7 @@ internal static class SlabOpeningService
                         RebarHookOrientation.Left, RebarHookOrientation.Left);
                     if (bar == null) throw new InvalidOperationException($"Revit не принял стержень {shape.Name}.");
                     RebarWriter.MarkOpening(floor, bar, pair.Key);
-                    created.Add((new SlabEndCheck(bar, new List<XYZ[]> { detail.Points }), shape));
+                    created.Add((detail.Check(bar), shape));
                     placed.Add(pair.Key, bar);
                 }
                 finally { foreach (var curve in curves) curve.Dispose(); }
@@ -380,17 +278,6 @@ internal static class SlabOpeningService
             var xy = new List<double>();
             foreach (var p in points) { xy.Add((p-origin).DotProduct(x) / Mm); xy.Add((p-origin).DotProduct(y) / Mm); }
             return new ReviewPath(kind, xy.ToArray(), name);
-        }
-    }
-
-    private sealed class GeometryCache : IDisposable
-    {
-        internal readonly Dictionary<double, Solid> Concrete = new();
-        internal readonly Dictionary<double, CurveLoop> Outer = new();
-        public void Dispose()
-        {
-            foreach (var item in Concrete.Values) item.Dispose();
-            foreach (var item in Outer.Values) item.Dispose();
         }
     }
 }

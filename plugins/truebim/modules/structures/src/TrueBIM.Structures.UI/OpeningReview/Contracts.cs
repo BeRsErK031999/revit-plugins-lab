@@ -32,6 +32,7 @@ namespace TrueBIM.Structures.UI.OpeningReview
     public sealed class OpeningContext
     {
         public string Caption;
+        public double GroupGap = 150;
         public bool ConcreteB40;
         public int Groups, Holes, Piers;
         public List<LayerInput>[] Background = new List<LayerInput>[0];

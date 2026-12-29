@@ -101,7 +101,7 @@ internal sealed class SlabOpeningPlan
             {
                 var face = direction.Faces[i];
                 foreach (double offset in new[] { settings.A, settings.A + spacing[i] })
-                    yield return new(direction.Axis, direction.Cross, face.AtOffset(offset), face.InsetStart, face.InsetEnd);
+                    yield return new(direction.Axis, direction.Cross, face.AtOffset(offset), face.InsetStart, face.InsetEnd, face.Sign);
             }
         }
     }

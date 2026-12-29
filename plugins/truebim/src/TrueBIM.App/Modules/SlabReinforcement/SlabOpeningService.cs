@@ -15,7 +15,7 @@ internal sealed record OpeningResult(int Groups, int Straight, int Bends, int Re
     internal int Frames { get; init; }
 }
 
-internal static class SlabOpeningService
+internal static partial class SlabOpeningService
 {
     internal static List<OpeningLayer>[] ReadLayers(Floor floor, SlabGeometry g)
     {
@@ -60,8 +60,6 @@ internal static class SlabOpeningService
         return layers;
     }
 
-    private sealed record Detail(RebarBarType Type, bool Bend, XYZ Normal, XYZ[] Points);
-
     internal static OpeningResult Apply(Floor floor, SlabGeometry g, OpeningSettings o, SlabOpeningPlan plan)
     {
         OpeningOwnershipGuard.RequireOriginalLayout(floor);
@@ -72,102 +70,7 @@ internal static class SlabOpeningService
         var groups = plan.Groups;
         var old = SlabReinforcementService.Tagged(floor, SlabReinforcementService.OpeningSchemaId);
         var warnings = new List<string>();
-        var details = new List<Detail>();
-        var types = new FilteredElementCollector(doc).OfClass(typeof(RebarBarType)).Cast<RebarBarType>().ToList();
-        var solids = new Dictionary<double, Solid>();
-        var outside = new Dictionary<double, CurveLoop>();
-        RebarBarType TypeFor(double diameter, bool bend)
-        {
-            var sized = types.Where(t => Math.Abs(t.NominalDiameter() / Mm - diameter) < .05).ToList();
-            var matches = sized.Where(t => bend ? OpeningBarTypes.IsBend(t.Name) : OpeningBarTypes.IsStraight(t.Name)).ToList();
-            if (!bend && matches.Count == 0)
-            {
-                // Plan with the source's physical diameter. Duplicate only when placing a straight bar.
-                matches = sized.Where(t => OpeningBarTypes.IsBend(t.Name)).ToList();
-                if (matches.Count == 0)
-                {
-                    var background = sized.Where(SlabOptions.IsBackground)
-                        .GroupBy(t => OpeningBarTypes.IsGenericBackgroundMetre(t.Name) ? 0 : OpeningBarTypes.IsMetre(t.Name) ? 1 : 2)
-                        .OrderBy(group => group.Key).FirstOrDefault()?.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
-                    if (background != null && background.All(t =>
-                        OpeningBarTypes.MetreName(t.Name) == OpeningBarTypes.MetreName(background[0].Name) &&
-                        Math.Abs(t.ModelDiameter() - background[0].ModelDiameter()) < Tolerance))
-                        return background[0];
-                }
-                if (matches.Count == 0)
-                    throw new InvalidOperationException($"Для создания «ПП.Обр.» Ø{diameter:g} п.м. загрузите тип обрамления или однозначный фоновый тип этого диаметра.");
-            }
-            string name = bend ? "(ПП.Обр.) без п.м." : "(ПП.Обр.) для прямого обрамления";
-            if (matches.Count != 1) throw new InvalidOperationException($"Для Ø{diameter:g} мм требуется один тип {name}. Найдено: {matches.Count}.");
-            return matches[0];
-        }
-        if (groups.Count > 0)
-        {
-            var diameters = o.Layers.Select(l => TypeFor(l.Diameter, false).ModelDiameter() / Mm).ToArray();
-            if (o.A < o.Cover + diameters.Max() / 2 - .05 || o.B < diameters.Max() - .05)
-                throw new InvalidOperationException("Увеличьте a для соблюдения защитного слоя или b для размещения двух отдельных стержней.");
-            foreach (int i in new[] { 0, 2 })
-                if (Math.Abs(o.Layers[i].Depth - o.Layers[i + 1].Depth) + .05 < (diameters[i] + diameters[i + 1]) / 2)
-                    throw new InvalidOperationException("Отметки пересекающихся направлений обрамления приводят к наложению стержней.");
-        }
-        for (int dir = 0; dir < 2 && groups.Count > 0; dir++)
-        {
-
-            var layers = new[] { o.Layers[dir], o.Layers[dir + 2] };
-            var bars = layers.Select(l => TypeFor(l.Diameter, false)).ToArray();
-            var anchors = layers.Select(l => SlabLayoutRules.OpeningAnchor(l.Diameter, o.Rs, o.Rbt)).ToArray();
-            var depths = new[] { layers[0].Depth * Mm, g.Thickness - layers[1].Depth * Mm };
-            for (int i = 0; i < 2; i++)
-                if (layers[i].Depth * Mm < bars[i].ModelDiameter() / 2 || depths[1] <= depths[0])
-                    throw new InvalidOperationException("Проверьте отметки осей обрамления по толщине плиты.");
-            double radius = bars.Max(t => t.ModelDiameter()) / 2;
-            if (!solids.TryGetValue(radius, out var solid))
-            {
-                solids.Add(radius, solid = SlabBands.CoveredSolid(g, o.Cover * Mm + radius));
-                outside.Add(radius, SlabBands.Offset(contours[0], g.N, o.Cover * Mm + radius, true));
-            }
-            double lan = anchors.Max();
-            var runs = plan.Runs(g, dir, o, lan);
-            foreach (var (run, lo, hi) in SupportedOpeningRun.Read(runs, g, contours[0], solid, o.Cover + radius / Mm, lan))
-            {
-                var row = run.Row;
-                XYZ axis = run.Axis, origin = g.Origin + run.Cross * (row.Station * Mm);
-                XYZ Point(double along, int layer) => origin + axis * (along * Mm) - g.N * depths[layer];
-                bool left = lo > row.Start - lan + .05, right = hi < row.End + lan - .05;
-                string location = $"{(dir == 0 ? "Буквы" : "Цифры")}, ряд {row.Station:F0} мм, участок {row.Start:F0}…{row.End:F0} мм";
-                if (hi <= lo || (left && right))
-                {
-                    warnings.Add(location + (hi <= lo
-                        ? ": ряд пересекает контур с учётом защитного слоя."
-                        : ": для полной анкеровки недостаточно места с обеих сторон."));
-                    continue;
-                }
-                if (!left && !right)
-                {
-                    for (int i = 0; i < 2; i++)
-                        details.Add(new(bars[i], false, g.N, new[] { Point(row.Start - anchors[i], i), Point(row.End + anchors[i], i) }));
-                    continue;
-                }
-                double web = left ? lo : hi;
-                XYZ webPlan = origin + axis * (web * Mm);
-                if (outside[radius].Any(c => c.Distance(webPlan) <= Tolerance))
-                {
-                    warnings.Add(location + ": места для анкеровки у наружного края плиты недостаточно.");
-                    continue;
-                }
-                if (Math.Abs(layers[0].Diameter - layers[1].Diameter) > .05)
-                {
-                    warnings.Add(location + ": верх и низ имеют разные диаметры, для общей формы 200 требуется решение конструктора.");
-                    continue;
-                }
-                var type = TypeFor(layers[0].Diameter, true);
-                if (Math.Abs(type.ModelDiameter() / 2 - radius) > Tolerance)
-                    throw new InvalidOperationException("У выбранных типов форм 000 и 200 разные физические диаметры. Проверьте защитный слой.");
-                double tip = left ? row.End + lan : row.Start - lan;
-                var points = new[] { Point(tip, 0), Point(web, 0), Point(web, 1), Point(tip, 1) };
-                details.Add(new(type, true, axis.CrossProduct(g.N), points));
-            }
-        }
+        var details = PlanBars(doc, g, o, plan, contours[0], warnings);
         if (details.Count == 0 && warnings.Count > 0 && old.Count > 0)
         {
             warnings.Add("Новые стержни построить не удалось. Сохранено прежнее обрамление плиты.");
@@ -212,7 +115,7 @@ internal static class SlabOpeningService
                 var bar = SlabApi.CreateBar(floor, shape, type, detail.Normal, curves);
                 if (bar == null) throw new InvalidOperationException($"Revit не принял обрамляющий стержень {shape.Name}.");
                 SlabReinforcementService.Tag(bar, schema, floor);
-                checks.Add((new(bar, new List<XYZ[]> { detail.Points }), shape));
+                checks.Add((detail.Check(bar), shape));
             }
             if (plan.Piers.Count > 0 || OpeningPierFrames.HasFrames(floor))
                 frames = OpeningPierFrames.Place(floor, g, o, plan.Piers, warnings);
