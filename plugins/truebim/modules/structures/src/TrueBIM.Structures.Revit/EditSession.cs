@@ -119,6 +119,7 @@ namespace TrueBIM.Structures.Revit
                     next.Left=old.Left;next.Top=old.Top;next.Width=old.Width;next.Height=old.Height;
                 }
                 next.Show();
+                next.RememberInputs(App.Settings.For(document.GetHashCode()));
                 Detach();
                 window=next;next=null;
                 slab=fresh;covers=protection;state=inspected;

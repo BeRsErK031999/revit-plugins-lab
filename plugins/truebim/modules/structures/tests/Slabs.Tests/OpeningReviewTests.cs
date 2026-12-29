@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using TrueBIM.Structures.Core;
+using TrueBIM.Openings;
 using TrueBIM.Structures.Slabs.OpeningReview;
 
 namespace TrueBIM.Structures.Slabs.Tests;
@@ -15,7 +16,43 @@ internal static class OpeningReviewTests
         SharedRows();
         Spacing();
         TypesAndAnchors();
+        BendLengths();
+        AdjacentBars();
         InvalidInputs();
+    }
+
+    private static void BendLengths()
+    {
+        double lan = SlabLayoutRules.OpeningAnchor(12, 435, 1.05);
+        Check(lan == 500, "fixture Lan");
+        foreach (int side in new[] { -1, 1 })
+        foreach (double radius in new[] { 5, 6.25, 10 })
+        foreach (double length in new[] { 999.99, 1000, 1000.01, 1850 })
+        {
+            double web = -13452.625, tip = web + side * (length - radius);
+            var result = OpeningBendRule.Plan(web, tip, radius, lan);
+            Check(result.Web == web && result.Tip == tip, "preserve web and full extent");
+            Check(result.Split == (length > 1000), "1000 mm inclusive, outside of web");
+            double leg = (result.BendTip - web) * side + radius;
+            Check(Math.Abs(leg - (result.Split ? lan : length)) < 1e-7, "outside length after split");
+        }
+        Check(OpeningBendRule.Plan(0, 1600, 6, 1000).BendTip == 994, "Lan exactly 1000");
+        Reject(() => OpeningBendRule.Plan(0, 1600, 6, 1050));
+        Reject(() => OpeningBendRule.Plan(0, -1600, 6, double.NaN));
+        Reject(() => OpeningBendRule.Plan(0, 1200, 6, 6));
+    }
+
+    private static void AdjacentBars()
+    {
+        var straight = new OpeningBarSegment(0, 0, 45, 1300, 0, 45, 6);
+        var touching = new OpeningBarSegment(0, 12, 45, 494, 12, 45, 6);
+        var web = new OpeningBarSegment(0, 12, 45, 0, 12, 315, 6);
+        Check(!straight.Overlaps(touching) && !web.Overlaps(straight), "tangent contact is allowed");
+        Check(touching.Overlaps(new OpeningBarSegment(100, 23, 45, 700, 23, 45, 6)), "parallel neighbour");
+        Check(touching.Overlaps(new OpeningBarSegment(110, -60, 45, 200, 80, 45, 6)), "skew crossing");
+        Check(!touching.Overlaps(new OpeningBarSegment(110, -60, 65, 200, 80, 65, 6)), "separate layers");
+        Check(web.Overlaps(new OpeningBarSegment(5, -50, 180, 5, 50, 180, 5)), "bar through web");
+        Check(!web.Overlaps(new OpeningBarSegment(0, 24, 45, 0, 24, 315, 6)), "two tangent webs");
     }
 
     private static void Check(bool success, string reason)

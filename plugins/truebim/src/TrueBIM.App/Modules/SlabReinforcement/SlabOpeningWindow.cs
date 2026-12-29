@@ -14,6 +14,7 @@ internal sealed class SlabOpeningWindow : TrueBimWindow
 
     internal SlabOpeningWindow(Floor floor, List<OpeningLayer>[] found, int pierCount)
     {
+        var saved = SlabDialogSession.For(floor.Document).Opening;
         Title = $"Обрамление отверстий · плита {floor.Id}";
         Width = 520;
         SizeToContent = SizeToContent.Height;
@@ -27,13 +28,18 @@ internal sealed class SlabOpeningWindow : TrueBimWindow
         bool needsBars = found.Length > 0;
         if (needsBars)
         {
+            RememberText(a, new SlabDialogSession.Input(saved, "OffsetA"));
+            RememberText(b, new SlabDialogSession.Input(saved, "PitchB"));
             Row(body, "От грани отверстия до оси первого стержня a, мм", a);
             Row(body, "Между осями стержней b, мм", b);
         }
+        RememberText(cover, new SlabDialogSession.Input(saved, "Cover"));
         Row(body, "Защитный слой у торцов и отверстий, мм", cover);
         bool needsAnchors = needsBars || pierCount > 0;
         if (needsAnchors)
         {
+            RememberText(rs, new SlabDialogSession.Input(saved, "Steel"));
+            RememberText(rbt, new SlabDialogSession.Input(saved, "Concrete"));
             Row(body, "Rs арматуры, МПа", rs);
             Row(body, "Rbt бетона с учётом условий работы, МПа", rbt);
         }
@@ -59,6 +65,8 @@ internal sealed class SlabOpeningWindow : TrueBimWindow
             Cell(grid, new TextBlock { Text = labels[i], VerticalAlignment = VerticalAlignment.Center }, i + 1, 0);
             var dia = Number("10");
             var depth = Number(i == 0 || i == 3 ? "45" : "35");
+            RememberText(dia, new SlabDialogSession.Input(saved, "Diameter" + i));
+            RememberText(depth, new SlabDialogSession.Input(saved, "Depth" + i));
             if (found[i].Count > 0)
             {
                 var select = new ComboBox
@@ -91,6 +99,7 @@ internal sealed class SlabOpeningWindow : TrueBimWindow
             frame.ItemsSource = symbols;
             var previous = OpeningPierFrames.PreviousDefault(floor);
             if (previous != null) frame.SelectedItem = symbols.FirstOrDefault(s => s.Symbol.Id == previous.Id);
+            RememberType(frame, new SlabDialogSession.Input(saved, "FrameKey"), symbols, s => s.Symbol.UniqueId);
             Row(body, $"Погонный каркас в перешейках < 150 мм ({pierCount})", frame);
             if (symbols.Count == 0) body.Children.Add(new TextBlock { Text = "Загрузите семейство погонного каркаса, например «(Сборка) Каркас • 201п».", TextWrapping = TextWrapping.Wrap });
         }

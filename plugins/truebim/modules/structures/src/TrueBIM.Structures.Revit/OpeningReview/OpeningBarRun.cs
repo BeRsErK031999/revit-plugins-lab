@@ -9,7 +9,7 @@ using static TrueBIM.Structures.Revit.OpeningReview.SlabGeometry;
 namespace TrueBIM.Structures.Revit.OpeningReview;
 
 internal sealed record OpeningBarRun(XYZ Axis, XYZ Cross, OpeningRow Row, bool InsetStart = false,
-    bool InsetEnd = false);
+    bool InsetEnd = false, int Side = 1);
 
 internal sealed record SupportedOpeningRun(OpeningBarRun Run, double Lo, double Hi)
 {

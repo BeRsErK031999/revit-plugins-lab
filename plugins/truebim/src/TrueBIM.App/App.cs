@@ -87,6 +87,9 @@ public sealed class App : IExternalApplication
         // Revit can still replace the tab headers during startup, including on the home screen.
         application.Idling += OnFirstIdle;
         activity.Start(application);
+#if TRUEBIM_SLAB_OPENINGS
+        Modules.SlabReinforcement.SlabDialogSession.Start(application.ControlledApplication);
+#endif
         return Result.Succeeded;
 
         void OnFirstIdle(object? sender, IdlingEventArgs args)
@@ -98,6 +101,9 @@ public sealed class App : IExternalApplication
 
     public Result OnShutdown(UIControlledApplication application)
     {
+#if TRUEBIM_SLAB_OPENINGS
+        Modules.SlabReinforcement.SlabDialogSession.Stop(application.ControlledApplication);
+#endif
 #if TRUEBIM_STRUCTURES
         StructuresRuntime.Stop(application);
 #endif

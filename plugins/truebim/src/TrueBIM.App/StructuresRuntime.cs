@@ -57,6 +57,8 @@ internal static class StructuresRuntime
         var type = module!.GetType(Namespace + "OpeningReview.SlabOpeningsCommand", true)!;
         var command = (IExternalCommand)Activator.CreateInstance(type)!;
         type.GetProperty("SelectedFloor")!.SetValue(command, floor);
+        type.GetProperty("OpeningInputs")?.SetValue(command,
+            Modules.SlabReinforcement.SlabDialogSession.For(floor.Document).Opening);
         return command.Execute(data, ref message, elements);
     }
 #endif

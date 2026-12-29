@@ -52,6 +52,7 @@ namespace TrueBIM.Structures.UI
             if(!profile.ContainsKey("OpeningCover") && fields.ContainsKey("OpeningCover"))
                 profile["OpeningCover"]=Box("OpeningCover").Text;
             SetValues(profile);
+            modelDefaults.UnionWith(source.modelDefaults);
             if(source.slab.Openings.Count==0 && slab.Openings.Count>0)
             {
                 linked.Add("Frame.Offset");
