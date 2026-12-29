@@ -138,4 +138,77 @@ public sealed class PlanRowInkTests
         Assert.True(after.ChangesFrom(before).ClearOf(tick));
         Assert.False(after.ChangesFrom(before).ClearOf(tick.Shift(false, 200)));
     }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(100)]
+    [InlineData(120)]
+    public void FullWitnessThroughVisibleElevationIsFoundInEitherStrokeOrder(double paper)
+    {
+        var frame = PlanLayout.ElevationFrame(paper).Shift(2 * paper, 4 * paper);
+        var row = new Ink(paper);
+        row.Line(new(0, 15 * paper), new(0, paper));
+        row.Line(new(5 * paper, paper), new(5 * paper, 16 * paper));
+
+        Assert.Equal(paper, row.WitnessEnd(0, 15 * paper, frame));
+        Assert.Equal(paper, row.WitnessEnd(5 * paper, 15 * paper, frame));
+        Assert.Null(row.WitnessEnd(0, 16 * paper, frame));
+        Assert.Null(row.WitnessEnd(0, 8 * paper, frame));
+        Assert.False(row.ClearOf(Ink.Frame(paper, new(2 * paper, 4 * paper))));
+    }
+
+    [Fact]
+    public void MovedElevationMustPrintAtTheRequestedOrigin()
+    {
+        var frame = new Ink(100);
+        frame.Line(new(-500, 300), new(700, 300), false);
+        frame.Line(new(700, 300), new(700, 800), false);
+        frame.Line(new(700, 800), new(-500, 800), false);
+        var target = PlanLayout.ElevationFrame(100).Shift(100, 300);
+
+        Assert.False(frame.MatchesFrame(target));
+        frame.Line(new(-500, 800), new(-500, 300), false);
+        Assert.True(frame.MatchesFrame(target));
+        Assert.False(frame.MatchesFrame(target.Shift(0, -90)));
+        Assert.False(frame.MatchesFrame(target.Expand(2)));
+    }
+
+    [Fact]
+    public void PartialStrokesGripsAndAdjacentStationsDoNotStartAMove()
+    {
+        var frame = PlanLayout.ElevationFrame(1);
+        var row = new Ink(1);
+        row.Line(new(0, -2), new(0, 1));
+        row.Line(new(0, 4), new(0, 12));
+        row.Line(new(0, -2), new(4, 12));
+        row.Line(new(-7, -2), new(-7, 12));
+        row.Line(new(2, -2), new(2, 12));
+
+        Assert.Null(row.WitnessEnd(0, 12, frame));
+        Assert.Null(row.WitnessEnd(-7, 12, frame));
+        Assert.Null(row.WitnessEnd(2.1, 12, frame));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(120)]
+    public void ShortenedTieMustClearBothTheShelfAndTheShiftedFrame(double paper)
+    {
+        PlanPoint At(double x, double y) => new(x * paper, y * paper);
+        var mark = new Ink(paper);
+        mark.Line(At(-7.5, 0), At(7.5, 0), false);
+        mark.OpeningLabel(At(0, 0), "170");
+        var tie = new Ink(paper);
+        tie.Line(At(2.25, 1.25), At(15, 1.25));
+        tie.Line(At(3.25, 1.25), At(2.5, 0.5));
+        tie.Label(At(8, 1.25), 6 * paper, 2.5 * paper, true);
+
+        Assert.True(tie.ClearOf(mark));
+        Assert.False(tie.Shift(true, -0.5 * paper).ClearOf(mark));
+        Assert.False(tie.ClearOf(Ink.Frame(paper, At(6, 4))));
+        Assert.True(tie.ClearOf(Ink.Frame(paper, At(6, 5))));
+        var wider = new Ink(paper);
+        wider.OpeningLabel(At(0, 0), "484");
+        Assert.False(tie.ClearOf(wider));
+    }
 }

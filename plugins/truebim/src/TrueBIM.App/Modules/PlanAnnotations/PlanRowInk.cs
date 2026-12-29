@@ -46,6 +46,43 @@ public sealed partial class PlanLayout
                 Side(b.A, b.B, a.A) * Side(b.A, b.B, a.B) < 0;
         }
 
+        // A witness must actually cross the printed frame on the way
+        // to the row. A tick, shelf or an invisible grip is not a witness.
+        public double? WitnessEnd(double station, double axis, PlanBox frame)
+        {
+            if (station <= frame.Left || station >= frame.Right || axis <= frame.Top) return null;
+            foreach (var s in lines)
+            {
+                if (Math.Abs(s.A.X - station) > 0.01 * paper || Math.Abs(s.B.X - station) > 0.01 * paper ||
+                    Math.Max(s.A.Y, s.B.Y) < axis - 0.01 * paper) continue;
+                double from = Math.Min(s.A.Y, s.B.Y);
+                if (from < frame.Bottom) return from;
+            }
+            return null;
+        }
+
+        internal void OpeningLabel(PlanPoint head, string number)
+        {
+            var box = ShelfText(number, paper).Shift(head.X, head.Y);
+            labels.Add(box);
+            anchors.Add(head);
+            Include(box);
+        }
+
+        internal bool MatchesFrame(PlanBox frame) => lines.Count >= 4 && bounds is { } b &&
+            Math.Abs(b.Left - frame.Left) < 0.01 * paper && Math.Abs(b.Right - frame.Right) < 0.01 * paper &&
+            Math.Abs(b.Bottom - frame.Bottom) < 0.01 * paper && Math.Abs(b.Top - frame.Top) < 0.01 * paper;
+
+        public static RowInk Frame(double paper, PlanPoint origin)
+        {
+            var result = new RowInk(paper);
+            var box = ElevationFrame(paper).Shift(origin.X, origin.Y);
+            result.labels.Add(box);
+            result.anchors.Add(origin);
+            result.Include(box);
+            return result;
+        }
+
         public bool AtTick(RowInk other) => Near(other) &&
             lines.Any(a => other.lines.Any(b => (a.Tick || b.Tick) && Touch(a, b, 0)));
 

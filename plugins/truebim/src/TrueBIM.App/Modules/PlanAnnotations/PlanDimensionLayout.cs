@@ -105,6 +105,12 @@ internal static class PlanDimensionLayout
     private static double Width(Label label, double size) =>
         Math.Max(1.6, (label.Text.Length == 0 ? 4 : label.Text.Length) * 0.66 + 0.18) * size;
 
+    internal static (double Size, double[] Widths) InlineNumbers(PlanContext plan, Dimension dim)
+    {
+        double size = TextSize(plan, dim);
+        return (size, Read(dim).OrderBy(l => plan.Project(l.Origin).X).Select(l => Width(l, size)).ToArray());
+    }
+
     public static void ReserveExisting(PlanContext plan, Dimension dim, PlanLayout? destination = null,
         PlanLayout? routes = null, bool release = false, bool refine = false)
     {

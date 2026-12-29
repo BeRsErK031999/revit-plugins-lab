@@ -29,12 +29,21 @@ internal sealed partial class PlanDimensions
     private List<MissedRow> Pending() => missed.Where(m =>
         plan.Issues.Any(i => ReferenceEquals(i, m.Issue))).ToList();
 
+    public void CheckTightRows()
+    {
+        if (settings.Sample != null || !settings.WallChains || settings.RepeatDimensions) return;
+        RetryTightRows();
+#if REVIT2022_OR_GREATER
+        ClearFloorFrames();
+#endif
+    }
+
     // Committing resolves the geometry of the annotations. Use the same
     // positions, supports and obstructions that the next invocation would
     // see. Only failed sections are eligible, never replacements or tags.
-    public void CheckTightRows()
+    private void RetryTightRows()
     {
-        if (settings.Sample != null || !settings.WallChains || settings.RepeatDimensions || missed.Count == 0) return;
+        if (missed.Count == 0) return;
         var pending = Pending();
         if (pending.Count == 0) return;
         if (plan.Chains == 0 && !plan.Dimensions.Any(d => d is not SpotDimension))
@@ -105,6 +114,7 @@ internal sealed partial class PlanDimensions
             throw new InvalidOperationException("Revit откатил проверку пропущенных размеров.");
 #if REVIT2022_OR_GREATER
         final.CheckMovedRows();
+        drawn.AddRange(final.drawn);
 #endif
         plan.Chains += snapshot.Chains;
         return final;

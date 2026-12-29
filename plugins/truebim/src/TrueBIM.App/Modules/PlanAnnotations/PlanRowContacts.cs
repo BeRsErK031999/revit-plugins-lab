@@ -10,7 +10,7 @@ internal sealed partial class PlanDimensions
     private readonly List<Drawn> drawn = [];
 
 #if REVIT2022_OR_GREATER
-    private Dictionary<ElementId, Ink> Printed()
+    private Dictionary<ElementId, Ink> Printed(bool measureShelves = false)
     {
         Doc.Regenerate();
         var result = new Dictionary<ElementId, Ink>();
@@ -26,6 +26,13 @@ internal sealed partial class PlanDimensions
             {
                 // A family label is reported at its centre, a dimension
                 // number at its shelf. Use the same offset for both.
+                if (measureShelves && horizontal && e is IndependentTag tag &&
+                    plan.NewOpeningShelves.ContainsKey(tag.Id) && tag.TagText.TrimEnd('-') is { Length: >= 1 and <= 3 } number &&
+                    number.All(char.IsDigit))
+                {
+                    Row(e).OpeningLabel(plan.Project(tag.TagHeadPosition), number);
+                    return;
+                }
                 if (e is IndependentTag) p = horizontal ? p.Shift(0, -0.77 * h) : p.Shift(0.77 * h, 0);
                 Row(e).Label(p, w, h, horizontal);
             }

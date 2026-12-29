@@ -475,6 +475,12 @@ public sealed partial class PlanLayout(double paper)
     internal static double ShelfLabelHalf(string n, double paper) =>
         (n.Sum(DigitWidth) + 0.45 * (n.Length - 1) + 0.065) * paper / 2;
 
+    internal static PlanBox ShelfText(string number, double paper)
+    {
+        double half = ShelfLabelHalf(number, paper);
+        return new(-half, 0.475 * paper, half, 3.09 * paper);
+    }
+
     private static double DigitWidth(char c) => c switch { '1' => 0.68, '4' => 1.36, _ => 1.14 };
 
     public (PlanPoint Head, PlanPoint Bend) ClearOpeningLines(PlanPoint start, PlanPoint bend, PlanPoint head,

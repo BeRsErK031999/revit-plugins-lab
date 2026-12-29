@@ -885,6 +885,8 @@ internal sealed class PlanMarks(PlanContext plan)
         if (checkSpace && !plan.Layout.Free(box))
             throw new InvalidOperationException("Границы отметки пересекают оформление или модель.");
         plan.Layout.Reserve(box);
+        if (landing.HasValue && type.Name == "(ПСК) Рамка" && Doc.GetElement(reference.ElementId) is Floor)
+            plan.NewFloorFrames.Add(spot.Id);
     }
 
     private void Repeat(ViewPlan source, bool selectionOnly)
