@@ -61,6 +61,9 @@ namespace TrueBIM.Structures.Slabs.Tests
         {
             Verify("CAD two-point alignment, inverse, validation and round trip", IsoFields.CadTests.Registration);
             Verify("CAD six-direction manifest, header and missing map", IsoFields.CadTests.Files);
+            Verify("CAD grips on a notched slab and shared edges", IsoFields.CadTests.Grips);
+            Verify("CAD wall pairing, ambiguity and grip round trip", IsoFields.CadTests.Pairing);
+            Verify("CAD derivative reload, revised source and preview cleanup", IsoFields.CadTests.Derivative);
             Verify("LIRA ASP input and independent control", IsoFields.AspTests.Run);
             Verify("Spatial DXF output and elevation legends", IsoFields.IsoDxfTests.Run);
             Verify("LIRA routes, palettes, demand and 3D walls", IsoFields.IsoRomanTests.Run);

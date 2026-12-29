@@ -10,7 +10,7 @@ using Microsoft.Win32;
 
 namespace TrueBIM.Structures.Revit.IsoFields
 {
-    internal enum CadAction { Cancel, Pick, Preview, Place, Display }
+    internal enum CadAction { Cancel, Pick, Grips, Preview, Place, Display }
 
     internal partial class CadWindow : Window
     {
@@ -54,6 +54,7 @@ namespace TrueBIM.Structures.Revit.IsoFields
             }
             foreach (var box in new[] { Turn, Factor, Dz }) box.TextChanged += Changed;
             Units.SelectionChanged += Changed;
+            Directions.SelectionChanged += Changed;
             ByPoints.Checked += Changed;
             ByPoints.Unchecked += Changed;
             Fit.Checked += Changed;
@@ -184,7 +185,15 @@ namespace TrueBIM.Structures.Revit.IsoFields
             bool points = ByPoints.IsChecked == true;
             Pairs.IsEnabled = Fit.IsEnabled = Vertex.IsEnabled = points;
             Turn.IsEnabled = Factor.IsEnabled = !points;
-            PreviewButton.IsEnabled = ApplyButton.IsEnabled = false;
+            PreviewButton.IsEnabled = ApplyButton.IsEnabled = GripButton.IsEnabled = false;
+            Units.IsEnabled = Current.Edits.Count == 0;
+            int map = Current.Files.Length == 1 ? 0 : VisibleMap;
+            ClearButton.IsEnabled = Current.Edits.Any(e => e.File == map);
+            bool dxf = map >= 0 && Current.Files[map].EndsWith(".dxf", StringComparison.OrdinalIgnoreCase);
+            GripInfo.Text = Current.Files.Length == 0 ? "Для подгонки нужен цветной DXF ЛИРА." :
+                map < 0 ? "Выберите одно направление для подгонки." :
+                !dxf ? "Ручки доступны для DXF с гранями 3DFACE." :
+                $"Подогнано участков на карте — {Current.Edits.Count(e => e.File == map)}. Всего — {Current.Edits.Count}.";
             if (points) CalculatedValues(null);
             else { manualTurn = Turn.Text; manualFactor = Factor.Text; }
             Current.ByPoints = points;
@@ -203,6 +212,7 @@ namespace TrueBIM.Structures.Revit.IsoFields
                 if (points) CalculatedValues(result);
                 Status.Text = Current.Summary(result);
                 ApplyButton.IsEnabled = PreviewButton.IsEnabled = true;
+                GripButton.IsEnabled = dxf;
             }
             catch (Exception ex) { Error(ex.Message); }
         }
@@ -224,6 +234,15 @@ namespace TrueBIM.Structures.Revit.IsoFields
             Request(CadAction.Pick);
         }
         private void Cancel(object sender, RoutedEventArgs e) => Close();
+        private void Grips(object sender, RoutedEventArgs e) => Request(CadAction.Grips);
+        internal void RefreshGrips() => ValidateInput();
+        private void ClearGrips(object sender, RoutedEventArgs e)
+        {
+            if (MessageBox.Show(this, "Снять все локальные подгонки выбранного DXF? Изменения попадут в проект при обновлении.",
+                    Title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            Current.Edits.RemoveAll(x => x.File == Math.Max(0, VisibleMap));
+            ValidateInput();
+        }
         private void Preview(object sender, RoutedEventArgs e) => Request(CadAction.Preview);
         private void Apply(object sender, RoutedEventArgs e) => Request(CadAction.Place);
         private void Display(object sender, RoutedEventArgs e) => Request(CadAction.Display);
@@ -241,19 +260,20 @@ namespace TrueBIM.Structures.Revit.IsoFields
         }
         private void Help(object sender, RoutedEventArgs e)
         {
-            try
-            {
-                var assembly = typeof(CadWindow).Assembly;
-                string file = Path.Combine(Path.GetTempPath(), "TrueBIM-CAD-" + assembly.ManifestModule.ModuleVersionId + ".pdf");
-                using var input = assembly.GetManifestResourceStream("TrueBIM.CadGuide.pdf");
-                if (!File.Exists(file) || new FileInfo(file).Length != input.Length)
-                {
-                    using var output = File.Create(file);
-                    input.CopyTo(output);
-                }
-                Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });
-            }
+            try { OpenGuide(); }
             catch (Exception ex) { Error("Не удалось открыть методичку. " + ex.Message); }
+        }
+        internal static void OpenGuide()
+        {
+            var assembly = typeof(CadWindow).Assembly;
+            string file = Path.Combine(Path.GetTempPath(), "TrueBIM-CAD-" + assembly.ManifestModule.ModuleVersionId + ".pdf");
+            using var input = assembly.GetManifestResourceStream("TrueBIM.CadGuide.pdf");
+            if (!File.Exists(file) || new FileInfo(file).Length != input.Length)
+            {
+                using var output = File.Create(file);
+                input.CopyTo(output);
+            }
+            Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });
         }
     }
 }

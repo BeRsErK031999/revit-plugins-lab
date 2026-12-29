@@ -1,7 +1,7 @@
 <Window x:Class="TrueBIM.Structures.Revit.IsoFields.CadWindow" x:ClassModifier="internal"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="TrueBIM · КР · Изополя ЛИРА" Width="816" Height="680" MinWidth="780" MinHeight="480"
+        Title="TrueBIM · КР · Изополя ЛИРА" Width="816" Height="728" MinWidth="780" MinHeight="480"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" FontFamily="Segoe UI Variable Text, Segoe UI"
         FontSize="13" Background="#F5F7FA" Foreground="#182433" UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Display" PreviewKeyDown="KeyPressed">
@@ -46,6 +46,11 @@
                             <TextBlock Text="Прозрачность" VerticalAlignment="Center"/>
                             <TextBlock DockPanel.Dock="Right" Name="AlphaLabel" Text="0%" Width="38" TextAlignment="Right" VerticalAlignment="Center"/>
                             <Slider Name="Alpha" ValueChanged="AlphaChanged" Minimum="0" Maximum="90" TickFrequency="5" IsSnapToTickEnabled="True" Margin="8,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Прозрачность"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,10,0,0">
+                            <Button Name="GripButton" Content="Подгонка ручками" Click="Grips" ToolTip="Сопоставить стены или плиты и подогнать цветные грани DXF"/>
+                            <Button Name="ClearButton" Content="Сбросить карту" Margin="8,0,12,0" Click="ClearGrips" ToolTip="Отменить подгонку только выбранного направления"/>
+                            <TextBlock Name="GripInfo" VerticalAlignment="Center" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
                         </DockPanel>
                         <TextBlock Name="FilesLabel" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap"/>
                     </StackPanel>

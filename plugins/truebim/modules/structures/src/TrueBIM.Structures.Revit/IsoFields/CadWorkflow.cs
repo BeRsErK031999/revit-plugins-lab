@@ -48,7 +48,17 @@ namespace TrueBIM.Structures.Revit.IsoFields
                 if (window.Action == CadAction.Cancel) return Result.Cancelled;
                 try
                 {
-                    if (window.Action == CadAction.Pick && window.PointIndex % 2 == 1)
+                    if (window.Action == CadAction.Grips)
+                    {
+                        var set = window.Current;
+                        int file = Math.Max(0, window.VisibleMap);
+                        var drawing = GripDrawing.Open(set.Files[file], set.Unit);
+                        var hosts = GripModel.Read(doc, selection, set.Registration());
+                        var editor = new GripWindow(set, file, hosts, drawing);
+                        new WindowInteropHelper(editor).Owner = app.MainWindowHandle;
+                        if (editor.ShowDialog() == true) window.RefreshGrips();
+                    }
+                    else if (window.Action == CadAction.Pick && window.PointIndex % 2 == 1)
                     {
                         var hit = Pick(ui, null, window.Snap, window.PointIndex);
                         window.SetPoint(CadLinks.Millimetres(hit));
@@ -76,8 +86,8 @@ namespace TrueBIM.Structures.Revit.IsoFields
         {
             using var dialog = new TaskDialog(Title)
             {
-                MainInstruction = "Восстановить сохранённые пути к файлам?",
-                MainContent = "Пути Revit отличаются от сохранённых при привязке. Проверьте замену. В предпросмотре она временная.\n\n" + paths,
+                MainInstruction = "Подтвердите замену связи САПР",
+                MainContent = paths,
                 CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.Cancel,
                 DefaultButton = TaskDialogResult.Cancel
             };
@@ -108,13 +118,14 @@ namespace TrueBIM.Structures.Revit.IsoFields
                 set.Factor = 1;
                 set.Transparency = 0;
             }
+            using var temp = new GripCopies();
             using var group = new TransactionGroup(doc, "Изополя · Предпросмотр");
             group.Start();
             var viewport = ui.GetOpenUIViews().FirstOrDefault(v => v.ViewId == doc.ActiveView.Id);
             var zoom = viewport?.GetZoomCorners();
             try
             {
-                var ids = CadLinks.Apply(doc, set, window.VisibleMap, pick: map, confirmRestore: ConfirmRestore);
+                var ids = CadLinks.Apply(doc, set, window.VisibleMap, pick: map, confirmRestore: ConfirmRestore, previewCopies: temp);
                 ui.RefreshActiveView();
                 if (viewport != null && doc.GetElement(ids[pick ? 0 : Math.Max(0, window.VisibleMap)]).get_BoundingBox(null) is BoundingBoxXYZ box)
                 {

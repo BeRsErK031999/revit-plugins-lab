@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Xml.Linq;
 
@@ -12,6 +13,9 @@ namespace TrueBIM.Structures.Revit.IsoFields
         public Guid Id = Guid.NewGuid();
         public string[] Files = Array.Empty<string>();
         public double Unit;
+        public List<GripEdit> Edits = new();
+        public Dictionary<int, string> Copies = new();
+        public string Linked(int i) => Copies.TryGetValue(i, out var copy) ? copy : Files[i];
         public bool ByPoints, Proportional;
         public string[] Points = new string[6];
         public double Turn, Factor = 1, Dz;
@@ -55,7 +59,8 @@ namespace TrueBIM.Structures.Revit.IsoFields
                 new XAttribute("points", ByPoints), new XAttribute("fit", Proportional),
                 new XAttribute("turn", Turn), new XAttribute("factor", Factor), new XAttribute("dz", Dz),
                 new XAttribute("transparency", Transparency),
-                Files.Select(f => new XElement("file", f)), Points.Select(p => new XElement("point", p)))
+                Files.Select(f => new XElement("file", f)), Points.Select(p => new XElement("point", p)),
+                Edits.Select(edit => edit.Write()), Copies.Select(pair => new XElement("copy", new XAttribute("index", pair.Key), pair.Value)))
                 .ToString(SaveOptions.DisableFormatting);
         }
 
@@ -69,6 +74,8 @@ namespace TrueBIM.Structures.Revit.IsoFields
                 Turn = (double)n.Attribute("turn"), Factor = (double)n.Attribute("factor"),
                 Dz = (double)n.Attribute("dz"), Transparency = (int)n.Attribute("transparency"),
                 Files = n.Elements("file").Select(f => f.Value).ToArray(),
+                Edits = n.Elements("grip").Select(GripEdit.Read).ToList(),
+                Copies = n.Elements("copy").ToDictionary(c => (int)c.Attribute("index"), c => c.Value),
                 Points = n.Elements("point").Select(p => p.Value).ToArray()
             };
             if (set.Files.Length is not (1 or 6) || set.Points.Length != 6 ||

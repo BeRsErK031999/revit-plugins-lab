@@ -57,9 +57,12 @@ namespace TrueBIM.Structures.Revit.IsoFields
         // A CAD type owns its scale and reload affects ALL its instances.
         // Never take ownership of an ordinary link, a copy, or an orphan type.
         internal static List<ElementId> Apply(Document doc, CadSet set, int visible, bool displayOnly = false, int pick = -1,
-            Func<string, bool> confirmRestore = null)
+            Func<string, bool> confirmRestore = null, GripCopies previewCopies = null)
         {
             var view = doc.ActiveView;
+            using var copies = new GripCopies();
+            if (!displayOnly) (previewCopies ?? copies).Prepare(set, doc.PathName, pick, previewCopies != null);
+            var replace = new HashSet<string>();
             var managed = Read(doc);
             var own = managed.Where(m => m.Set.Id == set.Id).ToList();
             var restore = new List<string>();
@@ -84,13 +87,22 @@ namespace TrueBIM.Structures.Revit.IsoFields
                         throw new InvalidOperationException(name + " уже есть в проекте. Выберите сохранённую связь или проверьте тип в «Управлении связями».");
                     continue;
                 }
-                var item = members.Single().Link;
+                var member = members.Single();
+                var item = member.Link;
+                var previous = member.Set.Linked(Array.IndexOf(member.Set.Files, member.Source));
+                var desired = set.Linked(Array.IndexOf(set.Files, path));
                 if (!item.IsLinked || doc.GetElement(item.GetTypeId()) is not CADLinkType type)
                     throw new InvalidOperationException("Изменён тип связи " + name + ". Проверьте «Управление связями».");
                 if (!displayOnly && (item.Pinned || item.GroupId != ElementId.InvalidElementId ||
                                      imports.Count(x => x.GetTypeId() == type.Id) != 1))
                     throw new InvalidOperationException("Связь закреплена, скопирована или входит в группу. Проверьте " + name + ".");
-                if (!displayOnly && !Same(SourcePath(type), path))
+                if (!displayOnly && !Same(previous, desired))
+                {
+                    if (!Same(SourcePath(type), previous) || types.Any(t => t.Id != type.Id && Same(SourcePath(t), desired)))
+                        throw new InvalidOperationException("Проверьте путь связи или уже существующую копию " + name + ".");
+                    replace.Add(path);
+                }
+                else if (!displayOnly && !Same(SourcePath(type), desired))
                 {
                     // Revit supports LoadFrom for DWG only. Keeping the original
                     // DXF instance protects references, annotations and view overrides.
@@ -102,6 +114,10 @@ namespace TrueBIM.Structures.Revit.IsoFields
                 }
             }
 
+            if (replace.Count > 0 && previewCopies == null &&
+                confirmRestore?.Invoke("Для новой геометрии Revit создаст другой экземпляр связи. Старый экземпляр и его тип будут заменены. " +
+                "Проверьте настройки слоёв на видах. Исходные DXF останутся на месте.\n\n" + string.Join("\n", replace)) != true)
+                throw new InvalidOperationException("Замена связи отменена.");
             if (restore.Count > 0 && confirmRestore?.Invoke(string.Join("\n\n", restore)) != true)
                 throw new InvalidOperationException("Пути к файлам изменились. Обновление отменено.");
 
@@ -114,6 +130,16 @@ namespace TrueBIM.Structures.Revit.IsoFields
                 if (!displayOnly)
                 {
                     double unit = set.Unit * registration.Scale;
+                    string target = set.Linked(Array.IndexOf(set.Files, path));
+                    var states = new List<(View View, bool Hidden, OverrideGraphicSettings Graphics)>();
+                    if (replace.Contains(path))
+                    {
+                        foreach (var other in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>()
+                                     .Where(v => !v.IsTemplate && v is ViewPlan or ViewSection or View3D && v.AreGraphicsOverridesAllowed()))
+                            states.Add((other, link.IsHidden(other), other.GetElementOverrides(link.Id)));
+                        RemoveOwned(doc, link);
+                        link = null;
+                    }
                     if (link == null)
                     {
                         using var options = new DWGImportOptions
@@ -121,21 +147,26 @@ namespace TrueBIM.Structures.Revit.IsoFields
                             Placement = ImportPlacement.Origin, Unit = ImportUnit.Millimeter, CustomScale = unit,
                             ColorMode = ImportColorMode.Preserved, ThisViewOnly = false, AutoCorrectAlmostVHLines = false
                         };
-                        if (!doc.Link(path, options, view, out var id) || doc.GetElement(id) is not ImportInstance added ||
-                            !added.IsLinked || added.ViewSpecific || types.Any(t => t.Id == added.GetTypeId()))
+                        if (!doc.Link(target, options, view, out var id) || doc.GetElement(id) is not ImportInstance added ||
+                            !added.IsLinked || added.ViewSpecific || types.Any(t => t.IsValidObject && t.Id == added.GetTypeId()))
                             throw new InvalidOperationException("Revit не создал отдельную связь «" + Path.GetFileName(path) + "».");
                         link = added;
                         if (link.Pinned) link.Pinned = false;
+                        foreach (var state in states)
+                        {
+                            state.View.SetElementOverrides(link.Id, state.Graphics);
+                            if (state.Hidden && !link.IsHidden(state.View)) state.View.HideElements(new[] { link.Id });
+                        }
                     }
                     else
                     {
                         var type = (CADLinkType)doc.GetElement(link.GetTypeId());
-                        using var reload = Same(SourcePath(type), path) ? type.Reload() : type.LoadFrom(path);
+                        using var reload = Same(SourcePath(type), target) ? type.Reload() : type.LoadFrom(target);
                         if (!LinkLoadResult.IsCodeSuccess(reload.LoadResult))
                             throw new InvalidOperationException("Не удалось обновить " + Path.GetFileName(path) + " · " + reload.LoadResult);
                     }
                     Position(doc, link, registration, unit);
-                    if (!Same(SourcePath((CADLinkType)doc.GetElement(link.GetTypeId())), path))
+                    if (!Same(SourcePath((CADLinkType)doc.GetElement(link.GetTypeId())), target))
                         throw new InvalidOperationException("Revit подключил другой файл. Проверьте путь к чертежу.");
                     using var data = new Entity(Storage());
                     data.Set("Manifest", set.Serialize());
@@ -156,7 +187,29 @@ namespace TrueBIM.Structures.Revit.IsoFields
             }
             if (tx.Commit() != TransactionStatus.Committed)
                 throw new InvalidOperationException("Revit отменил изменения связей.");
+            copies.Keep = true;
             return result;
+        }
+
+        private static void RemoveOwned(Document doc, ImportInstance link)
+        {
+            // LoadFrom is unavailable on DXF. Probe the full deletion cascade
+            // in a subtransaction before touching an existing managed instance.
+            var type = link.GetTypeId();
+            var id = link.Id;
+            using var probe = new SubTransaction(doc);
+            probe.Start();
+            var affected = doc.Delete(type).ToList();
+            probe.RollBack();
+            foreach (var key in affected)
+            {
+                if (key == type || key == id) continue;
+                var element = doc.GetElement(key);
+                if (element is GraphicsStyle or SiteLocation or ProjectLocation || element?.GetType() == typeof(Element)) continue;
+                throw new InvalidOperationException("Есть зависимые элементы. Замену связи выполнить нельзя.");
+            }
+            doc.Delete(type);
+            doc.Regenerate();
         }
 
         private static void Position(Document doc, ImportInstance link, CadRegistration r, double unit)
