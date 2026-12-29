@@ -24,6 +24,8 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     private Element? current;
     private double Paper => plan.Paper;
     internal PlanLayout.InternalNumbers? InternalNumbers { get; init; }
+    internal Action<Element, PlanPoint, PlanPoint>? ReadStroke { get; init; }
+    internal Action<Element, PlanPoint, double, double, bool>? ReadLabel { get; init; }
 
     // The corner of a slab opening is symbolic linework in the link.
     // Its bounding box includes the entire empty shaft. Only the visible
@@ -281,6 +283,9 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     {
         wallCuts = null;
         current = linkStack.Count > 0 ? linkStack.Peek().GetElement(id) : plan.Document.GetElement(id);
+        if (ReadStroke != null)
+            return linkStack.Count == 0 && current is Dimension or IndependentTag
+                ? RenderNodeAction.Proceed : RenderNodeAction.Skip;
         // The number pass uses the model already indexed by PlanContext.
         // Only host dimensions contribute extra strokes in this pass.
         if (InternalNumbers != null)
@@ -331,6 +336,11 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     {
         var a = plan.Project(from);
         var b = plan.Project(to);
+        if (ReadStroke != null)
+        {
+            if (current != null) ReadStroke(current, a, b);
+            return;
+        }
         if (slabSymbols)
         {
             if (modelEdges) plan.Layout.LinkedInk(a, b);
@@ -371,9 +381,15 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
 
     public void OnText(TextNode node)
     {
-        if (current is not Dimension || current is SpotDimension) return;
+        if (ReadLabel == null && (current is not Dimension || current is SpotDimension)) return;
         bool horizontal = Math.Abs(node.BaseDirection.DotProduct(plan.View.RightDirection)) > 0.999999;
         var point = plan.Project(node.Position);
+        if (current != null && ReadLabel != null)
+        {
+            ReadLabel(current, point, node.Width, node.FontHeight, horizontal);
+            return;
+        }
+        if (current == null) return;
         if (InternalNumbers != null)
             InternalNumbers.Text(RevitElementIds.GetValue(current.Id), point, node.Width, node.FontHeight, horizontal);
         else map.Text(point, node.Width, node.FontHeight, horizontal);

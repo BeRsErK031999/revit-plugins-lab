@@ -58,8 +58,14 @@ internal sealed partial class PlanDimensions
             throw new InvalidOperationException("Не удалось проверить размещение размеров.");
         final.Place(null);
         final.Recover();
+#if REVIT2022_OR_GREATER
+        final.SeparateRows(this, plan);
+#endif
         if (tx.Commit() != TransactionStatus.Committed)
             throw new InvalidOperationException("Revit откатил проверку пропущенных размеров.");
+#if REVIT2022_OR_GREATER
+        final.CheckMovedRows();
+#endif
         plan.Chains += snapshot.Chains;
         Report(pending, final);
     }

@@ -190,7 +190,7 @@ public sealed partial class PlanLayout
         private PlanBox Label(OpeningNote note)
         {
             var n = note.Number;
-            var half = (n.Sum(DigitWidth) + 0.45 * (n.Length - 1) + 0.065) * paper / 2;
+            var half = ShelfLabelHalf(n, paper);
             return new(-half, 0.475 * paper, half, 3.09 * paper);
         }
 

@@ -227,6 +227,8 @@ internal sealed class PlanMarks(PlanContext plan)
             plan.Layout.Leader(elbow, point);
         }
         if (routes.Count > 0) PlanOpeningGraphics.Arrange(plan, routes, slots, segments);
+        foreach (var item in routes)
+            if (item.Tag.IsValidObject) plan.NewOpeningShelves[item.Tag.Id] = item.Hole;
 #endif
     }
 

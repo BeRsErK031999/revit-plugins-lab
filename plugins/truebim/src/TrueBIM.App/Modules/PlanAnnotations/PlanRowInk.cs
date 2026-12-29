@@ -1,0 +1,100 @@
+namespace TrueBIM.App.Modules.PlanAnnotations;
+
+public sealed partial class PlanLayout
+{
+    // One exported annotation in view coordinates. Keep the actual sloping
+    // strokes, including the two halves of each diagonal tick.
+    public sealed class RowInk(double paper)
+    {
+        private readonly record struct Stroke(PlanPoint A, PlanPoint B, bool Tick);
+        private readonly List<Stroke> lines = [];
+        private readonly List<PlanBox> labels = [];
+        private readonly List<PlanPoint> anchors = [];
+        private PlanBox? bounds;
+
+        private void Include(PlanBox next) => bounds = bounds is { } b
+            ? new(Math.Min(b.Left, next.Left), Math.Min(b.Bottom, next.Bottom),
+                Math.Max(b.Right, next.Right), Math.Max(b.Top, next.Top))
+            : next;
+
+        public void Line(PlanPoint a, PlanPoint b, bool dimension = true)
+        {
+            double x = Math.Abs(a.X - b.X) / paper, y = Math.Abs(a.Y - b.Y) / paper;
+            lines.Add(new(a, b, dimension && x is > 0.1 and < 1.1 && Math.Abs(x - y) < 0.02));
+            Include(PlanBox.Span(a, b));
+        }
+
+        public void Label(PlanPoint p, double width, double size, bool horizontal)
+        {
+            double half = width / 2;
+            var box = horizontal
+                ? new PlanBox(p.X - half, p.Y + 0.2 * size, p.X + half, p.Y + 1.34 * size)
+                : new PlanBox(p.X - 1.34 * size, p.Y - half, p.X - 0.2 * size, p.Y + half);
+            anchors.Add(p);
+            labels.Add(box);
+            Include(box);
+        }
+
+        private bool Near(RowInk other) => bounds is { } b && other.bounds is { } o &&
+            b.Expand(paper).Intersects(o);
+
+        private bool Touch(Stroke a, Stroke b, double extra)
+        {
+            double gap = (0.1 + (a.Tick ? 0.15 : 0) + (b.Tick ? 0.15 : 0) + extra) * paper;
+            return OpeningMap.Close(a.A, a.B, b.A, b.B, gap) ||
+                Side(a.A, a.B, b.A) * Side(a.A, a.B, b.B) < 0 &&
+                Side(b.A, b.B, a.A) * Side(b.A, b.B, a.B) < 0;
+        }
+
+        public bool AtTick(RowInk other) => Near(other) &&
+            lines.Any(a => other.lines.Any(b => (a.Tick || b.Tick) && Touch(a, b, 0)));
+
+        private bool Middle(Stroke a, Stroke b)
+        {
+            // A pre-existing crossing in the open part of both spans
+            // may slide along the span, never across its ticks.
+            bool Inside(double p, double start, double end) =>
+                Math.Min(start, end) + 1.25 * paper < p && p < Math.Max(start, end) - 1.25 * paper;
+            bool Cross(Stroke x, Stroke y) =>
+                Math.Abs(x.A.Y - x.B.Y) < 1e-7 && Math.Abs(y.A.X - y.B.X) < 1e-7 &&
+                Inside(y.A.X, x.A.X, x.B.X) && Inside(x.A.Y, y.A.Y, y.B.Y);
+            return Cross(a, b) || Cross(b, a);
+        }
+
+        public bool ClearOf(RowInk other, double extra = 0.15, RowInk? original = null)
+        {
+            if (!Near(other)) return true;
+            bool Cuts(Stroke s, PlanBox b) => Crosses(s.A, s.B, b.Expand((s.Tick ? 0.25 : 0.1) * paper));
+            return !lines.Any(a => other.lines.Any(b => Touch(a, b, extra) &&
+                    !(Middle(a, b) && original?.lines.Any(s => Middle(s, b)) == true)) || other.labels.Any(b => Cuts(a, b))) &&
+                !labels.Any(a => other.lines.Any(b => Cuts(b, a)) || other.labels.Any(a.Expand(0.1 * paper).Intersects));
+        }
+
+        internal bool HasNumbers(int count) => lines.Count > 0 && labels.Count == count;
+
+        internal bool FitsModel(PlanLayout layout) => labels.All(b =>
+        {
+            var box = b.Expand(0.04 * paper);
+            return !layout.model.Any(box.Intersects) && !layout.OverGrid(box) && !layout.OverInk(box) &&
+                !layout.boundaries.Any(s => Crosses(s.From, s.To, box));
+        });
+
+        public RowInk Shift(bool horizontal, double distance, double? shelf = null, double shelfShift = 0)
+        {
+            var result = new RowInk(paper);
+            double Delta(PlanPoint p) => shelf.HasValue &&
+                Math.Abs((horizontal ? p.Y : p.X) - shelf.Value) < 0.01 * paper ? shelfShift : distance;
+            PlanPoint Move(PlanPoint p) => horizontal ? p.Shift(0, Delta(p)) : p.Shift(Delta(p), 0);
+            for (int i = 0; i < labels.Count; i++)
+            {
+                var d = Delta(anchors[i]);
+                var box = labels[i].Shift(horizontal ? 0 : d, horizontal ? d : 0);
+                result.anchors.Add(Move(anchors[i]));
+                result.labels.Add(box);
+                result.Include(box);
+            }
+            foreach (var s in lines) result.Line(Move(s.A), Move(s.B), s.Tick);
+            return result;
+        }
+    }
+}

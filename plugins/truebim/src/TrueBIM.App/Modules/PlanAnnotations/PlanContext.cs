@@ -28,6 +28,7 @@ internal sealed class PlanContext
     public int Chains { get; set; }
     public int Details { get; set; }
     public HashSet<ElementId> EntryNotes { get; } = [];
+    public Dictionary<ElementId, PlanBox> NewOpeningShelves { get; } = [];
     public int Existing { get; set; }
     public int Created => Tags + Spots + Chains + Details;
     public Action<string>? Progress { get; set; }

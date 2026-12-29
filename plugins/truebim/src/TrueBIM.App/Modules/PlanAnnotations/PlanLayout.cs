@@ -472,6 +472,9 @@ public sealed partial class PlanLayout(double paper)
     private readonly List<PlanBox> extensions = [];
     public void Extension(PlanPoint from, PlanPoint to) => extensions.Add(PlanBox.Span(from, to));
 
+    internal static double ShelfLabelHalf(string n, double paper) =>
+        (n.Sum(DigitWidth) + 0.45 * (n.Length - 1) + 0.065) * paper / 2;
+
     private static double DigitWidth(char c) => c switch { '1' => 0.68, '4' => 1.36, _ => 1.14 };
 
     public (PlanPoint Head, PlanPoint Bend) ClearOpeningLines(PlanPoint start, PlanPoint bend, PlanPoint head,

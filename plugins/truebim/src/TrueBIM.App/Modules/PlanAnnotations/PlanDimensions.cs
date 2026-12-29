@@ -613,6 +613,8 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         if (corner is { } turn && retryLabels == null && ordered.Count == 3)
             returnsAtOpenings.Add(new(turn.Jamb.Wall.Id, turn.Host, placed!, lane!, ordered.Select(s => s.Value).ToArray()));
         lane!.Reserve(plan.Layout, corridor);
+        if (wallAxis == axis && !corridor && replace == null && jointGrid == null && !diameter && ordered.Count <= 3)
+            drawn.Add(new(placed!, ordered, horizontal, lane.Axis, recovering));
         if (recovering)
             foreach (var station in ordered)
                 plan.Layout.RememberTick(lane.Point(station.Value, lane.Axis));
