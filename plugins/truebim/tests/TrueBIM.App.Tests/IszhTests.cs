@@ -18,23 +18,23 @@ public sealed class IszhTests
         var panels = Filter(null);
         var section = Assert.Single(panels, p => p.Name == "ИСЖ");
         Assert.Equal(new[] { "Дубликатор листов", "Нумератор листов", "Экспорт листов",
-            "Размеры на плане", "Оформление труб", "Обрезка вида", "Просмотр коллизий", "Раскраска элементов", "Экспорт в Excel" },
+            "Размеры на плане", "Оформление труб", "Обрезка вида", "Просмотр коллизий", "Раскраска элементов", "Экспорт в Excel",
+            "Обозначение системы", "Заполнение параметров" },
             section.Buttons.Select(b => b.Text));
-        Assert.Equal(9, section.Buttons.Select(b => b.CommandClassName).Distinct().Count());
+        Assert.Equal(11, section.Buttons.Select(b => b.CommandClassName).Distinct().Count());
         Assert.Equal("TrueBIM.App.Commands.IszhPipePlanCommand",
             Assert.Single(section.Buttons, b => b.Name == "TrueBIM_IszhPipePlan").CommandClassName);
         Assert.Equal("TrueBIM_IszhPipeDimensions", Assert.Single(section.Buttons, b => b.Text.Contains("размеры", StringComparison.OrdinalIgnoreCase)).Name);
         var shortcuts = RibbonSections.Shortcuts(panels).ToList();
-        Assert.Equal(new[] { "АР", "КР", "ИОС", "ЭОМ" }, shortcuts.Select(p => p.Name));
+        Assert.Equal(new[] { "АР", "КР", "ЭОМ" }, shortcuts.Select(p => p.Name));
         var all = shortcuts.Append(section).ToList();
         foreach (var active in all)
         {
             Assert.Same(active, Assert.Single(all, p => RibbonSections.Show(p.Name, active.Name)));
             Assert.NotEmpty(active.Buttons);
         }
-        Assert.DoesNotContain(all, p => RibbonSections.Show(p.Name, RibbonSections.All));
-        foreach (var sectionName in new[] { RibbonSections.All, "АР", "КР", "ИОС", "ИСЖ", "ЭОМ", "ТГВ" })
-            Assert.Equal(sectionName == "ТГВ", RibbonSections.Show("ТГВ", sectionName));
+        Assert.Same(section, Assert.Single(all, p => RibbonSections.Show(p.Name, RibbonSections.All)));
+        Assert.DoesNotContain(all, p => p.Name == "ТГВ" || p.Name == "ИОС");
         Assert.DoesNotContain(panels.SelectMany(p => p.Buttons).SelectMany(b => b.Items),
             item => item.Name.StartsWith("TrueBIM_Lagarma", StringComparison.Ordinal));
         var ids = panels.Concat(shortcuts).SelectMany(p => p.Buttons).SelectMany(b =>
@@ -46,12 +46,14 @@ public sealed class IszhTests
     public void HiddenCommandsHaveNoSectionShortcut()
     {
         var panels = Filter("experimental,project,");
-        Assert.DoesNotContain(panels, p => p.Name == "ИСЖ");
+        Assert.Equal(new[] { "Обозначение системы", "Заполнение параметров" },
+            Assert.Single(panels, p => p.Name == "ИСЖ").Buttons.Select(b => b.Text));
         var tools = panels.SelectMany(p => p.Buttons).SelectMany(b => b.Items);
         Assert.Contains(tools, i => i.Name == "TrueBIM_SheetNumbering");
         var filtered = RibbonGroups.Filter(TrueBimRibbon.Panels, ["TrueBIM.Groups.project.EngineeringParametersCommand"], "common");
-        var ios = RibbonSections.Shortcuts(filtered).Single(p => p.Name == "ИОС");
-        Assert.Equal("Обозначение системы", Assert.Single(ios.Buttons).Text);
+        var iszh = Assert.Single(filtered, p => p.Name == "ИСЖ");
+        Assert.Contains(iszh.Buttons, b => b.Name == "TrueBIM_SystemDesignation");
+        Assert.DoesNotContain(iszh.Buttons, b => b.Name == "TrueBIM_EngineeringParameters");
     }
 
     [Fact]
