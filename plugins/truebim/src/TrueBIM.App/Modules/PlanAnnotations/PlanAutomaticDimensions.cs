@@ -612,11 +612,6 @@ internal sealed partial class PlanDimensions
                                 if (WriteDimension(joined, horizontal, cross, label, cross,
                                     sections: common, joinedTie: true))
                                 {
-                                    if (retryLabels != null)
-                                    {
-                                        var oppositeLabel = $"Толщина и привязка · стена {other.Wall.Id}";
-                                        if (retryLabels.Contains(oppositeLabel)) placedOnRetry.Add(oppositeLabel);
-                                    }
                                     done.Add(other.Wall.Id);
                                     return true;
                                 }

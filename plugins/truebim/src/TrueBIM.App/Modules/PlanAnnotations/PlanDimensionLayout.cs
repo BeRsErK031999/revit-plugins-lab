@@ -169,10 +169,40 @@ internal static class PlanDimensionLayout
         if (plan.Bounds(dim) is { } box) Text(box);
     }
 
+    internal static void ReserveWitnesses(PlanContext plan)
+    {
+        foreach (var dim in plan.Dimensions)
+        {
+            if (dim is SpotDimension || dim.Curve is not Line line || plan.Bounds(dim) is not { } extents) continue;
+            bool horizontal = Math.Abs(line.Direction.DotProduct(plan.View.RightDirection)) > 0.999999;
+            if (!horizontal && Math.Abs(line.Direction.DotProduct(plan.View.UpDirection)) < 0.999999) continue;
+
+            void Ends(XYZ point, double? length)
+            {
+                if (length is not double width) return;
+                var origin = plan.Project(point);
+                var centre = horizontal ? origin.X : origin.Y;
+                plan.Layout.ReserveWitness(horizontal, centre - width / 2, extents);
+                plan.Layout.ReserveWitness(horizontal, centre + width / 2, extents);
+            }
+
+            try
+            {
+                if (dim.NumberOfSegments == 0) Ends(dim.Origin, dim.Value);
+                else foreach (DimensionSegment segment in dim.Segments) Ends(segment.Origin, segment.Value);
+            }
+            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+            catch (Autodesk.Revit.Exceptions.InvalidOperationException)
+            {
+                plan.Layout.Reserve(extents);
+            }
+        }
+    }
+
     public static DimensionLane Arrange(PlanContext plan, Dimension dim, IReadOnlyList<double> stations,
         bool horizontal, double axis, double? wallAxis, bool keepSide, IReadOnlyList<double>? sections,
         bool corridor, bool fixedSection = false, bool clearPiers = false, double? jointGrid = null,
-        Dimension? previousJoint = null)
+        Dimension? previousJoint = null, bool recovery = false, Action<LaneObstacle>? rejected = null, double witnessInset = 0)
     {
         double paper = plan.Paper;
         var size = TextSize(plan, dim);
@@ -229,6 +259,17 @@ internal static class PlanDimensionLayout
                 throw new InvalidOperationException("Нет места для первого размера стыка.");
             candidates = [];
         }
+        if (recovery && !fixedSection && wallAxis is { } wall)
+        {
+            // Extra positions are offsets, not verified cross sections.
+            // A moved row must still clear all its witness lines.
+            var start = wall == axis ? 1 : 12;
+            var count = wall == axis ? 44 : 52;
+            var extra = Enumerable.Range(start, count).SelectMany(i =>
+                new[] { wall - i * 0.25 * paper, wall + i * 0.25 * paper });
+            candidates = candidates.Concat(extra).Distinct();
+        }
+        var obstacle = LaneObstacle.Opening;
         foreach (var position in candidates)
         {
             // A long section must stay inside the range where the walls
@@ -246,7 +287,16 @@ internal static class PlanDimensionLayout
             // without applying the wall section rules for AR labels.
             if (!lane.Fit(plan.Layout, stations, origin, widths, size + 1.65 * paper, wallAxis.HasValue,
                 through: wallAxis == axis || fixedSection, corridor: corridor,
-                fixedSection: fixedSection && wallAxis.HasValue)) continue;
+                fixedSection: fixedSection && wallAxis.HasValue, recovery: recovery, witnessInset: witnessInset))
+            {
+                if (lane.Obstacle > obstacle) obstacle = lane.Obstacle;
+                continue;
+            }
+            if (recovery && lane.Labels.Any(l => plan.Layout.OverGrid(l.Bounds.Expand(0.2 * paper))))
+            {
+                obstacle = LaneObstacle.Number;
+                continue;
+            }
             if (shortTie && lane.Labels.Any(label => !plan.Layout.FitsBesideMarkedOpening(
                 new(label.Bounds.Left, label.Bounds.Bottom), new(label.Bounds.Right, label.Bounds.Top),
                 label.Height + 0.35 * paper))) continue;
@@ -292,7 +342,11 @@ internal static class PlanDimensionLayout
             best = lane;
             if (cost < 1 || exterior && !gridRow && cost < 1000) break;
         }
-        if (best == null) throw new InvalidOperationException(NoLane);
+        if (best == null)
+        {
+            rejected?.Invoke(obstacle);
+            throw new InvalidOperationException(NoLane);
+        }
         if (previousJoint == null && (clearPiers || jointGrid != null))
         {
             var direction = horizontal ? plan.View.UpDirection : plan.View.RightDirection;

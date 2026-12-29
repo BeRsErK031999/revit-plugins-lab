@@ -4,19 +4,43 @@ namespace TrueBIM.App.Modules.PlanAnnotations;
 
 internal sealed partial class PlanDimensions
 {
-    private readonly List<(string Label, string Issue)> missed = [];
-    private readonly List<string> placedOnRetry = [];
+    private sealed record MissedRow(string Label, string Issue, List<Station> Points, bool Horizontal,
+        double Axis, double? Wall, IReadOnlyList<double>? Sections, bool KeepSide, bool Fixed,
+        bool Protected, LaneObstacle Obstacle);
+
+    private readonly List<MissedRow> missed = [];
     private HashSet<string>? retryLabels;
+    private bool recovering;
+
+    private List<int> Missing(MissedRow row)
+    {
+        var result = new List<int>();
+        for (int i = 1; i < row.Points.Count; i++)
+        {
+            var a = row.Points[i - 1];
+            var b = row.Points[i];
+            if (!measuredSpans.Contains(row.Horizontal, Key([a.Reference, b.Reference]), a.Value, b.Value))
+                result.Add(i);
+        }
+        return result;
+    }
+
+    private List<MissedRow> Pending() => missed.Where(m =>
+        plan.Issues.Any(i => ReferenceEquals(i, m.Issue))).ToList();
 
     // Committing resolves the geometry of the annotations. Use the same
     // positions, supports and obstructions that the next invocation would
     // see. Only failed sections are eligible, never replacements or tags.
     public void CheckTightRows()
     {
-        if (settings.Sample != null || !settings.WallChains || settings.RepeatDimensions ||
-            plan.Chains == 0 || missed.Count == 0) return;
-        var pending = missed.Where(m => plan.Issues.Any(i => ReferenceEquals(i, m.Issue))).ToList();
+        if (settings.Sample != null || !settings.WallChains || settings.RepeatDimensions || missed.Count == 0) return;
+        var pending = Pending();
         if (pending.Count == 0) return;
+        if (plan.Chains == 0 && !plan.Dimensions.Any(d => d is not SpotDimension))
+        {
+            Report(pending, this);
+            return;
+        }
 
         plan.Progress?.Invoke("Проверка свободного места для пропущенных размеров");
         var snapshot = new PlanContext(View, plan.Selection) { Progress = plan.Progress };
@@ -32,13 +56,106 @@ internal sealed partial class PlanDimensions
         if (tx.Start() != TransactionStatus.Started)
             throw new InvalidOperationException("Не удалось проверить размещение размеров.");
         final.Place(null);
+        final.Recover();
         if (tx.Commit() != TransactionStatus.Committed)
             throw new InvalidOperationException("Revit откатил проверку пропущенных размеров.");
         plan.Chains += snapshot.Chains;
-        foreach (var label in final.placedOnRetry)
+        Report(pending, final);
+    }
+
+    private void Recover()
+    {
+        PlanDimensionLayout.ReserveWitnesses(plan);
+        recovering = true;
+        var rows = Pending().Where(r => !r.Protected && r.Wall.HasValue && !r.Fixed).ToList();
+        // Keep the entire tie whenever possible. Do not duplicate a span
+        // already provided by a longer chain or by a reversed tie.
+        foreach (var r in rows)
         {
-            var index = plan.Issues.IndexOf($"{label} · {PlanDimensionLayout.NoLane}");
-            if (index >= 0) plan.Issues.RemoveAt(index);
+            if (r.Points.Count > 5) continue;
+            var missing = Missing(r);
+            if (missing.Count == 0) continue;
+            if (missing.Count == r.Points.Count - 1)
+                WriteDimension(r.Points, r.Horizontal, r.Axis, r.Label, r.Wall, r.KeepSide, r.Sections);
+            else if (missing.Count == 1 && r.Points.Count == 3 && r.Wall != r.Axis)
+            {
+                // A width placed separately still needs its return to the
+                // jamb or the frame. Retain the side and both witnesses.
+                int i = missing[0];
+                WriteDimension([r.Points[i - 1], r.Points[i]], r.Horizontal, r.Axis, r.Label,
+                    r.Wall, r.KeepSide, r.Sections);
+            }
+        }
+        // A blocked tie should not suppress a measurable wall thickness.
+        // Only use the two original faces and a verified section of the wall.
+        foreach (var r in rows)
+        {
+            if (r.Wall != r.Axis || r.Points.Count < 3 || r.Sections == null) continue;
+            foreach (var i in Missing(r))
+            {
+                var a = r.Points[i - 1];
+                var b = r.Points[i];
+                var id = a.Reference.ElementId;
+                if (b.Reference.ElementId != id || !sides.TryGetValue(id, out var pair) ||
+                    Key([a.Reference, b.Reference]) != Key([pair.Left.Station.Reference, pair.Right.Station.Reference]))
+                    continue;
+                // The tie was limited by the opposite partition. For the
+                // thickness alone both actual faces of this wall suffice.
+                var run = runs.FirstOrDefault(w => w.Wall.Id == id && w.Horizontal != r.Horizontal);
+                if (run == null) continue;
+                var step = Math.Max(0.5 * plan.Paper, (run.Max - run.Min) / 120);
+                var sections = r.Sections.Prepend(r.Axis)
+                    .Concat(Enumerable.Range(1, 119).Select(n => run.Min + n * step))
+                    .Where(x => x > run.Min + Tolerance && x < run.Max - Tolerance)
+                    .Distinct().Where(x => OnFace(pair.Left, x) && OnFace(pair.Right, x)).ToList();
+                if (sections.Count != 0)
+                    WriteDimension([a, b], r.Horizontal, r.Axis, r.Label, r.Wall,
+                        sections: sections, fixedSection: true);
+            }
+        }
+
+        // If only one span is missing between measured faces, place it on
+        // a common section. Do not invent a substitute reference or move
+        // it to another bay. This also covers a thickness placed above.
+        foreach (var r in rows)
+        {
+            if (r.Wall != r.Axis || r.Points.Count < 3 || r.Sections is not { Count: > 0 }) continue;
+            var missing = Missing(r);
+            if (missing.Count != 1) continue;
+            int i = missing[0];
+            var a = r.Points[i - 1];
+            var b = r.Points[i];
+            if (a.Reference.ElementId == b.Reference.ElementId) continue;
+            WriteDimension([a, b], r.Horizontal, r.Axis, r.Label, r.Wall, sections: r.Sections, fixedSection: true);
+        }
+    }
+
+    private void Report(List<MissedRow> pending, PlanDimensions final)
+    {
+        foreach (var row in pending)
+        {
+            var index = plan.Issues.FindIndex(i => ReferenceEquals(i, row.Issue));
+            if (index < 0 || row.Protected) continue;
+            var missing = final.Missing(row);
+            if (missing.Count == 0)
+            {
+                plan.Issues.RemoveAt(index);
+                continue;
+            }
+            string Length(int i) =>
+                ((row.Points[i].Value - row.Points[i - 1].Value) * 304.8).ToString("0.##");
+            var values = missing.Select(Length);
+            var measured = Enumerable.Range(1, row.Points.Count - 1).Except(missing).Select(Length).ToList();
+            var covered = measured.Count == 0 ? "" : $" Уже есть {string.Join(" / ", measured)} мм.";
+            var reason = row.Obstacle switch
+            {
+                LaneObstacle.Opening => "ряд слишком близко к марке отверстия",
+                LaneObstacle.Line => "занято место размерной линии",
+                LaneObstacle.Witness => "выносная линия задевает аннотацию",
+                _ => "нет места для числа или его выноски"
+            };
+            var direction = row.Horizontal ? "по горизонтали" : "по вертикали";
+            plan.Issues[index] = $"{row.Label} · Пропуск {direction} · {string.Join(" / ", values)} мм · {reason}.{covered}";
         }
     }
 }

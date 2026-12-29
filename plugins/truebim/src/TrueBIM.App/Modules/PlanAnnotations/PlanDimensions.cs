@@ -488,6 +488,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         if (retryLabels != null && (replace != null || jointGrid != null || !retryLabels.Contains(label)))
             return false;
         DimensionLane? lane = null;
+        LaneObstacle? obstacle = null;
         string? preciseValue = null;
         double? witnessGap = null;
         ElementId? replacement = null;
@@ -535,8 +536,25 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             if (ordered.Count == 2 && ordered.Any(s => Doc.GetElement(s.Reference.ElementId) is FamilyInstance) &&
                 Math.Abs(Along(plan.Project(dim.Origin), horizontal) - (ordered[0].Value + ordered[1].Value) / 2) > Tolerance)
                 throw new InvalidOperationException("Опорная плоскость не совпала с гранью отверстия.");
+            // For a dimension along one wall, even a reference on its
+            // far side starts no closer to the axis than gap minus depth.
+            // Leave offset and mixed-wall references on the normal rule.
+            double inset = 0;
+            if (recovering && wallAxis is { } wall && axis != wall &&
+                ordered.All(s => s.Reference.ElementId == ordered[0].Reference.ElementId) &&
+                runs.FirstOrDefault(r => r.Wall.Id == ordered[0].Reference.ElementId &&
+                    r.Horizontal == horizontal && Math.Abs(r.Axis - wall) < Tolerance) is { } run &&
+                plan.Bounds(run.Wall) is { } box &&
+                dim.DimensionType.get_Parameter(BuiltInParameter.DIM_WITNS_LINE_CNTRL)?.AsInteger() == 0 &&
+                dim.DimensionType.get_Parameter(BuiltInParameter.WITNS_LINE_GAP_TO_ELT)?.AsDouble() is { } gapToWall)
+            {
+                double depth = horizontal ? Math.Max(box.Top - wall, wall - box.Bottom)
+                    : Math.Max(box.Right - wall, wall - box.Left);
+                inset = gapToWall * View.Scale - depth;
+            }
             lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis,
-                wallAxis, keepSide, sections, corridor, fixedSection, clearPiers, jointGrid, replace);
+                wallAxis, keepSide, sections, corridor, fixedSection, clearPiers, jointGrid, replace,
+                recovering, reason => obstacle = reason, inset);
             if (joinedTie)
             {
                 var actual = dim.References.Cast<Reference>().ToList();
@@ -563,21 +581,21 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         }))
         {
             if (replace != null) PlanDimensionLayout.ReserveExisting(plan, replace);
-            if (plan.Issues.Last().EndsWith(PlanDimensionLayout.NoLane, StringComparison.Ordinal))
-                missed.Add((label, plan.Issues.Last()));
+            if (!recovering && obstacle is { } reason)
+                missed.Add(new(label, plan.Issues.Last(), ordered, horizontal, axis, wallAxis, sections,
+                    keepSide, fixedSection, corridor || replace != null || jointGrid != null || diameter, reason));
             return false;
         }
         if (replacement != null) plan.TrackJoint(replacement, replace);
         if (preciseValue != null)
             plan.Issues.Add($"{label} · проверьте точность размера {preciseValue}. Сохранено значение по граням.");
         lane!.Reserve(plan.Layout, corridor);
-        if (retryLabels != null) placedOnRetry.Add(label);
         if (witnessGap is { } gap)
             foreach (var station in ordered) OpeningExtension(station, horizontal, lane.Axis, gap);
         existing.Add(key);
         // Door returns can supply the clear span before the transverse
         // thickness pass. Treat rows drawn in this run as on the next run.
-        if (!corridor && wallAxis == axis && ordered.Count <= 4)
+        if (retryLabels != null || !corridor && wallAxis == axis && ordered.Count <= 4)
         {
             for (int i = 1; i < ordered.Count; i++)
             {

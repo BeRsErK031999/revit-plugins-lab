@@ -63,6 +63,17 @@ public sealed partial class PlanLayout(double paper)
         finally { model.RemoveAt(index); }
     }
     public void Stroke(PlanBox box) => lines.Add(box);
+
+    // Revit exposes the dimension extents but not the individual printed
+    // witness ends. Keep recovered numbers out of the possible stroke at
+    // each reference, without masking the clear area between references.
+    public void ReserveWitness(bool horizontal, double station, PlanBox extents)
+    {
+        var line = horizontal
+            ? new PlanBox(station, extents.Bottom, station, extents.Top)
+            : new PlanBox(extents.Left, station, extents.Right, station);
+        Stroke(line.Expand(0.18 * paper));
+    }
     public void Dimension(PlanBox line, bool mainLine = false, bool witness = false, bool corridor = false)
     {
         dimensions.Add(line);
@@ -1053,8 +1064,11 @@ public readonly record struct PlanDimensionText(PlanPoint Anchor, double Width, 
         : new(Anchor.X - Height, Anchor.Y - Width / 2, Anchor.X, Anchor.Y + Width / 2);
 }
 
+public enum LaneObstacle { Opening, Line, Witness, Number }
+
 public sealed class DimensionLane(bool horizontal, double axis, double paper)
 {
+    public LaneObstacle Obstacle { get; private set; } = LaneObstacle.Line;
     private int witnessCount;
     public double Axis => axis;
     public List<PlanBox> Lines { get; } = [];
@@ -1190,26 +1204,28 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
 
     public bool Fit(PlanLayout layout, IReadOnlyList<double> stations, double wallAxis,
         IReadOnlyList<double> widths, double height, bool witnesses, bool through = false, bool corridor = false,
-        bool fixedSection = false, bool continues = false)
+        bool fixedSection = false, bool continues = false, bool recovery = false, double witnessInset = 0)
     {
         AddLine(Point(stations[0], axis), Point(stations[stations.Count - 1], axis));
         if (witnesses && Math.Abs(axis - wallAxis) > 1e-8)
         {
             // Opposing witness lines stop at the wall instead of sharing
             // an artificial intersection at its centre line.
-            var start = wallAxis + Math.Sign(axis - wallAxis) * Math.Min(0.5 * paper, Math.Abs(axis - wallAxis));
+            var gap = recovery ? Math.Max(0.5 * paper, witnessInset) : 0.5 * paper;
+            var start = wallAxis + Math.Sign(axis - wallAxis) * Math.Min(gap, Math.Abs(axis - wallAxis));
             foreach (var s in stations) AddLine(Point(s, start), Point(s, axis));
         }
         witnessCount = Lines.Count - 1;
         // A fixed tie from an opening to a jamb may end on an existing
         // extension of that face. Keep the two witnesses for CanTie to
         // distinguish a shared extension from a crossing or another tick.
-        if (witnessCount == 2 && (stations[1] - stations[0] <= 3 * paper || fixedSection && through))
-        {
-            if (Lines.Any(l => !layout.CanTie(l, Lines[1], Lines[2]))) return false;
-        }
-        else if (!layout.CanDraw(Lines[0], through, mainLine: true) ||
-            Lines.Skip(1).Any(line => !layout.CanDraw(line))) return false;
+        bool tie = witnessCount == 2 && (stations[1] - stations[0] <= 3 * paper || fixedSection && through);
+        bool Clear(PlanBox line, bool main) => tie ? layout.CanTie(line, Lines[1], Lines[2])
+            : layout.CanDraw(line, main && through, mainLine: main);
+        if (!Clear(Lines[0], true)) return false;
+        Obstacle = LaneObstacle.Witness;
+        if (Lines.Skip(1).Any(line => !Clear(line, false))) return false;
+        Obstacle = LaneObstacle.Number;
         // A run of short spans may only have room on the side opposite
         // the witnesses. Keep the labels in order and fan out their leaders
         // together so a middle number cannot take the last free position.
@@ -1268,6 +1284,7 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
             {
                 var text = new PlanDimensionText(Point(position, axis + offset), width, height, horizontal);
                 var box = text.Bounds.Expand(padding * paper);
+                if (recovery && (layout.OverGrid(box) || layout.BlocksOpening(text.Bounds))) return false;
                 if (avoidGrid && (layout.OverGrid(text.Bounds.Expand(-0.2 * paper)) ||
                     through && layout.BlocksOpening(text.Bounds))) return false;
                 if (!layout.Free(box) || Labels.Any(label => box.Intersects(label.Bounds))) return false;
@@ -1400,6 +1417,27 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
                     return false;
                 }
                 if (BesideSection()) continue;
+            }
+            // On a previously rejected row there can be space for a
+            // single short label just outside the regular leader positions.
+            if (recovery && widths.Count <= 4 && to - from < width + paper)
+            {
+                bool BesideTick()
+                {
+                    for (int step = 0; step < 10; step++)
+                    foreach (var direction in new[] { side, -side })
+                    {
+                        var offset = direction * (height + (0.5 + step * 0.5) * paper);
+                        for (int k = 0; k <= 12; k++)
+                        {
+                            var delta = k * paper / 2;
+                            if (Place(centre - delta, offset, true) ||
+                                k > 0 && Place(centre + delta, offset, true)) return true;
+                        }
+                    }
+                    return false;
+                }
+                if (BesideTick()) continue;
             }
             // A short return can share a witness with the next dimension.
             // Centre its leader between the ticks, keeping the whole text
