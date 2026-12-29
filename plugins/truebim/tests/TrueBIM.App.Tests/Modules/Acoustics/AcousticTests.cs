@@ -159,14 +159,92 @@ public class AcousticTests
     }
 
     [Fact]
-    public void ModelOmissionsAreNotAutomaticallyApproved()
+    public void GeneralJournalEntriesAndDisabledRowsDoNotChangePairDecision()
     {
         var s = Complete();
+        var expected = Run(s);
         s.ModelIssues.Add("Связь не загружена");
-        Assert.Equal(Verdict.Review, Run(Study.Load(s.ToJson())).Verdict);
-        s.ModelIssues.Clear();
+        s.ModelIssues.Add("Наклонная плита, проверьте сечение M:21");
+        s.ModelIssues.Add("Нет габарита M:313");
         s.Sources.Add(new Emitter { On = false, Id = "M:313" });
-        Assert.Equal(Verdict.Review, Run(s).Verdict);
+        s.Sources.Add(new Emitter { On = false, Zone = "A", Id = "M:21", Device = "Нет карточки" });
+        var copy = Study.Load(s.ToJson());
+        var result = Run(copy);
+        Assert.Equal(Verdict.Pass, result.Verdict);
+        Assert.Empty(result.Gaps);
+        Assert.Equal(expected.Total, result.Total);
+        Assert.Equal(s.ModelIssues, copy.ModelIssues);
+        Assert.Contains("(3)", result.JournalNote);
+        copy.Sources[1].On = true;
+        Assert.Contains("M:313", Assert.Throws<FormatException>(() => Run(copy)).Message);
+    }
+
+    [Theory]
+    [InlineData("Нет горизонтального основания Кабинет [M:10]")]
+    [InlineData("Нет горизонтального основания Машинное помещение [M:11]")]
+    [InlineData("Наклонная плита, проверьте сечение M:12")]
+    [InlineData("Пропуск M:13 · сообщение об элементе M:999")]
+    [InlineData("Нет габарита M/20/21:14")]
+    [InlineData("Связь не загружена · ВК [M/20:21].")]
+    [InlineData("Связь не загружена · ОВ [M:20].")]
+    [InlineData("Цикл связей · M/20/21")]
+    [InlineData("Нет габарита M:15")]
+    public void OnlyExactPairAndLinkInstanceIdsBlockTheVerdict(string issue)
+    {
+        var s = Complete();
+        var p = s.Pairs.Single();
+        s.Rooms[0].Key = p.From = s.Sources[0].Zone = "M:11";
+        s.Rooms[1].Key = p.To = "M:10";
+        p.Key = "M:11→M:10@M:12";
+        s.Sources[0].Id = "M/20/21:14";
+        var local = Study.Load(s.ToJson()).Sources.Single();
+        local.Id = "M:15"; local.Zone = p.To; local.Correction = -100;
+        s.Sources.Add(local);
+        s.Inserts.Add(new Part { Id = "M:13", Pair = p.Key, Material = s.Library.Materials[0].Name, Area = .1 });
+        s.Library.Materials[0].Spectrum = string.Join(" ", Enumerable.Repeat(60, 16));
+        s.ModelIssues.AddRange(new[] { "Нет габарита M:120", "Пропуск M:14 · элемент", "Нет габарита M/20/22:14", "Связь не загружена · ВК [M:2]." });
+        Assert.Equal(Verdict.Pass, Run(s).Verdict);
+        s.ModelIssues.Add(issue);
+        var result = Run(Study.Load(s.ToJson()));
+        Assert.Equal(Verdict.Review, result.Verdict);
+        Assert.Contains(issue, Assert.Single(result.Gaps));
+        Assert.Contains("(4)", result.JournalNote);
+    }
+
+    [Fact]
+    public void MissingDataAndExceedancesAreNotClearedByOffRowsOrUnrelatedWarnings()
+    {
+        var s = Complete();
+        s.ModelIssues.Add("Нет габарита M:99");
+        s.Sources.Add(new Emitter { Id = "M:99", On = false });
+        s.Library.Criteria[0].Equivalent = 1;
+        Assert.Equal("Превышение", Run(s).Status);
+        s.Sources[0].Id = "M:98";
+        s.ModelIssues.Add("Нет габарита M:98");
+        Assert.Equal("Расчётное превышение*", Run(s).Status);
+        s.Sources[0].On = false;
+        var empty = Run(s);
+        Assert.Null(empty.Total);
+        Assert.Equal(Verdict.Review, empty.Verdict);
+        Assert.Contains(empty.Gaps, x => x.Contains("Нет рассчитанного источника"));
+    }
+
+    [Fact]
+    public void AnotherPairOnlyAffectsTheSharedReceivingPointWhenItContributes()
+    {
+        var s = Complete();
+        var second = Study.Load(s.ToJson()).Pairs.Single();
+        second.From = "C"; second.Key = "C→B@M:23";
+        s.Rooms.Add(new Zone { Key = "C", Volume = 120 });
+        s.Pairs.Add(second);
+        s.ModelIssues.Add("Пропуск M:23 · нет данных");
+        var source = Study.Load(s.ToJson()).Sources.Single();
+        source.Zone = "C"; source.On = false;
+        s.Sources.Add(source);
+        Assert.Equal(Verdict.Pass, AssessmentEngine.Run(s, s.Pairs)[0].Verdict);
+        source.On = true;
+        Assert.Equal(Verdict.Pass, AssessmentEngine.Run(s, s.Pairs.Take(1))[0].Verdict);
+        Assert.Contains(AssessmentEngine.Run(s, s.Pairs)[0].Gaps, x => x.Contains("смежных"));
     }
 
     [Fact]

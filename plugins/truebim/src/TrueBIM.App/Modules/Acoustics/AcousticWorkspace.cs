@@ -69,6 +69,11 @@ internal sealed partial class AcousticWindow
         tools.Children.Add(Btn("Сохранить", Save, TrueBimIcon.Export));
         tools.Children.Add(Btn("Импорт справочников", Import, TrueBimIcon.Import));
         tools.Children.Add(Btn("Пример", Demo, TrueBimIcon.Preview));
+        var pdf = Link("?", OpenManual, "Полная методичка в PDF (F1)");
+        AutomationProperties.SetName(pdf, "Методичка PDF");
+        pdf.FontWeight = FontWeights.Bold;
+        pdf.Margin = new Thickness(3, 4, 0, 4);
+        tools.Children.Add(pdf);
         workspace.ColumnDefinitions.Add(new ColumnDefinition());
         workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(tools, 1);
@@ -78,7 +83,7 @@ internal sealed partial class AcousticWindow
 
         var navigation = new DockPanel { Margin = new Thickness(0, 0, 8, 0) };
         var guide = TrueBimUi.CreateSecondaryButton("Методичка", TrueBimIcon.Help, (_, _) => ShowGuide());
-        guide.ToolTip = "Как начать расчёт и заполнить текущую таблицу (F1)";
+        guide.ToolTip = "Подсказки по текущей таблице. Полная методичка — F1";
         guide.Margin = new Thickness(0, 0, 0, 8);
         AutomationProperties.SetName(guide, "Методичка");
         Put(navigation, guide, Dock.Top);
@@ -131,7 +136,7 @@ internal sealed partial class AcousticWindow
             if (e.Key == Key.F1 && Keyboard.Modifiers == ModifierKeys.None)
             {
                 e.Handled = true;
-                if (!e.IsRepeat) ShowGuide();
+                if (!e.IsRepeat) OpenManual();
                 return;
             }
             if (Keyboard.Modifiers != ModifierKeys.Control || e.Key != Key.F || tabs.SelectedItem is not TabItem t || !pageSearch.TryGetValue(t, out var query)) return;
@@ -139,6 +144,25 @@ internal sealed partial class AcousticWindow
             query.SelectAll();
             e.Handled = true;
         };
+    }
+
+    internal static string ManualPath => System.IO.Path.Combine(
+        System.IO.Path.GetDirectoryName(typeof(AcousticWindow).Assembly.Location)!, "Docs", "assets", "Acoustics.pdf");
+
+    private void OpenManual()
+    {
+        try
+        {
+            if (!System.IO.File.Exists(ManualPath))
+                throw new System.IO.FileNotFoundException("Переустановите TrueBIM, чтобы восстановить файл методички.");
+            using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ManualPath) { UseShellExecute = true })) { }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Не удалось открыть PDF. Доступны краткие подсказки.\n" + ex.Message,
+                Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            ShowGuide();
+        }
     }
 
     private void ShowGuide()

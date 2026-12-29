@@ -12,6 +12,7 @@ public sealed class Assessment
     public List<string> Gaps { get; } = new();
     public List<string> Failures { get; } = new();
     public List<string> Advice { get; } = new();
+    public string JournalNote { get; internal set; } = "";
     public double? Rw { get; set; }
     public double? Ln { get; set; }
     public double? AirA { get; set; }
@@ -43,6 +44,7 @@ public sealed class Assessment
         yield return $"{Pair.Kind} · {Pair.Key} · {Status}";
         foreach (var x in Failures.Distinct()) yield return "Превышение · " + x;
         foreach (var x in Gaps.Distinct()) yield return "Уточнить · " + x;
+        if (JournalNote.Length > 0) yield return JournalNote;
         foreach (var x in Details) yield return x;
         foreach (var x in Advice.Distinct()) yield return "Подбор · " + x;
         yield return Verdict == Verdict.Pass ? "Критерии выбранного сценария выполнены. Ограничения на размещение проверяют отдельно."
@@ -60,10 +62,12 @@ public static class AssessmentEngine
         var inserts = s.Inserts.ToLookup(x => x.Pair);
         var list = new List<Assessment>();
         var keys = new HashSet<string>(s.Pairs.Select(x => x.Key));
-        if (sources.Any(g => !rooms.ContainsKey(g.Key)) || inserts.Any(g => !keys.Contains(g.Key)))
-            throw new FormatException("Есть источники или вставки без существующего ключа помещения или пары.");
-        var omissions = s.ModelIssues.Distinct().ToArray();
-        int unassigned = s.Sources.Count(x => x.Id.Length > 0 && !rooms.ContainsKey(x.Zone));
+        var orphan = sources.FirstOrDefault(g => !rooms.ContainsKey(g.Key))?.First();
+        if (orphan != null)
+            throw new FormatException($"У включённого источника «{orphan.Name}» {orphan.Id} нет помещения. Выберите его в «Источниках» или снимите «Вкл.».");
+        if (inserts.Any(g => !keys.Contains(g.Key)))
+            throw new FormatException("В «Заполнениях» есть проём без существующего ключа пары.");
+        var issues = new PairIssues(s.ModelIssues);
         foreach (var p in pairs)
         {
             progress?.Invoke($"Расчёт {list.Count + 1} · {p.From} → {p.To}");
@@ -73,9 +77,7 @@ public static class AssessmentEngine
             { result.Gaps.Add("Нужны два разных помещения из списка."); continue; }
             result.Name = a.Label;
             result.Receiver = b.Label;
-            if (omissions.Length > 0)
-                result.Gaps.Add($"Чтение модели с пропусками ({omissions.Length}). См. журнал. " + omissions[0]);
-            if (unassigned > 0) result.Gaps.Add($"Не распределено оборудования по помещениям · {unassigned}. Проверьте источники.");
+            issues.Apply(result, inserts[p.Key], sources[p.From].Concat(sources[p.To]));
             try { Evaluate(s.Library, a, b, p, inserts[p.Key], sources[p.From], sources[p.To], result); }
             catch (FormatException ex) { result.Gaps.Add(ex.Message); }
         }

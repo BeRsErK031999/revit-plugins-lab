@@ -100,6 +100,7 @@ public static class Reports
                 BandTable(x), Para("Прочерк означает отсутствие результата. Звёздочкой отмечено превышение при неполных либо условных данных.", 17, false, "536674"));
             foreach (var m in x.Failures.Distinct()) body.Add(Para(m, 20, true, "A42834"));
             foreach (var m in x.Gaps.Distinct()) body.Add(Para("Уточнить · " + m, 20, false, "915500"));
+            if (x.JournalNote.Length > 0) body.Add(Para(x.JournalNote, 18, false, "536674"));
             if (x.Margin.HasValue) body.Add(Para($"Минимальный запас по октавам {F(x.Margin)} дБ на {x.Critical} Гц. Предел LA {F(x.Limit)} дБА.", 21, true));
             if (x.Isolation != null) Plot("Итоговая изоляция R′", x.Isolation, "Прямой путь", x.DirectIsolation, null);
             if (x.Pressure != null) Plot("Сумма в точке приёма", x.Pressure, "Допустимый уровень", x.Limits, x.Critical);

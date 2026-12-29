@@ -186,6 +186,7 @@ internal sealed partial class AcousticWindow
                 lines.AddRange(row.Failures.Distinct().Select(s => "Превышение · " + s));
                 lines.AddRange(row.Gaps.Distinct().Select(s => "•  " + s));
                 lines.Add(row.Lines().Last());
+                if (row.JournalNote.Length > 0) lines.Add(row.JournalNote);
                 break;
         }
         details.Text = string.Join(detailMode.SelectedIndex == 0 ? Environment.NewLine + Environment.NewLine : Environment.NewLine, lines);

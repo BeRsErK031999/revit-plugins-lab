@@ -272,7 +272,7 @@ internal sealed partial class AcousticWindow : TrueBimWindow
         Page("Защита", "Для подбора по октавам нужен эффект на весь рассматриваемый путь. Улучшение индекса не применяется автоматически во всех полосах. " + octaves,
             Table(a.Solutions, true, true, ("Name", "Система и материал", 226), ("Where", "Элемент", 154), ("Mm", "мм", 72), ("GainRw", "ΔRw, дБ", 99),
                 ("DropLn", "ΔLnw, дБ", 106), ("GainBands", "ΔR′, дБ", 285), ("Reference", "Условия и источник", 410)));
-        Page("Журнал", "Проверьте источники, пропуски и стадии. Анализ не меняет параметры помещений и семейств.",
+        Page("Журнал", "Здесь показана вся модель. На решение влияют замечания по ID элементов пары и их связей. Проверьте полноту загрузки отдельно. Выключенные источники в расчёт не входят.",
             new TextBox { IsReadOnly = true, Text = string.Join(Environment.NewLine, Data.ModelIssues.Concat(Data.Notes)), TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         BuildOutput();
         BuildNavigation();
