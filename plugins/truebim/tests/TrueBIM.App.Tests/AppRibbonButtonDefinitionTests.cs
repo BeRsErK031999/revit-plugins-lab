@@ -73,6 +73,14 @@ public sealed class AppRibbonButtonDefinitionTests
             "таблиц"
         },
         {
+            "TrueBIM_RevisionClouds",
+            TrueBimRibbon.BimDocumentationPanelName,
+            "Пометочные облака",
+            $"TrueBIM.App.Commands.{nameof(RevisionCloudsCommand)}",
+            TrueBimIcon.SheetNumbering,
+            "облака"
+        },
+        {
             "TrueBIM_ScheduleRegister",
             TrueBimRibbon.BimDocumentationPanelName,
             "Ведомость\nспецификаций",
