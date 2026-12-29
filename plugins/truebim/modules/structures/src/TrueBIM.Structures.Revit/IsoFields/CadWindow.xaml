@@ -1,0 +1,101 @@
+<Window x:Class="TrueBIM.Structures.Revit.IsoFields.CadWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="TrueBIM · КР · Изополя ЛИРА" Width="816" Height="728" MinWidth="780" MinHeight="480"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" FontFamily="Segoe UI Variable Text, Segoe UI"
+        FontSize="13" Background="#F5F7FA" Foreground="#182433" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display" PreviewKeyDown="KeyPressed">
+    <Window.Resources>
+        <ResourceDictionary Source="/TrueBIM.Structures.UI;component/Controls.xaml"/>
+    </Window.Resources>
+    <DockPanel Margin="18,12,18,16">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <Button DockPanel.Dock="Right" Style="{StaticResource Square}" Content="?" ToolTip="Открыть методичку (F1)" Click="Help"/>
+            <StackPanel>
+                <TextBlock FontWeight="SemiBold" FontSize="20" Text="Связь САПР"/>
+                <TextBlock Name="Host" Style="{StaticResource Caption}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+        </DockPanel>
+        <StackPanel DockPanel.Dock="Bottom">
+            <TextBlock Name="Status" MinHeight="40" Margin="3,8,2,6" Foreground="{StaticResource Primary}" TextWrapping="Wrap"/>
+            <DockPanel>
+                <Button Name="ApplyButton" DockPanel.Dock="Right" Content="Разместить в модели" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0" Click="Apply"/>
+                <Button DockPanel.Dock="Right" Content="Отмена" IsCancel="True" Click="Cancel"/>
+                <StackPanel Orientation="Horizontal">
+                    <Button Name="PreviewButton" Content="Предпросмотр" Click="Preview" ToolTip="Показать в модели и вернуться без записи"/>
+                    <Button Name="DisplayButton" Content="Только видимость" Margin="8,0,0,0" Click="Display" ToolTip="Изменить видимость и прозрачность на этом виде без загрузки файлов"/>
+                </StackPanel>
+            </DockPanel>
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="0,0,4,0">
+                <Border Style="{StaticResource Card}" Padding="14,12">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Папка с 6 DXF" Click="Folder" Margin="8,0,0,0"/>
+                            <Button DockPanel.Dock="Right" Content="Файл DXF/DWG" Click="Single" Margin="8,0,0,0"/>
+                            <TextBlock Text="Связи проекта" Style="{StaticResource Heading}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                            <ComboBox Name="Sets" SelectionChanged="Choose" AutomationProperties.Name="Связи проекта"/>
+                        </DockPanel>
+                        <TextBlock Name="PathLabel" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" Margin="0,7,0,10"/>
+                        <DockPanel>
+                            <TextBlock Text="Единицы" VerticalAlignment="Center"/>
+                            <ComboBox Name="Units" Width="125" Margin="8,0,16,0" AutomationProperties.Name="Единицы чертежа"/>
+                            <TextBlock Text="На виде" VerticalAlignment="Center"/>
+                            <ComboBox Name="Directions" Width="162" Margin="8,0,16,0" AutomationProperties.Name="Видимое направление"/>
+                            <TextBlock Text="Прозрачность" VerticalAlignment="Center"/>
+                            <TextBlock DockPanel.Dock="Right" Name="AlphaLabel" Text="0%" Width="38" TextAlignment="Right" VerticalAlignment="Center"/>
+                            <Slider Name="Alpha" ValueChanged="AlphaChanged" Minimum="0" Maximum="90" TickFrequency="5" IsSnapToTickEnabled="True" Margin="8,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Прозрачность"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,10,0,0">
+                            <Button Name="GripButton" Content="Подгонка ручками" Click="Grips" ToolTip="Сопоставить стены или плиты и подогнать цветные грани DXF"/>
+                            <Button Name="ClearButton" Content="Сбросить карту" Margin="8,0,12,0" Click="ClearGrips" ToolTip="Отменить подгонку только выбранного направления"/>
+                            <TextBlock Name="GripInfo" VerticalAlignment="Center" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+                        </DockPanel>
+                        <TextBlock Name="FilesLabel" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}" Padding="14,12" Margin="0,10,0,0">
+                    <StackPanel>
+                        <DockPanel>
+                            <TextBlock Text="Привязка" Style="{StaticResource Heading}" Margin="0,0,16,0" VerticalAlignment="Center"/>
+                            <RadioButton Name="Origin" Content="По координатам" GroupName="Mode" VerticalAlignment="Center" IsChecked="True"/>
+                            <RadioButton Name="ByPoints" Content="По двум точкам" GroupName="Mode" VerticalAlignment="Center" Margin="18,0"/>
+                            <CheckBox Name="Fit" Content="Масштаб по AB" ToolTip="Изменить все размеры пропорционально отношению горизонтальных проекций AB"/>
+                        </DockPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                            <TextBlock Text="Поворот, °" VerticalAlignment="Center"/>
+                            <TextBox Name="Turn" Width="95" Text="0" Margin="8,0,24,0" AutomationProperties.Name="Поворот в градусах"/>
+                            <TextBlock Text="Масштаб" VerticalAlignment="Center"/>
+                            <TextBox Name="Factor" Width="100" Text="1" Margin="8,0,24,0" AutomationProperties.Name="Масштаб"/>
+                            <TextBlock Text="Доп. сдвиг Z, мм" VerticalAlignment="Center"/>
+                            <TextBox Name="Dz" Width="105" Text="0" Margin="8,0,0,0" AutomationProperties.Name="Дополнительный сдвиг Z"/>
+                        </StackPanel>
+                        <Separator Margin="0,12,0,9" Background="{StaticResource Line}"/>
+                        <Grid Name="Pairs">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="26"/>
+                                <ColumnDefinition/>
+                                <ColumnDefinition Width="95"/>
+                                <ColumnDefinition/>
+                                <ColumnDefinition Width="82"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="25"/>
+                                <RowDefinition Height="40"/>
+                                <RowDefinition Height="40"/>
+                                <RowDefinition Height="40"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Column="1" Grid.ColumnSpan="2" FontWeight="SemiBold" Text="Чертёж   X, Y, Z в мм"/>
+                            <TextBlock Grid.Column="3" Grid.ColumnSpan="2" FontWeight="SemiBold" Text="Модель Revit   X, Y, Z в мм"/>
+                        </Grid>
+                        <DockPanel Margin="0,7,0,0">
+                            <CheckBox Name="Vertex" Content="К вершине" IsChecked="True" DockPanel.Dock="Right" ToolTip="На чертеже взять ближайшую вершину геометрии. В модели — вершину выбранной грани или ребра."/>
+                            <TextBlock Style="{StaticResource Caption}" Text="Разделитель координат — точка с запятой. Пара C служит для проверки." VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

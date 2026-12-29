@@ -4,6 +4,14 @@
     <LangVersion>12</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\..\src\TrueBIM.Structures.Revit\IsoFields\CadRegistration.cs" Link="CadRegistration.cs" />
+    <Compile Include="..\..\src\TrueBIM.Structures.Revit\IsoFields\CadSet.cs" Link="CadSet.cs" />
+    <Reference Include="WindowsBase" />
+    <Compile Include="..\..\src\TrueBIM.Structures.Revit\IsoFields\GripGeometry.cs" Link="GripGeometry.cs" />
+    <Compile Include="..\..\src\TrueBIM.Structures.Revit\IsoFields\GripContours.cs" Link="GripContours.cs" />
+    <Compile Include="..\..\src\TrueBIM.Structures.Revit\IsoFields\GripHost.cs" Link="GripHost.cs" />
+    <Compile Include="..\..\src\TrueBIM.Structures.Revit\IsoFields\GripDrawing.cs" Link="GripDrawing.cs" />
+    <Compile Include="..\..\src\TrueBIM.Structures.Revit\IsoFields\GripCopies.cs" Link="GripCopies.cs" />
     <Compile Include="..\..\src\TrueBIM.Structures.Revit\Area\AreaLayout.cs" Link="AreaLayout.cs" />
     <Compile Include="..\..\src\TrueBIM.Structures.Revit\OpeningReview\OpeningBendRule.cs" Link="OpeningBendRule.cs" />
     <Compile Include="..\..\src\TrueBIM.Structures.Revit\OpeningReview\IsExternalInit.cs" Link="IsExternalInit.cs" />

@@ -25,6 +25,7 @@
   </Target>
   <ItemGroup>
     <Compile Remove="OpeningReview\**\*.cs" Condition="'$(RevitYear)' == '2022'" />
+    <EmbeddedResource Include="..\..\output\pdf\CadLink.pdf" LogicalName="TrueBIM.CadGuide.pdf" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
     <Compile Condition="'$(IntegrationProbe)' == 'true'" Include="..\..\tests\Integration\SlabProbe.cs" Link="SlabProbe.cs" />

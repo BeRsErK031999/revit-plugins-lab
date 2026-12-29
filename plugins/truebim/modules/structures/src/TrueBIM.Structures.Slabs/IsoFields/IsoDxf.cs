@@ -12,6 +12,23 @@ namespace TrueBIM.Structures.Slabs.IsoFields
     // The host supplies the rigid registration between LIRA and Revit internal coordinates.
     public static class IsoDxf
     {
+        // Write adjusted geometry using the same tables, block owners and
+        // handles as the spatial LIRA export. Coordinates are in the source unit.
+        public static void WriteMosaic(TextWriter output, int units, IList<Tuple<int, PointMm[]>> faces)
+        {
+            if (faces.Count == 0) throw new InvalidDataException("Нет граней для записи.");
+            var points = faces.SelectMany(f => f.Item2).ToArray();
+            var level = new Level(points.Min(p => p.Z))
+            {
+                Left = points.Min(p => p.X), Right = points.Max(p => p.X),
+                Bottom = points.Min(p => p.Y), Top = points.Max(p => p.Y), Layer = "LIRA"
+            };
+            var writer = new Drawing(output, null);
+            writer.Begin(new[] { level }, faces.Count, CancellationToken.None, points.Max(p => p.Z), units);
+            foreach (var face in faces) writer.Face(level, 7, face.Item1, face.Item2);
+            writer.End();
+        }
+
         private static readonly string[] Components = { "TOP_X", "TOP_Y", "BOTTOM_X", "BOTTOM_Y" };
         private static readonly int[] Aci = { 151, 142, 123, 71, 41, 20, 240 };
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
@@ -269,6 +286,7 @@ namespace TrueBIM.Structures.Slabs.IsoFields
             {
                 Record("LAYER", table, "AcDbLayerTableRecord", name);
                 Pair(62, "7"); Pair(6, "Continuous"); Pair(370, "-3");
+                if (palette == null) Pair(390, "0");
             }
 
             private void Block(string id, string name)
@@ -279,14 +297,14 @@ namespace TrueBIM.Structures.Slabs.IsoFields
                 Pair(0, "ENDBLK"); Identity(id); Pair(100, "AcDbEntity"); Pair(8, "0"); Pair(100, "AcDbBlockEnd");
             }
 
-            internal void Begin(Level[] levels, int count, CancellationToken token,double? maxZ=null)
+            internal void Begin(Level[] levels, int count, CancellationToken token,double? maxZ=null, int units=4)
             {
                 double left = levels.Min(z => z.Left), right = levels.Max(z => z.Right + 62 * z.Size);
                 double bottom = levels.Min(z => Math.Min(z.Bottom, z.Top - 27 * z.Size)), top = levels.Max(z => z.Top);
                 Section("HEADER");
                 Pair(9, "$ACADVER"); Pair(1, "AC1018");
                 Pair(9, "$HANDSEED"); Pair(5, (count + 24 * levels.Length + 100).ToString("X", Inv));
-                Pair(9, "$INSUNITS"); Pair(70, "4");
+                Pair(9, "$INSUNITS"); Pair(70, units.ToString(Inv));
                 Pair(9, "$MEASUREMENT"); Pair(70, "1");
                 Pair(9, "$FILLMODE"); Pair(70, "1");
                 Pair(9, "$INSBASE"); Point(0, 0, 0, 0);
@@ -321,6 +339,14 @@ namespace TrueBIM.Structures.Slabs.IsoFields
                 Record("STYLE", table, "AcDbTextStyleTableRecord", "Standard");
                 Pair(40, "0"); Pair(41, "1"); Pair(50, "0"); Pair(71, "0"); Pair(42, "2.5");
                 Pair(3, "txt"); Pair(4, ""); Pair(0, "ENDTAB");
+                // The native CAD link reader requires the complete table set
+                // and an explicit plot style handle even on a geometry-only DXF.
+                if (palette == null)
+                {
+                    Table("VIEW", 0); Pair(0, "ENDTAB");
+                    Table("UCS", 0); Pair(0, "ENDTAB");
+                    Table("DIMSTYLE", 0); Pair(100, "AcDbDimStyleTable"); Pair(71, "0"); Pair(0, "ENDTAB");
+                }
                 table = Table("APPID", 1);
                 Record("APPID", table, "AcDbRegAppTableRecord", "ACAD");
                 Pair(0, "ENDTAB");
@@ -352,8 +378,13 @@ namespace TrueBIM.Structures.Slabs.IsoFields
 
             internal void Wall(Level z,int bin,PointMm[] p)
             {
+                Face(z, Aci[bin], palette.Palette[bin], p);
+            }
+
+            internal void Face(Level z, int aci, int rgb, PointMm[] p)
+            {
                 Pair(0,"3DFACE");Identity(model);Pair(100,"AcDbEntity");Pair(8,z.Layer);
-                Pair(62,Aci[bin].ToString(Inv));Pair(420,palette.Palette[bin].ToString(Inv));
+                Pair(62,aci.ToString(Inv));Pair(420,rgb.ToString(Inv));
                 Pair(100,"AcDbFace");
                 for(int i=0;i<4;i++)Point(i,p[i].X,p[i].Y,p[i].Z);
                 Pair(70,"0"); // keep boundaries visible in wireframe viewers
