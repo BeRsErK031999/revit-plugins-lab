@@ -26,6 +26,7 @@ namespace TrueBIM.Structures.Revit
     public static class App
     {
         internal static EditSession Active;
+        internal static readonly ReinforcementSessions<ReinforcementDrafts> Settings = new ReinforcementSessions<ReinforcementDrafts>();
         private static int clients;
         public static void Start(UIControlledApplication host)
         {
@@ -34,6 +35,7 @@ namespace TrueBIM.Structures.Revit
             if (clients == 0)
             {
                 host.ControlledApplication.DocumentClosing += OnClosing;
+                host.ControlledApplication.DocumentClosed += OnClosed;
                 Team.TeamSession.Start(host);
             }
             clients++;
@@ -41,16 +43,30 @@ namespace TrueBIM.Structures.Revit
 
         static void OnClosing(object sender,DocumentClosingEventArgs e)
         {
-            try { if(Active!=null && Active.Owns(e.Document)) Active.Stop(); }
+            try
+            {
+                Settings.Closing(e.DocumentId, e.Document.GetHashCode());
+                if(Active!=null && Active.Owns(e.Document)) Active.Stop();
+            }
             catch(Exception ex){ Log.Error("closing",ex); }
+        }
+        static void OnClosed(object sender, DocumentClosedEventArgs e)
+        {
+            Settings.Closed(e.DocumentId, e.Status == RevitAPIEventStatus.Succeeded);
         }
         public static void Stop(UIControlledApplication host)
         {
             if (clients == 0 || --clients > 0) return;
             try { Team.TeamSession.Stop(host); }
             catch(Exception e){Log.Error("team.stop",e);}
-            try { host.ControlledApplication.DocumentClosing-=OnClosing; if(Active!=null)Active.Stop(); }
+            try
+            {
+                host.ControlledApplication.DocumentClosing-=OnClosing;
+                host.ControlledApplication.DocumentClosed-=OnClosed;
+                if(Active!=null)Active.Stop();
+            }
             catch(Exception ex){Log.Error("shutdown",ex);}
+            finally { Settings.Clear(); }
         }
     }
 
@@ -145,7 +161,8 @@ namespace TrueBIM.Structures.Revit
                 string blocked=ui.Document.IsReadOnly?"Проект открыт только для чтения.":state.BlockReason;
                 Action<string> trace=s=>Log.Write(operation,s);
                 trace("read_ms="+sw.ElapsedMilliseconds+" host="+app.Application.VersionBuild);
-                var window=new SlabWindow(snapshot,types,covers,blocked,state.OwnedCount,trace,floor.Id.NumericValue());
+                var window=new SlabWindow(snapshot,types,covers,blocked,state.OwnedCount,trace,floor.Id.NumericValue(),
+                    App.Settings.For(ui.Document.GetHashCode()));
                 new WindowInteropHelper(window).Owner=app.MainWindowHandle;
                 var session=new EditSession(ui.Document,snapshot,covers,state,window,operation);
                 App.Active=session;

@@ -138,6 +138,7 @@ namespace TrueBIM.Structures.UI
 
         void UserEdited(string key)
         {
+            modelDefaults.Remove(key);
             linked.Remove(key);
             if(key=="EndCover")linkEnd.IsChecked=false;
             if(fields[key].IsKeyboardFocusWithin)FocusRow(key);

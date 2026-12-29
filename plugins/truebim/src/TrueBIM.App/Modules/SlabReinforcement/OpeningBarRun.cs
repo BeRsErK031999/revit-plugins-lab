@@ -5,7 +5,7 @@ using static TrueBIM.App.Modules.SlabReinforcement.SlabGeometry;
 namespace TrueBIM.App.Modules.SlabReinforcement;
 
 internal sealed record OpeningBarRun(XYZ Axis, XYZ Cross, OpeningRow Row, bool InsetStart = false,
-    bool InsetEnd = false);
+    bool InsetEnd = false, int Side = 1);
 
 internal sealed record SupportedOpeningRun(OpeningBarRun Run, double Lo, double Hi)
 {

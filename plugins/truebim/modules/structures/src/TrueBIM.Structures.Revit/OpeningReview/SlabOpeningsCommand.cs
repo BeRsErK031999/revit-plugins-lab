@@ -40,6 +40,7 @@ public sealed class SlabOpeningsCommand : IExternalCommand
         var context = new OpeningContext
         {
             Caption = $"Плита {floor.Id.NumericValue()} · {floor.Name} · {g.Thickness/Mm:0.#} мм",
+            GroupGap = gap,
             ConcreteB40 = Regex.IsMatch(floor.Name, @"(?i)(?:^|\W)[BВ]40(?:\W|$)"),
             Holes = plan.HoleCount, Groups = plan.Groups.Count, Piers = plan.Piers.Count,
             Notice = "Буквы — вдоль выбранного ребра. Цифры — поперёк."
@@ -71,6 +72,7 @@ public sealed class SlabOpeningsCommand : IExternalCommand
     }
 
     public Floor? SelectedFloor { get; set; }
+    public Dictionary<string, string>? OpeningInputs { get; set; }
 
     public Result Execute(ExternalCommandData command, ref string message, ElementSet elements)
     {
@@ -88,7 +90,9 @@ public sealed class SlabOpeningsCommand : IExternalCommand
             if (!floor.IsValidObject || !floor.Document.Equals(doc)) return Result.Cancelled;
             var uid = floor.UniqueId;
             var axis = SlabSelection.PickEdge(ui, floor, "Укажите прямое ребро или грань плиты вдоль буквенных осей").Direction;
-            var context = Read(floor, axis);
+            var draft = App.Settings.For(doc.GetHashCode());
+            if (OpeningInputs != null) draft.ShareOpeningInputs(OpeningInputs);
+            var context = ReadAtGap(floor, axis, draft.OpeningGap);
             Floor Current()
             {
                 if (app.ActiveUIDocument?.Document.Equals(doc) != true || doc.GetElement(uid) is not Floor current)
@@ -119,7 +123,7 @@ public sealed class SlabOpeningsCommand : IExternalCommand
                 }
             }
 
-            window = new OpeningWindow(context, Preview) { Regroup = gap => ReadAtGap(Current(), axis, gap) };
+            window = new OpeningWindow(context, Preview, draft) { Regroup = gap => ReadAtGap(Current(), axis, gap) };
             new WindowInteropHelper(window).Owner = app.MainWindowHandle;
             bool apply = window.ShowDialog() == true;
             fatal?.Throw();

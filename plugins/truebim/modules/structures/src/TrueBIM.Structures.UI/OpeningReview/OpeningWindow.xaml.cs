@@ -15,8 +15,9 @@ namespace TrueBIM.Structures.UI.OpeningReview
     public partial class OpeningWindow : Window
     {
         OpeningContext context;
+        readonly ReinforcementDrafts draft;
         public Func<double, OpeningContext> Regroup { get; set; }
-        double activeGap = 150;
+        double activeGap;
         readonly Func<OpeningInput, OpeningPreview> check;
         readonly List<TextBox> diameters = new List<TextBox>(), depths = new List<TextBox>();
         readonly List<TextBox> edits = new List<TextBox>();
@@ -33,9 +34,14 @@ namespace TrueBIM.Structures.UI.OpeningReview
         }
 
         public OpeningWindow(OpeningContext context, Func<OpeningInput, OpeningPreview> preview)
+            : this(context, preview, null) { }
+
+        public OpeningWindow(OpeningContext context, Func<OpeningInput, OpeningPreview> preview, ReinforcementDrafts draft)
         {
             if (context == null || preview == null) throw new ArgumentNullException(context == null ? "context" : "preview");
             this.context = context;
+            this.draft = draft;
+            activeGap = context.GroupGap;
             check = preview;
             InitializeComponent();
             SizeChanged += delegate
@@ -52,7 +58,9 @@ namespace TrueBIM.Structures.UI.OpeningReview
             Counts.Text = string.Format("Отверстий {0}   ·   Групп со стержнями {1}   ·   Перешейков {2}",
                 context.Holes, context.Groups, context.Piers);
             Note.Text = context.Notice;
+            GroupGap.Text = activeGap.ToString("R", ru);
             if (context.Holes < 2) GapRow.Visibility = Visibility.Collapsed;
+            else Remember(GroupGap, GroupGap.Name);
             if (context.Groups == 0) Distances.Visibility = LayerPanel.Visibility = Visibility.Collapsed;
             else SetupLayers();
             if (context.Groups == 0 && context.Piers == 0) Anchors.Visibility = Visibility.Collapsed;
@@ -61,14 +69,20 @@ namespace TrueBIM.Structures.UI.OpeningReview
             else
             {
                 FrameType.ItemsSource = context.FrameTypes.Select(f => new FrameChoice { Key = f.Key, Name = f.Value }).ToArray();
-                if (context.PreviousFrameKey != null) FrameType.SelectedValue = context.PreviousFrameKey;
+                FrameType.SelectedValue = PreferredFrame();
                 if (context.FrameTypes.Count == 0)
                 {
                     NoFrame.Visibility = Visibility.Visible;
                     FrameType.IsEnabled = Calculate.IsEnabled = false;
                 }
             }
-            FrameType.SelectionChanged += delegate { InvalidateResult(); };
+            FrameType.SelectionChanged += delegate
+            {
+                if (!busy && draft != null && FrameType.SelectedValue is string)
+                    draft.FrameKey = (string)FrameType.SelectedValue;
+                InvalidateResult();
+            };
+            foreach (var box in new[] { OffsetA, PitchB, Cover, Steel, Concrete, Extension }) Remember(box, box.Name);
             edits.AddRange(new[] { OffsetA, PitchB, Cover, Steel, Concrete, GroupGap, Extension });
             GroupGap.TextChanged += delegate { if (!busy && Regroup != null) Calculate.IsEnabled = true; };
             foreach (var box in edits) box.TextChanged += delegate { InvalidateResult(); };
@@ -91,6 +105,23 @@ namespace TrueBIM.Structures.UI.OpeningReview
             Write.Click += delegate { if (Accepted()) DialogResult = true; };
             Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e) { if (busy) e.Cancel = true; };
             InvalidateResult();
+        }
+
+        string PreferredFrame()
+        {
+            if (draft == null || draft.FrameKey == null) return context.PreviousFrameKey;
+            // A deleted type must not silently turn into another type.
+            return context.FrameTypes.ContainsKey(draft.FrameKey) ? draft.FrameKey : null;
+        }
+
+        void Remember(TextBox box, string key)
+        {
+            if (draft == null) return;
+            string value;
+            if (draft.Opening.TryGetValue(key, out value)) box.Text = value;
+            // Subscribe after initialization. An untouched model default
+            // (e.g. concrete B40) must not override a different floor.
+            box.TextChanged += delegate { draft.Opening[key] = box.Text; };
         }
 
         void VisibilityChanged(object sender, RoutedEventArgs e)
@@ -153,6 +184,7 @@ namespace TrueBIM.Structures.UI.OpeningReview
             var box = new TextBox { Text = value };
             AutomationProperties.SetName(box, label);
             RegisterName(id + i, box);
+            Remember(box, id + i);
             box.TextChanged += delegate { InvalidateResult(); };
             Cell(box, i, col);
             return box;
@@ -186,7 +218,10 @@ namespace TrueBIM.Structures.UI.OpeningReview
             Summary.Text = context.Groups == 0 && context.Piers == 0
                 ? "Новых деталей нет. Проверьте, остались ли элементы от предыдущего запуска."
                 : "Пока показана геометрия плиты. Проверьте параметры, чтобы увидеть раскладку.";
-            if (context.Piers > 0 && context.FrameTypes.Count == 0)
+            double gap;
+            if (context.Holes > 1 && !ReinforcementDrafts.TryGap(GroupGap.Text, out gap))
+                Message("Исправьте порог объединения. Пока показаны группы для " + activeGap.ToString("0.###", ru) + " мм.", "Danger");
+            else if (context.Piers > 0 && context.FrameTypes.Count == 0)
                 Message(NoFrame.Text, "Danger");
             else Message("Пробная запись в Revit с откатом. В совместной модели может потребоваться заимствование элементов.", "Muted");
         }
@@ -251,7 +286,7 @@ namespace TrueBIM.Structures.UI.OpeningReview
                     Anchors.Visibility = context.Groups + context.Piers > 0 ? Visibility.Visible : Visibility.Collapsed;
                     Piers.Visibility = context.Piers > 0 ? Visibility.Visible : Visibility.Collapsed;
                     FrameType.ItemsSource = context.FrameTypes.Select(f => new FrameChoice { Key = f.Key, Name = f.Value }).ToArray();
-                    FrameType.SelectedValue = key ?? context.PreviousFrameKey;
+                    FrameType.SelectedValue = key != null && context.FrameTypes.ContainsKey(key) ? key : PreferredFrame();
                     FrameType.IsEnabled = context.FrameTypes.Count > 0;
                     NoFrame.Visibility = FrameType.IsEnabled ? Visibility.Collapsed : Visibility.Visible;
                     Plan.SetBase(context.Paths);

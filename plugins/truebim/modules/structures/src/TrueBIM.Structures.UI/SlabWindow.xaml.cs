@@ -37,6 +37,10 @@ namespace TrueBIM.Structures.UI
 
         public SlabWindow(SlabSnapshot slab, IList<BarTypeSpec> types, double?[] cover,
                           string blockReason, int owned, Action<string> trace, long? hostId=null)
+            : this(slab,types,cover,blockReason,owned,trace,hostId,null) { }
+
+        public SlabWindow(SlabSnapshot slab, IList<BarTypeSpec> types, double?[] cover,
+                          string blockReason, int owned, Action<string> trace, long? hostId, ReinforcementDrafts draft)
         {
             this.slab=slab;
             modelCover=(double?[])cover.Clone();
@@ -70,6 +74,11 @@ namespace TrueBIM.Structures.UI
             Subtitle.ToolTip=Subtitle.Text;
             ApplyButton.Content=owned>0?"Обновить":"Разместить";
             BuildForm(cover);
+            if (draft != null)
+            {
+                RestoreInputs(draft);
+                RememberInputs(draft);
+            }
             MeshPage.Checked+=delegate { DisplayPage(); };
             HolePage.Checked+=delegate { DisplayPage(); };
             EdgePage.Checked+=delegate { DisplayPage(); };
@@ -357,6 +366,7 @@ namespace TrueBIM.Structures.UI
                     }
                 }
                 RestoreDimensions(map);
+                modelDefaults.ExceptWith(map.Keys);
             }
             finally { pause=false; Changed(true); }
             if(missing.Count>0) Message("Выберите заново отсутствующие или неоднозначные типы — "+string.Join(", ",missing.Distinct()),error);
