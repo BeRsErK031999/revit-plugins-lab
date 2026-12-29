@@ -50,6 +50,17 @@ public sealed partial class PlanLayout(double paper)
         dimensionLabels.Add(box);
         Reserve(box);
     }
+    internal void ReleaseNumber(PlanBox box)
+    {
+        occupied.Remove(box);
+        dimensionLabels.Remove(box);
+    }
+    internal void ReleaseStroke(PlanBox line)
+    {
+        ReleaseDimension(line);
+        mainLines.Remove(line);
+        witnesses.Remove(line);
+    }
     public static PlanBox ElevationFrame(double paper) => new(-6 * paper, 0, 6 * paper, 5 * paper);
     public void Obstacle(PlanBox box) => model.Add(box);
 
@@ -81,6 +92,50 @@ public sealed partial class PlanLayout(double paper)
         if (mainLine && corridor) corridors.Add(line);
         if (witness) witnesses.Add(line);
         Stroke(line);
+    }
+
+    private readonly List<PlanPoint> ticks = [];
+    internal void RememberTick(PlanPoint point) => ticks.Add(point);
+
+    // Revit extends the dimension line beyond the end references.
+    // Prefer a free end even if another valid axis is closer to the wall.
+    internal bool CrowdedEnd(PlanPoint point)
+    {
+        if (ticks.Any(t => Math.Abs(t.X - point.X) < 1.8 * paper &&
+                           Math.Abs(t.Y - point.Y) < 1.8 * paper)) return true;
+        var end = PlanBox.Around(point, 2.1 * paper, 2.1 * paper);
+        return dimensions.Any(end.Intersects) || leaders.Any(l => Crosses(l.From, l.To, end));
+    }
+
+    // A snapshot initially treats every existing stroke as an obstruction.
+    // Reopen only individual spans, so each intermediate tick keeps its gap.
+    internal void IdentifySpan(PlanBox line)
+    {
+        if (dimensions.Contains(line)) mainLines.Add(line);
+    }
+
+    // An inline label beyond a tick extends the printed line up to
+    // the label. This extension must not be crossed like a measured span.
+    internal void ReserveExtension(PlanPoint origin, PlanPoint text, bool horizontal, double length)
+    {
+        var offset = horizontal ? text.Y - origin.Y : text.X - origin.X;
+        var along = horizontal ? text.X - origin.X : text.Y - origin.Y;
+        if (Math.Abs(offset) > 0.01 * paper || Math.Abs(along) <= length / 2) return;
+        var end = Math.Sign(along) * length / 2;
+        var tick = horizontal ? origin.Shift(end, 0) : origin.Shift(0, end);
+        Dimension(PlanBox.Span(tick, text).Expand(0.18 * paper));
+    }
+
+    internal void ClipNumber(PlanBox reserved, PlanBox extents, bool horizontal)
+    {
+        var index = occupied.IndexOf(reserved);
+        if (index < 0) return;
+        var edge = extents.Expand(0.05 * paper);
+        var clipped = horizontal
+            ? reserved with { Left = Math.Max(edge.Left, reserved.Left), Right = Math.Min(edge.Right, reserved.Right) }
+            : reserved with { Bottom = Math.Max(edge.Bottom, reserved.Bottom), Top = Math.Min(edge.Top, reserved.Top) };
+        if (clipped.Left < clipped.Right && clipped.Bottom < clipped.Top)
+            occupied[index] = clipped;
     }
 
     public bool CanDraw(PlanBox line, bool through = false, bool mainLine = false) => Clear(line) &&
@@ -1086,6 +1141,49 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
         foreach (var label in Labels) layout.ReserveNumber(label.Bounds.Expand(0.35 * paper));
     }
 
+    internal void Release(PlanLayout layout)
+    {
+        foreach (var line in Lines) layout.ReleaseStroke(line);
+        foreach (var label in Labels) layout.ReleaseNumber(label.Bounds.Expand(0.35 * paper));
+    }
+
+    // Test both rows together. Keep the original reservation until the
+    // subtransaction applying both text positions has actually committed.
+    public static (DimensionLane Tie, DimensionLane Opening)? PairAtOpening(
+        PlanLayout layout, double paper, bool horizontal, IReadOnlyList<double> stations,
+        IReadOnlyList<double> widths, double height, double wall, int toward, DimensionLane original,
+        IReadOnlyList<double> tieStations, double host, double halfDepth)
+    {
+        var sign = Math.Sign(original.Axis - host);
+        if (sign == 0 || toward == 0 || original.Labels.Count != 2 || tieStations.Count != 3) return null;
+        var tieWidths = original.Labels.Select(l => l.Width).ToList();
+        original.Release(layout);
+        try
+        {
+            foreach (var distance in new[] { 2.0, 2.25, 2.5, 2.75, 3.0, 3.5, 4.0 })
+            {
+                var axis = wall + toward * distance * paper;
+                var opening = new DimensionLane(horizontal, axis, paper);
+                if (!opening.Fit(layout, stations, wall, widths, height, true, corner: true)) continue;
+                opening.Reserve(layout);
+                try
+                {
+                    for (int step = 0; step < 15; step++)
+                    {
+                        var cross = host + sign * (halfDepth + (1 + 0.25 * step) * paper);
+                        if (Math.Abs(cross - host) >= Math.Abs(original.Axis - host)) break;
+                        var tie = new DimensionLane(!horizontal, cross, paper);
+                        if (tie.Fit(layout, tieStations, host, tieWidths, original.Labels[0].Height, true, corner: true))
+                            return (tie, opening);
+                    }
+                }
+                finally { opening.Release(layout); }
+            }
+            return null;
+        }
+        finally { original.Reserve(layout); }
+    }
+
     // Keep an inline number between its ticks. Moving the chain at this
     // point would take away the neighbouring shelf's only route.
     public void ClearTieGrid(PlanLayout layout, IReadOnlyList<double> stations)
@@ -1204,7 +1302,8 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
 
     public bool Fit(PlanLayout layout, IReadOnlyList<double> stations, double wallAxis,
         IReadOnlyList<double> widths, double height, bool witnesses, bool through = false, bool corridor = false,
-        bool fixedSection = false, bool continues = false, bool recovery = false, double witnessInset = 0)
+        bool fixedSection = false, bool continues = false, bool recovery = false, double witnessInset = 0,
+        bool corner = false, bool acrossCorner = false)
     {
         AddLine(Point(stations[0], axis), Point(stations[stations.Count - 1], axis));
         if (witnesses && Math.Abs(axis - wallAxis) > 1e-8)
@@ -1284,6 +1383,7 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
             {
                 var text = new PlanDimensionText(Point(position, axis + offset), width, height, horizontal);
                 var box = text.Bounds.Expand(padding * paper);
+                if (corner && layout.OverGrid(box)) return false;
                 if (recovery && (layout.OverGrid(box) || layout.BlocksOpening(text.Bounds))) return false;
                 if (avoidGrid && (layout.OverGrid(text.Bounds.Expand(-0.2 * paper)) ||
                     through && layout.BlocksOpening(text.Bounds))) return false;
@@ -1303,6 +1403,15 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
             {
                 double slack = (to - from - width) / 2;
                 if (slack > 0.2 * paper && Place(centre, 0, avoidGrid)) return true;
+                // When a grid blocks the centre, try the half nearest the
+                // measured wall before approaching the crowded jamb.
+                if (acrossCorner && widths.Count == 2 && to - from > width &&
+                    stations[2 - i] - stations[1 - i] < widths[1 - i])
+                {
+                    var towardWall = i == 0 ? 1 : -1;
+                    for (double d = 0.5 * paper; d < slack - 0.8 * paper; d += 0.5 * paper)
+                        if (Place(centre + towardWall * d, 0, avoidGrid)) return true;
+                }
                 for (double shift = 0.5 * paper; shift < slack - 0.15 * paper; shift += 0.5 * paper)
                     if (Place(centre - shift, 0, avoidGrid) || Place(centre + shift, 0, avoidGrid)) return true;
                 if (slack > 2 * paper) return false;
@@ -1321,6 +1430,21 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
             if (layout.AboveShelves && fixedSection && !horizontal && widths.Count == 1 && to - from < paper &&
                 Enumerable.Range(0, 21).Any(k => Place(centre + (9 + k * 0.5) * paper, 6.5 * paper, true) ||
                     Place(centre + (9 + k * 0.5) * paper, 0, true))) continue;
+            // A single short return has no adjacent numbers on the same
+            // line. Keep it just over its own ticks when a centred shelf
+            // would be detached from the row on paper.
+            if (corner && widths.Count == 1 && to - from < width)
+            {
+                bool OverTicks()
+                {
+                    const double tickGap = 1.25;
+                    for (int k = 0; k <= 6; k++)
+                        if (Place(centre + k * 0.25 * paper, tickGap * paper, true) ||
+                            k != 0 && Place(centre - k * 0.25 * paper, tickGap * paper, true)) return true;
+                    return false;
+                }
+                if (OverTicks()) continue;
+            }
             // In long rows a wide span leaves room to move its text off a grid.
             if ((to - from - width) / 2 > 0.2 * paper && Place(centre, 0, witnessCount >= 8)) continue;
             // At a solid jamb the adjacent number is already reserved
@@ -1420,17 +1544,25 @@ public sealed class DimensionLane(bool horizontal, double axis, double paper)
             }
             // On a previously rejected row there can be space for a
             // single short label just outside the regular leader positions.
-            if (recovery && widths.Count <= 4 && to - from < width + paper)
+            if (corner && width <= 7.5 * paper && witnessCount > 0 ||
+                recovery && widths.Count <= 4 && to - from < width + paper)
             {
                 bool BesideTick()
                 {
-                    for (int step = 0; step < 10; step++)
+                    var increment = corner ? 0.25 : 0.5;
+                    var steps = corner ? 16 : fixedSection && witnessCount == 0 &&
+                        widths.Count == 1 && to - from <= paper + 1e-8 &&
+                        (layout.CrowdedEnd(Point(from, axis)) || layout.CrowdedEnd(Point(to, axis))) ? 12 : 10;
+                    for (int step = 0; step < steps; step++)
                     foreach (var direction in new[] { side, -side })
                     {
-                        var offset = direction * (height + (0.5 + step * 0.5) * paper);
-                        for (int k = 0; k <= 12; k++)
+                        var offset = direction * (height + (0.5 + step * increment) * paper);
+                        if (corner && to - from > width &&
+                            (Place(centre - (width / 2 + 1.3 * paper), offset, true) ||
+                             Place(centre + (width / 2 + 1.3 * paper), offset, true))) return true;
+                        for (int k = corner ? 1 : 0; k * increment <= 6; k++)
                         {
-                            var delta = k * paper / 2;
+                            var delta = k * paper * increment;
                             if (Place(centre - delta, offset, true) ||
                                 k > 0 && Place(centre + delta, offset, true)) return true;
                         }

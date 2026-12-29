@@ -11,6 +11,7 @@ internal sealed partial class PlanDimensions
     private readonly List<MissedRow> missed = [];
     private HashSet<string>? retryLabels;
     private bool recovering;
+    private bool coordinating;
 
     private List<int> Missing(MissedRow row)
     {
@@ -103,9 +104,9 @@ internal sealed partial class PlanDimensions
                 // thickness alone both actual faces of this wall suffice.
                 var run = runs.FirstOrDefault(w => w.Wall.Id == id && w.Horizontal != r.Horizontal);
                 if (run == null) continue;
-                var step = Math.Max(0.5 * plan.Paper, (run.Max - run.Min) / 120);
+                var step = Math.Max(0.25 * plan.Paper, (run.Max - run.Min) / 240);
                 var sections = r.Sections.Prepend(r.Axis)
-                    .Concat(Enumerable.Range(1, 119).Select(n => run.Min + n * step))
+                    .Concat(Enumerable.Range(1, 239).Select(n => run.Min + n * step))
                     .Where(x => x > run.Min + Tolerance && x < run.Max - Tolerance)
                     .Distinct().Where(x => OnFace(pair.Left, x) && OnFace(pair.Right, x)).ToList();
                 if (sections.Count != 0)
@@ -127,6 +128,30 @@ internal sealed partial class PlanDimensions
             var b = r.Points[i];
             if (a.Reference.ElementId == b.Reference.ElementId) continue;
             WriteDimension([a, b], r.Horizontal, r.Axis, r.Label, r.Wall, sections: r.Sections, fixedSection: true);
+        }
+        CoordinateRows(rows);
+    }
+
+    // Only after the usual placements, test the remaining clear spans
+    // against the committed segment ends and the real outer label limits.
+    private void CoordinateRows(List<MissedRow> rows)
+    {
+        coordinating = true;
+        foreach (var dim in plan.Dimensions)
+            if (dim is not SpotDimension)
+                PlanDimensionLayout.ReserveExisting(plan, dim, refine: true);
+
+        foreach (var r in rows)
+        {
+            var missing = Missing(r);
+            if (missing.Count != 1) continue;
+            var i = missing[0];
+            var a = r.Points[i - 1];
+            var b = r.Points[i];
+            if (r.Wall == r.Axis && (a.Reference.ElementId == b.Reference.ElementId ||
+                r.Sections is not { Count: > 0 })) continue;
+            WriteDimension([a, b], r.Horizontal, r.Axis, r.Label, r.Wall, r.KeepSide, r.Sections,
+                fixedSection: r.Wall == r.Axis);
         }
     }
 

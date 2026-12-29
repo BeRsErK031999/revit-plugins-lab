@@ -102,9 +102,10 @@ internal static class PlanDimensionLayout
         Math.Max(1.6, (label.Text.Length == 0 ? 4 : label.Text.Length) * 0.66 + 0.18) * size;
 
     public static void ReserveExisting(PlanContext plan, Dimension dim, PlanLayout? destination = null,
-        PlanLayout? routes = null, bool release = false)
+        PlanLayout? routes = null, bool release = false, bool refine = false)
     {
         var target = destination ?? plan.Layout;
+        var extents = refine ? plan.Bounds(dim) : null;
         void Text(PlanBox box)
         {
             if (release) target.Release(box);
@@ -126,6 +127,21 @@ internal static class PlanDimensionLayout
                     var size = TextSize(plan, dim);
                     foreach (var label in Read(dim))
                     {
+                        var span = PlanBox.Span(plan.Project(label.Origin - along * (label.Length / 2)),
+                            plan.Project(label.Origin + along * (label.Length / 2))).Expand(0.18 * plan.Paper);
+                        if (refine)
+                        {
+                            target.IdentifySpan(span);
+                            target.ReserveExtension(plan.Project(label.Origin), plan.Project(label.Position),
+                                horizontal, label.Length);
+                            if (extents is { } actual)
+                            {
+                                var reserve = new PlanDimensionText(plan.Project(label.Position), Width(label, size),
+                                    size + 1.65 * plan.Paper, horizontal).Bounds.Expand(0.35 * plan.Paper);
+                                target.ClipNumber(reserve, actual, horizontal);
+                            }
+                            continue;
+                        }
                         if (destination != null)
                         {
                             // A pipe row can run beside an existing shelf. Reserve the actual
@@ -143,8 +159,7 @@ internal static class PlanDimensionLayout
                                 routes?.Leader(centre, elbow);
                                 routes?.Leader(elbow, plan.Project(label.Position - along * (sign * width * 0.43)));
                             }
-                            target.Stroke(PlanBox.Span(plan.Project(label.Origin - along * (label.Length / 2)),
-                                plan.Project(label.Origin + along * (label.Length / 2))).Expand(0.18 * plan.Paper));
+                            target.Stroke(span);
                             continue;
                         }
                         var bounds = new PlanDimensionText(plan.Project(label.Position), Width(label, size),
@@ -154,8 +169,7 @@ internal static class PlanDimensionLayout
                             horizontal ? plan.View.UpDirection : plan.View.RightDirection)) > 0.01 * plan.Paper)
                             LineBox(PlanBox.Span(plan.Project(label.Origin), plan.Project(label.Position))
                                 .Expand(0.18 * plan.Paper));
-                        LineBox(PlanBox.Span(plan.Project(label.Origin - along * (label.Length / 2)),
-                            plan.Project(label.Origin + along * (label.Length / 2))).Expand(0.18 * plan.Paper));
+                        LineBox(span);
                     }
                     return;
                 }
@@ -166,7 +180,7 @@ internal static class PlanDimensionLayout
         {
             // Locked, radial or equality dimensions may have no adjustable text point.
         }
-        if (plan.Bounds(dim) is { } box) Text(box);
+        if (!refine && plan.Bounds(dim) is { } box) Text(box);
     }
 
     internal static void ReserveWitnesses(PlanContext plan)
@@ -182,6 +196,8 @@ internal static class PlanDimensionLayout
                 if (length is not double width) return;
                 var origin = plan.Project(point);
                 var centre = horizontal ? origin.X : origin.Y;
+                plan.Layout.RememberTick(horizontal ? origin.Shift(-width / 2, 0) : origin.Shift(0, -width / 2));
+                plan.Layout.RememberTick(horizontal ? origin.Shift(width / 2, 0) : origin.Shift(0, width / 2));
                 plan.Layout.ReserveWitness(horizontal, centre - width / 2, extents);
                 plan.Layout.ReserveWitness(horizontal, centre + width / 2, extents);
             }
@@ -202,7 +218,9 @@ internal static class PlanDimensionLayout
     public static DimensionLane Arrange(PlanContext plan, Dimension dim, IReadOnlyList<double> stations,
         bool horizontal, double axis, double? wallAxis, bool keepSide, IReadOnlyList<double>? sections,
         bool corridor, bool fixedSection = false, bool clearPiers = false, double? jointGrid = null,
-        Dimension? previousJoint = null, bool recovery = false, Action<LaneObstacle>? rejected = null, double witnessInset = 0)
+        Dimension? previousJoint = null, bool recovery = false, Action<LaneObstacle>? rejected = null, double witnessInset = 0,
+        bool coordinate = false, Func<IReadOnlyList<double>, double, DimensionLane?>? atCorner = null,
+        bool besideCorner = false, bool acrossCorner = false)
     {
         double paper = plan.Paper;
         var size = TextSize(plan, dim);
@@ -268,6 +286,9 @@ internal static class PlanDimensionLayout
             var extra = Enumerable.Range(start, count).SelectMany(i =>
                 new[] { wall - i * 0.25 * paper, wall + i * 0.25 * paper });
             candidates = candidates.Concat(extra).Distinct();
+            if (coordinate && widths.Count == 1 && wall != axis)
+                candidates = candidates.Concat(Enumerable.Range(30, 131)
+                    .SelectMany(i => new[] { wall - i * 0.1 * paper, wall + i * 0.1 * paper })).Distinct();
         }
         var obstacle = LaneObstacle.Opening;
         foreach (var position in candidates)
@@ -286,8 +307,9 @@ internal static class PlanDimensionLayout
             // ISZH uses a fixed row without a wall. Keep its through route
             // without applying the wall section rules for AR labels.
             if (!lane.Fit(plan.Layout, stations, origin, widths, size + 1.65 * paper, wallAxis.HasValue,
-                through: wallAxis == axis || fixedSection, corridor: corridor,
-                fixedSection: fixedSection && wallAxis.HasValue, recovery: recovery, witnessInset: witnessInset))
+                through: wallAxis == axis || fixedSection || coordinate && widths.Count == 1, corridor: corridor,
+                fixedSection: fixedSection && wallAxis.HasValue, recovery: recovery, witnessInset: witnessInset,
+                corner: besideCorner, acrossCorner: acrossCorner))
             {
                 if (lane.Obstacle > obstacle) obstacle = lane.Obstacle;
                 continue;
@@ -337,11 +359,17 @@ internal static class PlanDimensionLayout
                 if (Math.Abs((horizontal ? text.Y : text.X) - position) > 0.01 * paper) score += 12;
                 else if (Math.Abs(Along(text) - Along(plan.Project(labels[i].Origin))) > 0.01 * paper) score += 1;
             }
+            if (recovery && widths.Count == 1)
+            {
+                foreach (var station in stations)
+                    if (plan.Layout.CrowdedEnd(lane.Point(station, position))) score += 30;
+            }
             if (score >= cost) continue;
             cost = score;
             best = lane;
             if (cost < 1 || exterior && !gridRow && cost < 1000) break;
         }
+        best ??= atCorner?.Invoke(widths, size + 1.65 * paper);
         if (best == null)
         {
             rejected?.Invoke(obstacle);
@@ -360,14 +388,23 @@ internal static class PlanDimensionLayout
             best.ClearTieGrid(plan.Layout, stations);
         if (clearance != null && previousJoint == null)
             clearance.ClearNumbers(plan.Layout, best, stations, horizontal, exterior, corridor);
+        Position(plan, dim, stations, horizontal, axis, best);
+        if (exterior && !gridRow) clearance!.ReserveFacade(horizontal, best.Axis, stations);
+        return best;
+    }
+
+    internal static void Position(PlanContext plan, Dimension dim, IReadOnlyList<double> stations,
+        bool horizontal, double axis, DimensionLane best)
+    {
+        double Along(PlanPoint p) => horizontal ? p.X : p.Y;
         var normal = horizontal ? plan.View.UpDirection : plan.View.RightDirection;
         var shift = normal * (best.Axis - axis);
         if (shift.GetLength() > 1e-7)
         {
             ElementTransformUtils.MoveElement(plan.Document, dim.Id, shift);
             plan.Document.Regenerate();
-            labels = Read(dim).OrderBy(l => Along(plan.Project(l.Origin))).ToList();
         }
+        var labels = Read(dim).OrderBy(l => Along(plan.Project(l.Origin))).ToList();
         bool changed = false;
         for (int i = 0; i < labels.Count; i++)
         {
@@ -383,13 +420,11 @@ internal static class PlanDimensionLayout
             var p = plan.Project(actual[i].Position);
             var expected = best.Labels[i].Anchor;
             var origin = plan.Project(actual[i].Origin);
-            if (Math.Abs(p.X - expected.X) + Math.Abs(p.Y - expected.Y) > 0.1 * paper ||
-                Math.Abs((horizontal ? origin.Y : origin.X) - best.Axis) > 0.1 * paper ||
+            if (Math.Abs(p.X - expected.X) + Math.Abs(p.Y - expected.Y) > 0.1 * plan.Paper ||
+                Math.Abs((horizontal ? origin.Y : origin.X) - best.Axis) > 0.1 * plan.Paper ||
                 !PlanLayout.Matches(actual[i].Length, stations[i + 1] - stations[i]))
                 throw new InvalidOperationException("Revit изменил положение или длину при разноске чисел.");
         }
-        if (exterior && !gridRow) clearance!.ReserveFacade(horizontal, best.Axis, stations);
-        return best;
     }
 
     private static IEnumerable<double> Positions(double axis, double? wallAxis, double paper)

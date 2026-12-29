@@ -249,7 +249,8 @@ internal sealed partial class PlanDimensions
                     datum = RecessDatum(run, neighbour, opening, start, datum,
                         left ? pair.Left.Station : pair.Right.Station, run.Axis + side * near);
                     if (Create([datum, pair.Left.Station, pair.Right.Station], run.Horizontal, run.Axis + side * near,
-                        $"Отверстие и примыкание · стены {id}, {neighbour.Wall.Id}", run.Axis, keepSide: true))
+                        $"Отверстие и примыкание · стены {id}, {neighbour.Wall.Id}", run.Axis, keepSide: true,
+                        corner: (run, neighbour)))
                         measuredWalls.Add(neighbour.Wall.Id);
                 }
             }
@@ -355,7 +356,8 @@ internal sealed partial class PlanDimensions
                     $"Проём · стена {id}", run.Axis, keepSide: true)) continue;
                 plan.Issues.RemoveRange(before, plan.Issues.Count - before);
             }
-            if (!Create(stations, run.Horizontal, run.Axis + (ties?.Key ?? sign) * offset, $"Проём · стена {id}", run.Axis, keepSide: ties != null) &&
+            if (!Create(stations, run.Horizontal, run.Axis + (ties?.Key ?? sign) * offset, $"Проём · стена {id}", run.Axis,
+                keepSide: ties != null, jamb: run) &&
                 stations.Count > 2)
                 Create([l.Station, r.Station], run.Horizontal, run.Axis + sign * offset, $"Ширина проёма · стена {id}", run.Axis);
 
