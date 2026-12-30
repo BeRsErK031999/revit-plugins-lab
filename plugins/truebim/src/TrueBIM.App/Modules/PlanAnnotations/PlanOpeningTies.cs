@@ -9,6 +9,7 @@ internal sealed partial class PlanDimensions
     // Only rows created by this invocation can lend space to another
     // opening. Previously placed dimensions remain fixed, even on repeat.
     private readonly List<Drawn> openingRows = [];
+    private readonly List<Drawn> fittedTies = [];
     private sealed record Refit(Drawn Row, double Axis, params PlanPoint[] Labels);
     private sealed record Slot(double Axis, double Number, params Refit[] Moves)
     {
@@ -52,6 +53,7 @@ internal sealed partial class PlanDimensions
                 if (proposed == null) continue;
                 foreach (var m in slot.Moves) updates.Add(m.Row.Dim.Id, Key(m.Row.Stations.Select(s => s.Reference)));
                 updates.Add(proposed.Value.Dim.Id, key);
+                fittedTies.Add(new(proposed.Value.Dim, [a, b], row.Horizontal, slot.Axis, true));
                 scene = proposed.Value.Scene;
                 final.measuredSpans.Add(row.Horizontal, key, a.Value, b.Value);
                 final.existing.Add(key);

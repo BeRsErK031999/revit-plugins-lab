@@ -482,8 +482,12 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         bool Covered(PlanCrossMeasurements spans) =>
             ordered.Zip(ordered.Skip(1), (a, b) => spans.Contains(horizontal,
                 Key([a.Reference, b.Reference]), a.Value, b.Value)).All(found => found);
+        // A return can also be extended at its far end. Its original
+        // three-face key then disappears. Keep the corner measured only
+        // when both the wall width and the tie to this reveal survive.
         if (wallAxis.HasValue && !corridor && ordered.Count is 2 or 3 &&
-            (Covered(joinedPiers) || wallAxis != axis && Covered(joinedOpenings)))
+            (Covered(joinedPiers) || wallAxis != axis && Covered(joinedOpenings) ||
+                corner != null && ordered.Count == 3 && !existing.Contains(key) && Covered(measuredSpans)))
         {
             plan.Existing++;
             return true;

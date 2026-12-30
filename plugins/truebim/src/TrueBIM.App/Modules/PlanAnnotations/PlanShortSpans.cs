@@ -57,8 +57,8 @@ internal sealed partial class PlanDimensions
                 if (result == null || tx.Commit() != TransactionStatus.Committed ||
                     !Verified(result.Dim, row.Horizontal, result.Points)) continue;
                 if (group.Assimilate() != TransactionStatus.Committed) continue;
-                if (width && result.Dim.Curve is Line axis)
-                    fittedWidths.Add(new(result.Dim, result.Points, row.Horizontal,
+                if (result.Dim.Curve is Line axis)
+                    (width ? fittedWidths : fittedTies).Add(new(result.Dim, result.Points, row.Horizontal,
                         Across(plan.Project(axis.Origin), row.Horizontal), true));
                 scene = result.Scene;
                 if (joined != null) fresh.RemoveAll(r => !r.Dim.IsValidObject);

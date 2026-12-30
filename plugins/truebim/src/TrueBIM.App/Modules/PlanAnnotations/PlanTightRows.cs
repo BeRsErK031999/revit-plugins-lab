@@ -71,6 +71,7 @@ internal sealed partial class PlanDimensions
                 .Select(r => r.Label).ToHashSet();
             if (exposed.Count > 0) final = Retry(exposed, includeFirstPass: false);
         }
+        FitPairedOpenings(pending, final);
 #endif
         Report(pending, final);
     }

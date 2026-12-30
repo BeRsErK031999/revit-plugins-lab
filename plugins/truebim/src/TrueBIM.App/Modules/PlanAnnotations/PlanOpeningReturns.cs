@@ -47,10 +47,10 @@ internal sealed partial class PlanDimensions
     // Only the opening symbols created in this run may lend their shelves.
     // Keep the leader on its own host and preserve all three elevations.
     private Shelf? OpeningShelf(PlanPoint near, double dx, double dy, double length,
-        double? tipX = null, double? tipY = null, bool vertical = false)
+        double? tipX = null, double? tipY = null, bool vertical = false, double radius = 1)
     {
         var p = plan.Paper;
-        var area = PlanBox.Around(near, p, p);
+        var area = PlanBox.Around(near, radius * p, radius * p);
         var matches = plan.NewOpeningShelves.Where(t => t.Value.Intersects(area)).Take(2).ToList();
         if (matches.Count != 1 || Doc.GetElement(matches[0].Key) is not IndependentTag
             { Pinned: false, HasLeader: true, LeaderEndCondition: LeaderEndCondition.Free } tag ||
@@ -194,7 +194,17 @@ internal sealed partial class PlanDimensions
     private bool TryReturns(PlanDimensions final, List<ReturnChain> chains, List<Refit> moves,
         List<Shelf> marks, params Drawn[] replaced)
     {
-        if (marks.Select(m => m.Tag.Id).Distinct().Count() != marks.Count) return false;
+        if (marks.Select(m => m.Tag.Id).Distinct().Count() != marks.Count ||
+            moves.Select(m => m.Row).Concat(replaced).Select(r => r.Dim.Id).Distinct().Count() != moves.Count + replaced.Length)
+            return false;
+        // An extended chain may redistribute sections across parallel
+        // rows. Every previously measured pair must survive on its axis.
+        var retained = chains.SelectMany(c => c.Points.Zip(c.Points.Skip(1),
+            (a, b) => (c.Horizontal, Key([a.Reference, b.Reference])))).ToHashSet();
+        foreach (var old in replaced)
+            for (int i = 1; i < old.Stations.Count; i++)
+                if (!retained.Contains((old.Horizontal,
+                    Key([old.Stations[i - 1].Reference, old.Stations[i].Reference])))) return false;
         using var group = new TransactionGroup(Doc, "Привязки у торцов проёмов");
         if (group.Start() != TransactionStatus.Started) return false;
         using var tx = new Transaction(Doc, "Согласование размерных рядов и полок");
@@ -249,7 +259,8 @@ internal sealed partial class PlanDimensions
                     var value = Along(e.Labels[i], e.Row.Horizontal);
                     var tick = Math.Max(stations[i].Value, Math.Min(value, stations[i + 1].Value));
                     if (Math.Abs(tick - value) > Tolerance &&
-                        !scene[e.Row.Dim.Id].ReachesNumber(e.Row.Horizontal, e.Axis, tick, value)) return false;
+                        !scene[e.Row.Dim.Id].ReachesNumber(e.Row.Horizontal, e.Axis, tick, value) &&
+                        !scene[e.Row.Dim.Id].HasShelf(e.Labels[i], e.Row.Horizontal)) return false;
                 }
             }
             if (tx.Commit() != TransactionStatus.Committed || marks.Any(m => !m.InPlace()) ||

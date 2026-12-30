@@ -143,6 +143,39 @@ public sealed class PlanRowInkTests
         Assert.False(ink.HasShelf(head, !horizontal));
     }
 
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(100, false)]
+    public void LowerTieMustClearTheUpperTick(double lift, bool fits)
+    {
+        const double paper = 120;
+        var lower = new Ink(paper);
+        lower.Line(new(0, 0), new(2490, 0));
+        lower.Label(new(2010, lift), 782, 300, true);
+        var upper = new Ink(paper);
+        upper.Line(new(2445, 570), new(2355, 480));
+        upper.Line(new(2445, 570), new(2445, 160));
+
+        Assert.True(lower.ClearNumbers());
+        Assert.Equal(fits, lower.ClearOf(upper, 0.06));
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(-40, true)]
+    public void StackedTiesKeepTheTopNumberBetweenWallAndBaseline(double lift, bool fits)
+    {
+        const double paper = 120;
+        var row = new Ink(paper);
+        row.Line(new(0, 0), new(960, 0));
+        row.Label(new(460, lift), 568, 300, true);
+        var outline = new Ink(paper);
+        outline.Line(new(0, 410), new(960, 410), false);
+
+        Assert.True(row.ClearNumbers());
+        Assert.Equal(fits, row.ClearOf(outline, 0.06));
+    }
+
     [Fact]
     public void SlopingLeaderBlocksTheTickOnlyWhereInkTouches()
     {
