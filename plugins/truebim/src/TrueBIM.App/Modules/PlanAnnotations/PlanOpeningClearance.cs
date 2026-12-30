@@ -8,7 +8,7 @@ public sealed partial class PlanLayout
         // their bounding boxes again would close diagonal gaps at ticks.
         private readonly List<(PlanPoint A, PlanPoint B, double Extra)> ink = [];
 
-        private static bool Close(PlanPoint a, PlanPoint b, PlanPoint c, PlanPoint d, double gap)
+        internal static bool Close(PlanPoint a, PlanPoint b, PlanPoint c, PlanPoint d, double gap)
         {
             if (!PlanBox.Span(a, b).Expand(gap).Intersects(PlanBox.Span(c, d))) return false;
             bool Near(PlanPoint p, PlanPoint start, PlanPoint end)

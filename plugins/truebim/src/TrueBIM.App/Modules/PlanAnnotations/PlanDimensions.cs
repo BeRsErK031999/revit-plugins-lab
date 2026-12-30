@@ -16,6 +16,9 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
     private const double Tolerance = 0.5 / 304.8;
     private readonly HashSet<string> existing = new();
     private readonly PlanCrossMeasurements measuredSpans = new();
+    private readonly PlanCrossMeasurements joinedOpenings = new();
+    private readonly PlanCrossMeasurements joinedPiers = new();
+    private readonly HashSet<string> pierDepths = new();
     private readonly List<WallFace> faces = [];
     private readonly List<Run> runs = [];
     private readonly HashSet<ElementId> perimeterWalls = [];
@@ -136,11 +139,28 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             bool horizontal = Math.Abs(line.Direction.DotProduct(View.RightDirection)) > 0.999999;
             if (!horizontal && Math.Abs(line.Direction.DotProduct(View.UpDirection)) < 0.999999) return;
             if (line.Direction.DotProduct(horizontal ? View.RightDirection : View.UpDirection) < 0) refs.Reverse();
+            // Read the return from either end. The door can be on the left.
+            bool Joined(int start, int step) =>
+                refs[start].ElementId == refs[start + step * 3].ElementId &&
+                refs[start].ElementId == refs[start + step * 4].ElementId &&
+                refs[start + step].ElementId == refs[start + step * 2].ElementId &&
+                refs[start].ElementId != refs[start + step].ElementId;
+            bool joined = refs.Count == 5 && (Joined(0, 1) || Joined(4, -1));
+            bool piers = refs.Count >= 6 && PlanCrossMeasurements.IsPierChain(refs.Select(r => r.ElementId).ToArray());
+            // The outside depth and the wall width must belong to the
+            // same chain. Record each original three-face row as a unit.
+            if (piers && dimension.NumberOfSegments == refs.Count - 1)
+                for (int i = 0; i + 2 < refs.Count; i++)
+                    pierDepths.Add(Key([refs[i], refs[i + 1], refs[i + 2]]));
             void Read(int i, XYZ origin, double? value)
             {
                 if (value is not double width || width <= Tolerance) return;
                 var middle = Along(plan.Project(origin), horizontal);
                 measuredSpans.Add(horizontal, Key([refs[i], refs[i + 1]]), middle - width / 2, middle + width / 2);
+                if (piers)
+                    joinedPiers.Add(horizontal, Key([refs[i], refs[i + 1]]), middle - width / 2, middle + width / 2);
+                if (joined)
+                    joinedOpenings.Add(horizontal, Key([refs[i], refs[i + 1]]), middle - width / 2, middle + width / 2);
             }
             if (refs.Count == 2 && dimension.NumberOfSegments == 0) Read(0, dimension.Origin, dimension.Value);
             else if (dimension.NumberOfSegments == refs.Count - 1)
@@ -426,7 +446,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
 
     private bool Create(IEnumerable<Station> input, bool horizontal, double axis, string label, double? wallAxis = null,
         bool keepSide = false, IReadOnlyList<double>? sections = null, bool corridor = false,
-        bool fixedSection = false, bool clearPiers = false)
+        bool fixedSection = false, bool clearPiers = false, (Run Host, Run Jamb)? corner = null, Run? jamb = null)
     {
         var ordered = PlanLayout.DistinctStations(input, s => s.Value);
         if (ordered.Count < 2) return false;
@@ -447,15 +467,31 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         return Write(ordered);
 
         bool Write(List<Station> points) => WriteDimension(points, horizontal, axis, label, wallAxis,
-            keepSide, sections, corridor, fixedSection, clearPiers);
+            keepSide, sections, corridor, fixedSection, clearPiers, corner: corner, jamb: jamb);
     }
 
     private bool WriteDimension(List<Station> ordered, bool horizontal, double axis, string label,
         double? wallAxis = null, bool keepSide = false, IReadOnlyList<double>? sections = null,
         bool corridor = false, bool fixedSection = false, bool clearPiers = false,
-        double? jointGrid = null, Dimension? replace = null, bool joinedTie = false, bool diameter = false)
+        double? jointGrid = null, Dimension? replace = null, bool joinedTie = false, bool diameter = false,
+        (Run Host, Run Jamb)? corner = null, Run? jamb = null)
     {
         var key = Key(ordered.Select(s => s.Reference));
+        // A previous run may have joined a door width to its return, or
+        // a stand-alone tie to a chain of piers. Require every face pair.
+        bool Covered(PlanCrossMeasurements spans) =>
+            ordered.Zip(ordered.Skip(1), (a, b) => spans.Contains(horizontal,
+                Key([a.Reference, b.Reference]), a.Value, b.Value)).All(found => found);
+        // A return can also be extended at its far end. Its original
+        // three-face key then disappears. Keep the corner measured only
+        // when both the wall width and the tie to this reveal survive.
+        if (wallAxis.HasValue && !corridor && ordered.Count is 2 or 3 &&
+            (Covered(joinedPiers) || wallAxis != axis && Covered(joinedOpenings) ||
+                corner != null && ordered.Count == 3 && !existing.Contains(key) && Covered(measuredSpans)))
+        {
+            plan.Existing++;
+            return true;
+        }
         // A failed tie can fall back to a single pier width on a later
         // pass. The same two wall faces may already end a longer chain.
         // Keep separate ties to other datums, and leave picked rows alone.
@@ -488,6 +524,9 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         if (retryLabels != null && (replace != null || jointGrid != null || !retryLabels.Contains(label)))
             return false;
         DimensionLane? lane = null;
+        Dimension? placed = null;
+        (ReturnRow Row, DimensionLane Tie, DimensionLane Opening)? paired = null;
+        LaneObstacle? obstacle = null;
         string? preciseValue = null;
         double? witnessGap = null;
         ElementId? replacement = null;
@@ -535,8 +574,44 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             if (ordered.Count == 2 && ordered.Any(s => Doc.GetElement(s.Reference.ElementId) is FamilyInstance) &&
                 Math.Abs(Along(plan.Project(dim.Origin), horizontal) - (ordered[0].Value + ordered[1].Value) / 2) > Tolerance)
                 throw new InvalidOperationException("Опорная плоскость не совпала с гранью отверстия.");
-            lane = PlanDimensionLayout.Arrange(plan, dim, ordered.Select(s => s.Value).ToList(), horizontal, axis,
-                wallAxis, keepSide, sections, corridor, fixedSection, clearPiers, jointGrid, replace);
+            // For a dimension along one wall, even a reference on its
+            // far side starts no closer to the axis than gap minus depth.
+            // Leave offset and mixed-wall references on the normal rule.
+            double inset = 0;
+            if (recovering && wallAxis is { } wall && axis != wall &&
+                ordered.All(s => s.Reference.ElementId == ordered[0].Reference.ElementId) &&
+                runs.FirstOrDefault(r => r.Wall.Id == ordered[0].Reference.ElementId &&
+                    r.Horizontal == horizontal && Math.Abs(r.Axis - wall) < Tolerance) is { } run &&
+                plan.Bounds(run.Wall) is { } box &&
+                dim.DimensionType.get_Parameter(BuiltInParameter.DIM_WITNS_LINE_CNTRL)?.AsInteger() == 0 &&
+                dim.DimensionType.get_Parameter(BuiltInParameter.WITNS_LINE_GAP_TO_ELT)?.AsDouble() is { } gapToWall)
+            {
+                double depth = horizontal ? Math.Max(box.Top - wall, wall - box.Bottom)
+                    : Math.Max(box.Right - wall, wall - box.Left);
+                inset = gapToWall * View.Scale - depth;
+            }
+            var positions = ordered.Select(s => s.Value).ToArray();
+            DimensionLane? AtCorner(IReadOnlyList<double> widths, double height)
+            {
+                if (jamb == null) return null;
+                paired = TryCorner(jamb, positions, widths, height, keepSide, axis);
+                return paired?.Opening;
+            }
+            placed = dim;
+            lane = PlanDimensionLayout.Arrange(plan, dim, positions, horizontal, axis,
+                wallAxis, keepSide, sections, corridor, fixedSection, clearPiers, jointGrid, replace,
+                recovering, reason => obstacle = reason, inset, coordinating, AtCorner,
+                ordered.Count == 2 && wallAxis != axis && ordered.All(s => pairedHosts.Contains(s.Reference.ElementId)),
+                ordered.Count == 3 && wallAxis == axis && ordered.Any(s => pairedJambs.Contains(s.Reference.ElementId)));
+#if REVIT2022_OR_GREATER
+            if (settings.Sample == null && wallAxis.HasValue && wallAxis != axis && !corridor &&
+                ordered.Count == 2 && ordered[0].Reference.ElementId == ordered[1].Reference.ElementId &&
+                !ClearsChainEnd(dim, horizontal, ordered[0], ordered[1]))
+            {
+                obstacle = LaneObstacle.Witness;
+                throw new InvalidOperationException(PlanDimensionLayout.NoLane);
+            }
+#endif
             if (joinedTie)
             {
                 var actual = dim.References.Cast<Reference>().ToList();
@@ -563,21 +638,41 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         }))
         {
             if (replace != null) PlanDimensionLayout.ReserveExisting(plan, replace);
-            if (plan.Issues.Last().EndsWith(PlanDimensionLayout.NoLane, StringComparison.Ordinal))
-                missed.Add((label, plan.Issues.Last()));
+            if (!recovering && obstacle is { } reason)
+                missed.Add(new(label, plan.Issues.Last(), ordered, horizontal, axis, wallAxis, sections,
+                    keepSide, fixedSection, corridor || replace != null || jointGrid != null || diameter, reason));
             return false;
         }
         if (replacement != null) plan.TrackJoint(replacement, replace);
         if (preciseValue != null)
             plan.Issues.Add($"{label} · проверьте точность размера {preciseValue}. Сохранено значение по граням.");
+        if (paired is { } pair)
+        {
+            pair.Row.Lane.Release(plan.Layout);
+            pair.Tie.Reserve(plan.Layout);
+            returnsAtOpenings.Remove(pair.Row);
+            pairedHosts.Add(pair.Row.Host.Wall.Id);
+            pairedJambs.Add(pair.Row.Jamb);
+        }
+        if (corner is { } turn && retryLabels == null && ordered.Count == 3)
+            returnsAtOpenings.Add(new(turn.Jamb.Wall.Id, turn.Host, placed!, lane!, ordered.Select(s => s.Value).ToArray()));
         lane!.Reserve(plan.Layout, corridor);
-        if (retryLabels != null) placedOnRetry.Add(label);
+#if REVIT2022_OR_GREATER
+        if (wallAxis.HasValue && wallAxis != axis && !corridor && replace == null && jointGrid == null &&
+            !diameter && ordered.Count <= 3 && ordered.All(s => Doc.GetElement(s.Reference.ElementId) is Wall))
+            openingRows.Add(new(placed!, ordered, horizontal, lane.Axis, recovering));
+#endif
+        if (wallAxis == axis && !corridor && replace == null && jointGrid == null && !diameter && ordered.Count <= 3)
+            drawn.Add(new(placed!, ordered, horizontal, lane.Axis, recovering));
+        if (recovering)
+            foreach (var station in ordered)
+                plan.Layout.RememberTick(lane.Point(station.Value, lane.Axis));
         if (witnessGap is { } gap)
             foreach (var station in ordered) OpeningExtension(station, horizontal, lane.Axis, gap);
         existing.Add(key);
         // Door returns can supply the clear span before the transverse
         // thickness pass. Treat rows drawn in this run as on the next run.
-        if (!corridor && wallAxis == axis && ordered.Count <= 4)
+        if (retryLabels != null || !corridor && wallAxis == axis && ordered.Count <= 4)
         {
             for (int i = 1; i < ordered.Count; i++)
             {

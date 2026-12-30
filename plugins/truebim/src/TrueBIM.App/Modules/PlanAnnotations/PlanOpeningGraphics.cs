@@ -24,6 +24,24 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     private Element? current;
     private double Paper => plan.Paper;
     internal PlanLayout.InternalNumbers? InternalNumbers { get; init; }
+    internal Action<Element, PlanPoint, PlanPoint>? ReadStroke { get; init; }
+    internal Action<Element, PlanPoint, double, double, bool>? ReadLabel { get; init; }
+    private PlanLayout.ModelPrint? modelPrint;
+
+    internal static PlanLayout.ModelPrint ReadModelPrint(PlanContext plan)
+    {
+        var result = new PlanLayout.ModelPrint(plan.Paper);
+        var context = new PlanOpeningGraphics(plan, new(plan.Paper), []) { modelPrint = result };
+        using var export = new CustomExporter(plan.Document, context)
+        {
+            IncludeGeometricObjects = true,
+            Export2DIncludingAnnotationObjects = true,
+            ShouldStopOnError = true
+        };
+        export.Export(plan.View);
+        if (context.printedWalls.Count > 0) context.IndexCoveredWalls();
+        return result;
+    }
 
     // The corner of a slab opening is symbolic linework in the link.
     // Its bounding box includes the entire empty shaft. Only the visible
@@ -200,10 +218,17 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
         var cut = level.ProjectElevation + range.GetOffset(PlanViewPlane.CutPlane);
         foreach (var wall in plan.Walls)
         {
-            if (printedWalls.Contains(wall.Id) || plan.Bounds(wall) is not { } box ||
+            if ((modelPrint == null && printedWalls.Contains(wall.Id)) || plan.Bounds(wall) is not { } box ||
                 Math.Abs(Math.Min(box.Right - box.Left, box.Top - box.Bottom) - wall.Width) > 0.001 * Paper ||
                 wall.get_BoundingBox(plan.View) is not { } bounds || bounds.Max.Z >= cut - Paper) continue;
-            map.CoveredWall(box);
+            if (modelPrint != null)
+            {
+                // A low wall may reappear beyond the floor covering. Require
+                // one fully hidden wall and check the neighbouring edges locally.
+                modelPrint.LowWalls.Add(box);
+                if (!printedWalls.Contains(wall.Id)) modelPrint.Covered.Add(box);
+            }
+            else map.CoveredWall(box);
         }
     }
 
@@ -281,6 +306,9 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     {
         wallCuts = null;
         current = linkStack.Count > 0 ? linkStack.Peek().GetElement(id) : plan.Document.GetElement(id);
+        if (ReadStroke != null)
+            return linkStack.Count == 0 && current is Dimension or IndependentTag
+                ? RenderNodeAction.Proceed : RenderNodeAction.Skip;
         // The number pass uses the model already indexed by PlanContext.
         // Only host dimensions contribute extra strokes in this pass.
         if (InternalNumbers != null)
@@ -331,6 +359,11 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     {
         var a = plan.Project(from);
         var b = plan.Project(to);
+        if (ReadStroke != null)
+        {
+            if (current != null) ReadStroke(current, a, b);
+            return;
+        }
         if (slabSymbols)
         {
             if (modelEdges) plan.Layout.LinkedInk(a, b);
@@ -342,6 +375,11 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
         else if (modelEdges)
         {
             if (current is Wall && linkStack.Count == 0) printedWalls.Add(current.Id);
+            if (modelPrint != null)
+            {
+                modelPrint.Edges.LinkedInk(a, b);
+                return;
+            }
             map.Edge(a, b);
             if (wallCuts is { Count: > 0 })
             {
@@ -371,9 +409,15 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
 
     public void OnText(TextNode node)
     {
-        if (current is not Dimension || current is SpotDimension) return;
+        if (ReadLabel == null && (current is not Dimension || current is SpotDimension)) return;
         bool horizontal = Math.Abs(node.BaseDirection.DotProduct(plan.View.RightDirection)) > 0.999999;
         var point = plan.Project(node.Position);
+        if (current != null && ReadLabel != null)
+        {
+            ReadLabel(current, point, node.Width, node.FontHeight, horizontal);
+            return;
+        }
+        if (current == null) return;
         if (InternalNumbers != null)
             InternalNumbers.Text(RevitElementIds.GetValue(current.Id), point, node.Width, node.FontHeight, horizontal);
         else map.Text(point, node.Width, node.FontHeight, horizontal);

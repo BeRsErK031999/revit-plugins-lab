@@ -187,12 +187,7 @@ public sealed partial class PlanLayout
             Math.Abs(stroke.Right - stroke.Left - .15 * paper) < .001 * paper &&
             Math.Min(a.X, b.X) < stroke.Left && Math.Max(a.X, b.X) > stroke.Right;
 
-        private PlanBox Label(OpeningNote note)
-        {
-            var n = note.Number;
-            var half = (n.Sum(DigitWidth) + 0.45 * (n.Length - 1) + 0.065) * paper / 2;
-            return new(-half, 0.475 * paper, half, 3.09 * paper);
-        }
+        private PlanBox Label(OpeningNote note) => ShelfText(note.Number, paper);
 
         // Index only the neighbourhood of this opening. A section can
         // cross the entire view, while a shelf uses a few millimetres.

@@ -249,7 +249,8 @@ internal sealed partial class PlanDimensions
                     datum = RecessDatum(run, neighbour, opening, start, datum,
                         left ? pair.Left.Station : pair.Right.Station, run.Axis + side * near);
                     if (Create([datum, pair.Left.Station, pair.Right.Station], run.Horizontal, run.Axis + side * near,
-                        $"Отверстие и примыкание · стены {id}, {neighbour.Wall.Id}", run.Axis, keepSide: true))
+                        $"Отверстие и примыкание · стены {id}, {neighbour.Wall.Id}", run.Axis, keepSide: true,
+                        corner: (run, neighbour)))
                         measuredWalls.Add(neighbour.Wall.Id);
                 }
             }
@@ -355,7 +356,8 @@ internal sealed partial class PlanDimensions
                     $"Проём · стена {id}", run.Axis, keepSide: true)) continue;
                 plan.Issues.RemoveRange(before, plan.Issues.Count - before);
             }
-            if (!Create(stations, run.Horizontal, run.Axis + (ties?.Key ?? sign) * offset, $"Проём · стена {id}", run.Axis, keepSide: ties != null) &&
+            if (!Create(stations, run.Horizontal, run.Axis + (ties?.Key ?? sign) * offset, $"Проём · стена {id}", run.Axis,
+                keepSide: ties != null, jamb: run) &&
                 stations.Count > 2)
                 Create([l.Station, r.Station], run.Horizontal, run.Axis + sign * offset, $"Ширина проёма · стена {id}", run.Axis);
 
@@ -521,9 +523,13 @@ internal sealed partial class PlanDimensions
                         edge.Right.Station.Value, depth.Value, tie[2].Value);
                 }
                 var opposite = OppositeReturn(run, cross);
+                // The complete depth row is also visible on a second run.
+                // Only a depth supplied by another row needs the closer tie.
                 if (opposite != null && IntermediateFace(run, opposite, best) &&
                     walls.Any(w => w.Wall.Id == opposite.Reference.ElementId && SolidAt(w, cross)) &&
-                    Covered(opposite, opposite.Value > best[1].Value ? best[1] : best[0]))
+                    Covered(opposite, opposite.Value > best[1].Value ? best[1] : best[0]) &&
+                    !existing.Contains(Key([best[0].Reference, best[1].Reference, opposite.Reference])) &&
+                    !pierDepths.Contains(Key([best[0].Reference, best[1].Reference, opposite.Reference])))
                     opposite = null;
                 void ReserveSplitPier(Run wall)
                 {
@@ -612,11 +618,6 @@ internal sealed partial class PlanDimensions
                                 if (WriteDimension(joined, horizontal, cross, label, cross,
                                     sections: common, joinedTie: true))
                                 {
-                                    if (retryLabels != null)
-                                    {
-                                        var oppositeLabel = $"Толщина и привязка · стена {other.Wall.Id}";
-                                        if (retryLabels.Contains(oppositeLabel)) placedOnRetry.Add(oppositeLabel);
-                                    }
                                     done.Add(other.Wall.Id);
                                     return true;
                                 }

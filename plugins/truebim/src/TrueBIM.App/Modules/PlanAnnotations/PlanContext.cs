@@ -28,6 +28,8 @@ internal sealed class PlanContext
     public int Chains { get; set; }
     public int Details { get; set; }
     public HashSet<ElementId> EntryNotes { get; } = [];
+    public Dictionary<ElementId, PlanBox> NewOpeningShelves { get; } = [];
+    public HashSet<ElementId> NewFloorFrames { get; } = [];
     public int Existing { get; set; }
     public int Created => Tags + Spots + Chains + Details;
     public Action<string>? Progress { get; set; }
@@ -103,7 +105,10 @@ internal sealed class PlanContext
             // Do not request view geometry again while creating dimensions.
             if (host is Wall) footprints[host.Id] = box;
         }
-        foreach (var floor in Visible.OfType<Floor>()) ReserveFloorEdges(floor);
+        Layout.RecordFloorEdges(() =>
+        {
+            foreach (var floor in Visible.OfType<Floor>()) ReserveFloorEdges(floor);
+        });
         foreach (var line in new FilteredElementCollector(Document, view.Id)
                      .OfClass(typeof(CurveElement)).Cast<CurveElement>())
         {
@@ -131,6 +136,7 @@ internal sealed class PlanContext
                     Layout.GridContinuation(PlanBox.Span(a, b).Expand(0.08 * Paper));
             }
         }
+        Layout.RememberAnnotations();
         foreach (var dimension in Dimensions.Where(d => d is not SpotDimension))
             PlanDimensionLayout.ReserveExisting(this, dimension);
     }
