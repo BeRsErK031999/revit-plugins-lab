@@ -7,6 +7,19 @@ public sealed class PlanCrossMeasurements
     private const double Tolerance = 0.5 / 304.8;
     private readonly Dictionary<(bool Horizontal, string Pair), List<(double Low, double High)>> spans = [];
 
+    // Each intervening wall contributes both side faces. A lone span
+    // at either end still belongs to the chain when read in reverse.
+    public static bool IsPierChain<T>(IReadOnlyList<T> owners)
+    {
+        if (owners.Count < 6 || owners.Count % 2 != 0) return false;
+        var comparer = EqualityComparer<T>.Default;
+        var seen = new HashSet<T> { owners[0], owners[owners.Count - 1] };
+        if (seen.Count != 2) return false;
+        for (int i = 1; i < owners.Count - 1; i += 2)
+            if (!comparer.Equals(owners[i], owners[i + 1]) || !seen.Add(owners[i])) return false;
+        return true;
+    }
+
     public static bool IntermediateFace(double left, double right, double depth, double tie) =>
         depth > right
             ? tie > right + Tolerance && tie < depth - Tolerance

@@ -17,6 +17,8 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
     private readonly HashSet<string> existing = new();
     private readonly PlanCrossMeasurements measuredSpans = new();
     private readonly PlanCrossMeasurements joinedOpenings = new();
+    private readonly PlanCrossMeasurements joinedPiers = new();
+    private readonly HashSet<string> pierDepths = new();
     private readonly List<WallFace> faces = [];
     private readonly List<Run> runs = [];
     private readonly HashSet<ElementId> perimeterWalls = [];
@@ -144,11 +146,19 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                 refs[start + step].ElementId == refs[start + step * 2].ElementId &&
                 refs[start].ElementId != refs[start + step].ElementId;
             bool joined = refs.Count == 5 && (Joined(0, 1) || Joined(4, -1));
+            bool piers = refs.Count >= 6 && PlanCrossMeasurements.IsPierChain(refs.Select(r => r.ElementId).ToArray());
+            // The outside depth and the wall width must belong to the
+            // same chain. Record each original three-face row as a unit.
+            if (piers && dimension.NumberOfSegments == refs.Count - 1)
+                for (int i = 0; i + 2 < refs.Count; i++)
+                    pierDepths.Add(Key([refs[i], refs[i + 1], refs[i + 2]]));
             void Read(int i, XYZ origin, double? value)
             {
                 if (value is not double width || width <= Tolerance) return;
                 var middle = Along(plan.Project(origin), horizontal);
                 measuredSpans.Add(horizontal, Key([refs[i], refs[i + 1]]), middle - width / 2, middle + width / 2);
+                if (piers)
+                    joinedPiers.Add(horizontal, Key([refs[i], refs[i + 1]]), middle - width / 2, middle + width / 2);
                 if (joined)
                     joinedOpenings.Add(horizontal, Key([refs[i], refs[i + 1]]), middle - width / 2, middle + width / 2);
             }
@@ -467,11 +477,13 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         (Run Host, Run Jamb)? corner = null, Run? jamb = null)
     {
         var key = Key(ordered.Select(s => s.Reference));
-        // A return and a door width may have been joined on the previous run.
-        // Match every consecutive pair including its two face references.
-        if (wallAxis.HasValue && wallAxis != axis && !corridor && ordered.Count is 2 or 3 &&
-            ordered.Zip(ordered.Skip(1), (a, b) => joinedOpenings.Contains(horizontal,
-                Key([a.Reference, b.Reference]), a.Value, b.Value)).All(covered => covered))
+        // A previous run may have joined a door width to its return, or
+        // a stand-alone tie to a chain of piers. Require every face pair.
+        bool Covered(PlanCrossMeasurements spans) =>
+            ordered.Zip(ordered.Skip(1), (a, b) => spans.Contains(horizontal,
+                Key([a.Reference, b.Reference]), a.Value, b.Value)).All(found => found);
+        if (wallAxis.HasValue && !corridor && ordered.Count is 2 or 3 &&
+            (Covered(joinedPiers) || wallAxis != axis && Covered(joinedOpenings)))
         {
             plan.Existing++;
             return true;

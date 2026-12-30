@@ -29,6 +29,38 @@ public sealed class PlanRowInkTests
         Assert.False(shifted.ClearOf(tie.Shift(true, -paper)));
     }
 
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(1.5, false)]
+    [InlineData(2, true)]
+    public void AdjacentRevealWitnessMustClearTheWholeInnerTick(double gap, bool fits)
+    {
+        const double paper = 120;
+        var inner = new Ink(paper);
+        inner.Line(new(20, 150), new(-70, 60));
+        inner.Line(new(20, 150), new(110, 240));
+        inner.Line(new(20, 150), new(20, 270));
+        var outer = new Ink(paper);
+        outer.Line(new(0, gap * paper), new(0, 1232));
+
+        Assert.Equal(fits, outer.ClearOf(inner, 0.06));
+        Assert.Equal(fits, inner.ClearOf(outer, 0.06));
+    }
+
+    [Fact]
+    public void WitnessesThroughAnOpeningChainStillBlockANewRowWithClearNumbers()
+    {
+        var openings = new Ink(120);
+        openings.Line(new(0, 0), new(5125, 0));
+        var reveal = new Ink(120);
+        reveal.Line(new(705, -540), new(3970, -540));
+        reveal.Line(new(705, -540), new(705, 450));
+        reveal.Line(new(3970, -540), new(3970, 570));
+
+        Assert.False(reveal.AtTick(openings));
+        Assert.False(reveal.ClearOf(openings, 0.06));
+    }
+
     [Fact]
     public void AFrameCentreOnTheFloorDoesNotGuaranteeSpaceForTheCorners()
     {

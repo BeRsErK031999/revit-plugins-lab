@@ -528,7 +528,8 @@ internal sealed partial class PlanDimensions
                 if (opposite != null && IntermediateFace(run, opposite, best) &&
                     walls.Any(w => w.Wall.Id == opposite.Reference.ElementId && SolidAt(w, cross)) &&
                     Covered(opposite, opposite.Value > best[1].Value ? best[1] : best[0]) &&
-                    !existing.Contains(Key([best[0].Reference, best[1].Reference, opposite.Reference])))
+                    !existing.Contains(Key([best[0].Reference, best[1].Reference, opposite.Reference])) &&
+                    !pierDepths.Contains(Key([best[0].Reference, best[1].Reference, opposite.Reference])))
                     opposite = null;
                 void ReserveSplitPier(Run wall)
                 {

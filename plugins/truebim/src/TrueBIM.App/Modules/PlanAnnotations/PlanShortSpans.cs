@@ -6,6 +6,8 @@ namespace TrueBIM.App.Modules.PlanAnnotations;
 
 internal sealed partial class PlanDimensions
 {
+    private readonly List<Drawn> fittedWidths = [];
+
     // At this point both passes have finished, so new sections can be
     // tested against the actual printed lines, including diagonal ticks.
     private void FitShortSpans(List<MissedRow> pending, PlanDimensions final)
@@ -55,6 +57,9 @@ internal sealed partial class PlanDimensions
                 if (result == null || tx.Commit() != TransactionStatus.Committed ||
                     !Verified(result.Dim, row.Horizontal, result.Points)) continue;
                 if (group.Assimilate() != TransactionStatus.Committed) continue;
+                if (width && result.Dim.Curve is Line axis)
+                    fittedWidths.Add(new(result.Dim, result.Points, row.Horizontal,
+                        Across(plan.Project(axis.Origin), row.Horizontal), true));
                 scene = result.Scene;
                 if (joined != null) fresh.RemoveAll(r => !r.Dim.IsValidObject);
                 plan.Chains += joined == null ? 1 : -1;

@@ -31,6 +31,20 @@ public sealed class PlanCrossMeasurementsTests
     }
 
     [Fact]
+    public void PierChainKeepsAnIndependentTieAtEachEnd()
+    {
+        int[] owners = [10, 20, 20, 30, 30, 40, 40, 50];
+        Assert.True(PlanCrossMeasurements.IsPierChain(owners));
+        Assert.True(PlanCrossMeasurements.IsPierChain(owners.Reverse().ToArray()));
+        Assert.True(PlanCrossMeasurements.IsPierChain(new[] { 10, 20, 20, 30, 30, 40 }));
+        Assert.False(PlanCrossMeasurements.IsPierChain(new[] { 10, 20, 20, 30 }));
+        Assert.False(PlanCrossMeasurements.IsPierChain(new[] { 10, 20, 20, 30, 40, 50 }));
+        Assert.False(PlanCrossMeasurements.IsPierChain(new[] { 10, 20, 20, 30, 30, 10 }));
+        Assert.False(PlanCrossMeasurements.IsPierChain(new[] { 10, 20, 20, 20, 20, 40 }));
+        Assert.False(PlanCrossMeasurements.IsPierChain(new[] { 10, 20, 20, 30, 30, 40, 40 }));
+    }
+
+    [Fact]
     public void StandaloneFallbackRecognizesTheLastWidthButNotTheOtherWall()
     {
         var spans = new PlanCrossMeasurements();

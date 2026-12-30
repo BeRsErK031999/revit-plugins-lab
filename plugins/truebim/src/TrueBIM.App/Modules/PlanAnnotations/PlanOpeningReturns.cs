@@ -25,7 +25,10 @@ internal sealed partial class PlanDimensions
 
     private bool refittedReturns;
     private sealed record ReturnChain(bool Horizontal, double Axis, List<Station> Points,
-        DimensionType Type, params PlanPoint[] Labels);
+        DimensionType Type, params PlanPoint[] Labels)
+    {
+        public bool OffsetWitness { get; init; }
+    }
 
     private sealed record Shelf(IndependentTag Tag, Reference Host, XYZ Head, XYZ Bend, XYZ Tip)
     {
@@ -129,7 +132,11 @@ internal sealed partial class PlanDimensions
                 Key([r.Stations[1].Reference]) == Key([parallel.Points[1].Reference]) &&
                 r.Axis > jamb.Value && r.Axis < tail.Axis && r.Stations[0].Value > joint.Value);
             var tailId = tail.Dim.Id;
-            if (parallel != null && cap != null && FitReturnPair(final, start, jamb.Value, tail, side, top, cross, parallel, cap)) break;
+            if (parallel != null && cap != null && FitReturnPair(final, start, jamb.Value, tail, side, top, cross, parallel, cap))
+            {
+                FitOuterReturns(final, ties, start, top, cross);
+                break;
+            }
             // A rolled-back deletion invalidates the old managed wrapper.
             if (Doc.GetElement(tailId) is Dimension original &&
                 FitReturnPair(final, start, jamb.Value, tail with { Dim = original }, side, top, cross, null, null)) break;
@@ -185,7 +192,7 @@ internal sealed partial class PlanDimensions
     }
 
     private bool TryReturns(PlanDimensions final, List<ReturnChain> chains, List<Refit> moves,
-        List<Shelf> marks, Drawn? tail = null)
+        List<Shelf> marks, params Drawn[] replaced)
     {
         if (marks.Select(m => m.Tag.Id).Distinct().Count() != marks.Count) return false;
         using var group = new TransactionGroup(Doc, "Привязки у торцов проёмов");
@@ -194,7 +201,8 @@ internal sealed partial class PlanDimensions
         if (tx.Start() != TransactionStatus.Started) return false;
         try
         {
-            if (tail != null && Doc.Delete(tail.Dim.Id).Count != 1) return false;
+            foreach (var prior in replaced)
+                if (Doc.Delete(prior.Dim.Id).Count != 1) return false;
             var edits = moves.ToList();
             foreach (var chain in chains)
             {
@@ -202,7 +210,9 @@ internal sealed partial class PlanDimensions
                 var refs = new ReferenceArray();
                 foreach (var point in pts) refs.Append(point.Reference);
                 XYZ OnLine(Station t) => At(t.Value, chain.Axis, chain.Horizontal);
-                var dim = Doc.Create.NewDimension(View, Line.CreateBound(OnLine(pts[0]), OnLine(pts.Last())), refs, chain.Type);
+                var type = chain.OffsetWitness ? OffsetWitnessType(chain.Type) : chain.Type;
+                if (type == null) return false;
+                var dim = Doc.Create.NewDimension(View, Line.CreateBound(OnLine(pts[0]), OnLine(pts.Last())), refs, type);
                 Doc.Regenerate();
                 if (dim == null || dim.References.Size != pts.Count ||
                     Key(dim.References.Cast<Reference>()) != Key(pts.Select(t => t.Reference))) return false;
@@ -245,6 +255,7 @@ internal sealed partial class PlanDimensions
             if (tx.Commit() != TransactionStatus.Committed || marks.Any(m => !m.InPlace()) ||
                 edits.Any(e => !Verified(e.Row.Dim, e.Row.Horizontal, e.Row.Stations)) ||
                 group.Assimilate() != TransactionStatus.Committed) return false;
+            drawn.AddRange(edits.Skip(moves.Count).Select(e => e.Row));
         }
         catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
         catch (Autodesk.Revit.Exceptions.InvalidOperationException) { return false; }
@@ -252,7 +263,7 @@ internal sealed partial class PlanDimensions
         catch (InvalidOperationException) { return false; }
 
         refittedReturns = true;
-        plan.Chains += chains.Count - (tail == null ? 0 : 1);
+        plan.Chains += chains.Count - replaced.Length;
         foreach (var chain in chains)
         {
             var pts = chain.Points;
