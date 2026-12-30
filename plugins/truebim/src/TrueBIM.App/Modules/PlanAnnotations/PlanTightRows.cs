@@ -63,6 +63,14 @@ internal sealed partial class PlanDimensions
         FitOpeningTies(pending, final);
         FitShortSpans(pending, final);
         FitOpeningGroups(pending, final);
+        // Shifting a shelf or extending a chain can uncover a neighbouring
+        // width. Re-read the committed faces once, without moving these rows.
+        if (refittedReturns)
+        {
+            var exposed = pending.Where(r => !r.Protected && !r.Fixed && final.Missing(r).Count > 0)
+                .Select(r => r.Label).ToHashSet();
+            if (exposed.Count > 0) final = Retry(exposed, includeFirstPass: false);
+        }
 #endif
         Report(pending, final);
     }

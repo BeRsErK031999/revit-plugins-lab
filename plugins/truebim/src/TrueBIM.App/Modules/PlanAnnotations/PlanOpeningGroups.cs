@@ -45,6 +45,7 @@ internal sealed partial class PlanDimensions
                 if (frame.Left >= s[0].Value || frame.Right <= s[0].Value ||
                     frame.Top >= wall || frame.Top <= wall - 6 * p) continue;
                 if (!TryOpeningGroup(row, wall, around, across, spot, frame, pending, final)) continue;
+                FitOpeningReturns(row, wall, across, pending, final);
                 moved.Add(id);
                 fresh.Remove(around);
                 fresh.Remove(across);

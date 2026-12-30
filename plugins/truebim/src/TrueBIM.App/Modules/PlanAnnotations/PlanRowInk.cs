@@ -144,6 +144,25 @@ public sealed partial class PlanLayout
                 Math.Max(Along(s.A), Along(s.B)) > Along(head) + 0.5 * paper);
         }
 
+        // A label beyond a tick needs an unbroken printed line from
+        // that tick to the number. Revit may split it at the leader bend.
+        public bool ReachesNumber(bool horizontal, double axis, double station, double number)
+        {
+            double Along(PlanPoint p) => horizontal ? p.X : p.Y;
+            bool Level(PlanPoint p) => Math.Abs((horizontal ? p.Y : p.X) - axis) < 0.01 * paper;
+            var from = Math.Min(station, number);
+            var to = Math.Max(station, number);
+            foreach (var span in lines.Where(s => !s.Tick && Level(s.A) && Level(s.B))
+                .Select(s => (Start: Math.Min(Along(s.A), Along(s.B)), End: Math.Max(Along(s.A), Along(s.B))))
+                .OrderBy(x => x.Start))
+            {
+                if (span.Start > from + 0.01 * paper) break;
+                from = Math.Max(from, span.End);
+                if (from >= to - 0.01 * paper) return true;
+            }
+            return false;
+        }
+
         internal bool ClearsAnnotations(PlanLayout layout) =>
             layout.annotationAreas.All(b => !labels.Any(b.Intersects) &&
                 !lines.Any(s => Crosses(s.A, s.B, b.Expand((s.Tick ? 0.25 : 0.1) * paper))));

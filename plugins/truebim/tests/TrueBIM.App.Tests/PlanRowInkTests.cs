@@ -299,4 +299,30 @@ public sealed class PlanRowInkTests
         wider.OpeningLabel(At(0, 0), "484");
         Assert.False(tie.ClearOf(wider));
     }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(true, 120)]
+    [InlineData(false, 50)]
+    [InlineData(false, 120)]
+    public void PrintedExtensionMustReachTheNumberOnTheSameAxis(bool horizontal, double paper)
+    {
+        PlanPoint At(double value, double axis = 8) =>
+            horizontal ? new(value * paper, axis * paper) : new(axis * paper, value * paper);
+        var row = new Ink(paper);
+        bool Reaches(double end, double number) =>
+            row.ReachesNumber(horizontal, 8 * paper, end * paper, number * paper);
+        row.Line(At(-1), At(29));
+        row.Line(At(40), At(33));
+        row.Line(At(28, 8.5), At(35, 8.5));
+        row.Line(At(28), At(35, 9));
+        Assert.False(Reaches(28, 37));
+        Assert.False(Reaches(0, -4));
+
+        row.Line(At(33), At(28));
+        row.Line(At(-0.5), At(-5));
+        Assert.True(Reaches(28, 37));
+        Assert.True(Reaches(0, -4));
+        Assert.False(Reaches(28, 41));
+    }
 }

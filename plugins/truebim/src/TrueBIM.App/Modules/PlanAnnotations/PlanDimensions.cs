@@ -587,6 +587,15 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
                 recovering, reason => obstacle = reason, inset, coordinating, AtCorner,
                 ordered.Count == 2 && wallAxis != axis && ordered.All(s => pairedHosts.Contains(s.Reference.ElementId)),
                 ordered.Count == 3 && wallAxis == axis && ordered.Any(s => pairedJambs.Contains(s.Reference.ElementId)));
+#if REVIT2022_OR_GREATER
+            if (settings.Sample == null && wallAxis.HasValue && wallAxis != axis && !corridor &&
+                ordered.Count == 2 && ordered[0].Reference.ElementId == ordered[1].Reference.ElementId &&
+                !ClearsChainEnd(dim, horizontal, ordered[0], ordered[1]))
+            {
+                obstacle = LaneObstacle.Witness;
+                throw new InvalidOperationException(PlanDimensionLayout.NoLane);
+            }
+#endif
             if (joinedTie)
             {
                 var actual = dim.References.Cast<Reference>().ToList();
