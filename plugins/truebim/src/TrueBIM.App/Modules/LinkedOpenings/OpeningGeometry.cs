@@ -132,7 +132,7 @@ internal static class OpeningGeometry
                         if (view != null && !InView(view, passage.Center)) continue;
                         found.Add(passage);
                     }
-                    catch (Exception ex) { result.Notes.Add($"Связь ID {id}, основа ID {host.Id} — {ex.Message}"); }
+                    catch (Exception ex) { result.Skip(host, id.ToString(), $"Связь ID {id}, основа ID {host.Id}", ex.Message); }
                 }
             }
             catch (Exception ex) { result.Notes.Add($"Связь ID {id} — {ex.Message}"); }

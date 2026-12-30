@@ -3,15 +3,37 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace TrueBIM.App.Modules.LinkedOpenings;
 
 // Only plain data may outlive the Revit document or be used by the modeless report.
+internal sealed record OpeningRow(long? OpeningId, long? HostId, string? UniqueId, string Sources, string Description);
+
 internal sealed record OpeningResult(DateTimeOffset Completed, string Project, string Link, string Scope,
     string Summary, double SearchSeconds, double PlacementSeconds, long[] Created, string[] Groups, string[] Notes)
 {
     public string[] Details { get; init; } = Array.Empty<string>();
+    public OpeningRow[]? Rows { get; init; }
     public string ClipboardIds() => string.Join("; ", Created);
+
+    public IEnumerable<OpeningRow> NavigationRows()
+    {
+        if (Rows != null) return Rows;
+        // Reports before row-level navigation only stored opening IDs and formatted diagnostics.
+        return Created.Select(id => new OpeningRow(id, null, null, "—", "—")).Concat(LegacyFailures());
+    }
+
+    private IEnumerable<OpeningRow> LegacyFailures()
+    {
+        const string pattern = @"^(?:Связь|Трубы связи|Элементы связи) ID ([0-9]+(?:, [0-9]+)*), основа ID ([0-9]+) — ";
+        foreach (var note in Notes)
+        {
+            var match = Regex.Match(note, pattern);
+            if (match.Success && long.TryParse(match.Groups[2].Value, out var host) && host > 0)
+                yield return new OpeningRow(null, host, null, match.Groups[1].Value, note.Substring(match.Length));
+        }
+    }
 
     public string Format()
     {

@@ -50,7 +50,7 @@ public sealed class LinkedOpeningsCommand : IExternalCommand
         if (current != null && current.Document.IsValidObject && current.Document.Equals(doc))
         {
             if (current.Window.WindowState == WindowState.Minimized) current.Window.WindowState = WindowState.Normal;
-            current.Window.Activate();
+            current.Activate();
             return;
         }
         current?.Window.Close();
@@ -69,7 +69,8 @@ public sealed class LinkedOpeningsCommand : IExternalCommand
         private readonly ExternalEvent externalEvent;
         private OpeningAction? pending;
         private bool closed;
-        private Window? reportWindow;
+        private OpeningResultWindow? reportWindow;
+        private OpeningRow? target;
         public Document Document { get; }
         public OpeningWindow Window { get; }
 
@@ -85,9 +86,9 @@ public sealed class LinkedOpeningsCommand : IExternalCommand
             Window.HistoryRequested += () => ShowResults();
             new WindowInteropHelper(Window).Owner = owner;
             externalEvent = ExternalEvent.Create(this);
+            Window.Closing += (_, _) => closed = true;
             Window.Closed += (_, _) =>
             {
-                closed = true;
                 current = null;
                 externalEvent.Dispose();
                 Window.Capture();
@@ -96,6 +97,12 @@ public sealed class LinkedOpeningsCommand : IExternalCommand
         }
 
         public string GetName() => "TrueBIM · " + Title;
+
+        public void Activate()
+        {
+            if (!Window.IsVisible) Window.Show();
+            Window.Activate();
+        }
 
         private void Save()
         {
@@ -108,11 +115,27 @@ public sealed class LinkedOpeningsCommand : IExternalCommand
             if (closed || pending != null) return;
             pending = action;
             Window.IsEnabled = false;
-            Window.Status(action == OpeningAction.Create ? "Ожидание Revit…" : "Читаю данные проекта…", false);
+            if (reportWindow != null) reportWindow.IsEnabled = false;
+            if (action == OpeningAction.Navigate) reportWindow?.Status("Ожидание Revit…");
+            else Window.Status(action == OpeningAction.Create ? "Ожидание Revit…" : "Читаю данные проекта…", false);
             if (externalEvent.Raise() == ExternalEventRequest.Accepted) return;
+            Status("Revit занят. Повторите действие.");
+            Finish();
+        }
+
+        private void Status(string text, bool error = true)
+        {
+            if (pending == OpeningAction.Navigate) reportWindow?.Status(text, error);
+            else Window.Status(text, error);
+        }
+
+        private void Finish()
+        {
             pending = null;
+            target = null;
+            if (closed) return;
             Window.IsEnabled = true;
-            Window.Status("Revit занят. Повторите действие.");
+            if (reportWindow != null) reportWindow.IsEnabled = true;
         }
 
         public void Execute(UIApplication app)
@@ -122,7 +145,15 @@ public sealed class LinkedOpeningsCommand : IExternalCommand
             {
                 if (!Document.IsValidObject || !Document.Equals(app.ActiveUIDocument?.Document))
                 {
-                    Window.Status("Вернитесь в исходный проект или откройте команду в текущем.");
+                    Status("Вернитесь в исходный проект или откройте команду в текущем.");
+                    return;
+                }
+                if (pending == OpeningAction.Navigate)
+                {
+                    if (target == null || reportWindow == null) return;
+                    var message = OpeningNavigator.Navigate(app.ActiveUIDocument!, target);
+                    reportWindow.Status(message);
+                    reportWindow.RevealModel();
                     return;
                 }
                 Window.Status("", false);
@@ -137,17 +168,16 @@ public sealed class LinkedOpeningsCommand : IExternalCommand
             }
             catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.OperationCanceledException or OperationCanceledException)
             {
-                Window.Status("Операция отменена.", false);
+                Status("Операция отменена.", false);
             }
             catch (Exception ex)
             {
                 logger.Error("Linked openings failed.", ex);
-                Window.Status(ex.Message);
+                Status(ex.Message);
             }
             finally
             {
-                pending = null;
-                if (!closed) Window.IsEnabled = true;
+                Finish();
             }
         }
 
@@ -183,8 +213,8 @@ public sealed class LinkedOpeningsCommand : IExternalCommand
             }
             var result = new OpeningResult(DateTimeOffset.Now, project, source, area, report.Summary,
                 report.SearchTime.TotalSeconds, report.PlacementTime.TotalSeconds,
-                report.Created.Select(RevitElementIds.GetValue).ToArray(), report.Groups.ToArray(), report.Notes.ToArray())
-                { Details = report.Details.ToArray() };
+                report.Created.Select(row => row.OpeningId!.Value).ToArray(), report.Groups.ToArray(), report.Notes.ToArray())
+                { Details = report.Details.ToArray(), Rows = report.Created.Concat(report.Skipped).ToArray() };
             var entry = history.Add(result, ex => logger.Error("Failed to save linked opening report.", ex));
             Window.UseLoadedFamilies(report);
             Window.Capture();
@@ -213,8 +243,17 @@ public sealed class LinkedOpeningsCommand : IExternalCommand
                 return;
             }
             reportWindow?.Close();
-            reportWindow = new OpeningResultWindow(Window, entries, result);
-            reportWindow.Closed += (_, _) => reportWindow = null;
+            reportWindow = new OpeningResultWindow(Window, entries, result, row =>
+            {
+                if (closed || pending != null) return;
+                target = row;
+                Request(OpeningAction.Navigate);
+            });
+            reportWindow.Closed += (_, _) =>
+            {
+                reportWindow = null;
+                if (!closed && !Window.IsVisible) Window.Show();
+            };
             reportWindow.Show();
         }
     }

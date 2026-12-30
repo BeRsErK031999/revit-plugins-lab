@@ -16,6 +16,59 @@ public sealed class OpeningHistoryTests : IDisposable
     private static void Fail(Exception ex) => throw new InvalidOperationException("Unexpected history error", ex);
 
     [Fact]
+    public void NavigationPreservesEachOpeningAndEachFailedPassageOnTheSameHost()
+    {
+        var rows = new[]
+        {
+            new OpeningRow(10_000_000_000, 42, "first", "301, 302", "540 × 200"),
+            new OpeningRow(10_000_000_001, 42, "second", "303", "Ø160"),
+            new OpeningRow(null, 42, "wall", "304", "Не выбрано семейство."),
+            new OpeningRow(null, 42, "wall", "305", "Ошибка выреза.")
+        };
+        var saved = Result(10_000_000_000, 10_000_000_001) with { Rows = rows };
+        var read = new OpeningHistory(root).Add(saved, Fail).Read();
+        Assert.Equal(rows, read.NavigationRows());
+        Assert.Equal("10000000000; 10000000001", read.ClipboardIds());
+        Assert.Equal(saved.Format(), read.Format());
+    }
+
+    [Fact]
+    public void LegacyReportsResolveOnlyExplicitHostIdsAndKeepEveryCreatedId()
+    {
+        var saved = Result(45, 46) with
+        {
+            Notes = new[]
+            {
+                "Связь ID 12 — нет твёрдого тела.",
+                "Связь ID 13 — ошибка: основа ID 42 — текст сообщения",
+                "Связь ID 14, основа ID 77 — Не выбрано семейство.",
+                "Трубы связи ID 15, 16, основа ID 10000000001 — Пропуск группы.",
+                "Элементы связи ID 17, 18, основа ID 78 — Ошибка на стыке."
+            }
+        };
+        var entry = new OpeningHistory(root).Add(saved, Fail);
+        File.WriteAllText(entry.FilePath!, JsonSerializer.Serialize(saved, new JsonSerializerOptions
+            { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }));
+        var rows = entry.Read().NavigationRows().ToArray();
+        Assert.Equal(new long?[] { 45, 46, null, null, null }, rows.Select(row => row.OpeningId));
+        Assert.Equal(new long?[] { null, null, 77, 10000000001, 78 }, rows.Select(row => row.HostId));
+        Assert.Equal("15, 16", rows[3].Sources);
+        Assert.Equal("Ошибка на стыке.", rows[4].Description);
+        Assert.All(rows, row => Assert.Null(row.UniqueId));
+    }
+
+    [Fact]
+    public void ARunWithoutOpeningsMayStillOfferSelectionButNeverCopiesHostIds()
+    {
+        var host = new OpeningRow(null, 56, "floor", "17", "Ошибка.");
+        var result = Result() with { Rows = new[] { host } };
+        var read = new OpeningHistory(root).Add(result, Fail).Read();
+        Assert.Equal(host, Assert.Single(read.NavigationRows()));
+        Assert.Empty(read.ClipboardIds());
+        Assert.Empty((result with { Rows = Array.Empty<OpeningRow>() }).NavigationRows());
+    }
+
+    [Fact]
     public void ReopensAll160IdsAndExportsTheFullReport()
     {
         long[] ids = Enumerable.Range(0, 160).Select(i => 10_000_000_000L + i).ToArray();
