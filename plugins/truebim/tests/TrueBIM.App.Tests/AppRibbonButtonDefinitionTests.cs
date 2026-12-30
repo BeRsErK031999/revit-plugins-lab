@@ -335,6 +335,7 @@ public sealed class AppRibbonButtonDefinitionTests
             TrueBimRibbon.QuickAccessPanelName,
             TrueBimRibbon.BimViewsPanelName,
             TrueBimRibbon.ToolsPanelName,
+            TrueBimRibbon.DisciplinesPanelName,
             TrueBimRibbon.IszhPanelName,
             TrueBimRibbon.HelpPanelName
         ];
@@ -373,8 +374,9 @@ public sealed class AppRibbonButtonDefinitionTests
         {
             [TrueBimRibbon.QuickAccessPanelName] = 3,
             [TrueBimRibbon.BimViewsPanelName] = 5,
-            [TrueBimRibbon.ToolsPanelName] = 4,
-            [TrueBimRibbon.IszhPanelName] = 9,
+            [TrueBimRibbon.ToolsPanelName] = 3,
+            [TrueBimRibbon.DisciplinesPanelName] = 1,
+            [TrueBimRibbon.IszhPanelName] = 11,
             [TrueBimRibbon.HelpPanelName] = 2
         };
 
@@ -431,7 +433,7 @@ public sealed class AppRibbonButtonDefinitionTests
             Assert.Equal(stack.Name switch
             {
                 TrueBimRibbon.BimViewsPanelName => 5, TrueBimRibbon.HelpPanelName => 2,
-                TrueBimRibbon.IszhPanelName => 9, _ => 3
+                TrueBimRibbon.IszhPanelName => 11, _ => 3
             }, stack.Buttons.Count);
             Assert.All(stack.Buttons, button => Assert.DoesNotContain('\n', button.Text));
         }

@@ -30,7 +30,8 @@ public static class TrueBimRibbon
 {
     public const string QuickAccessPanelName = "Быстрый доступ";
     public const string ToolsPanelName = "Инструменты";
-    public const string BimPanelName = "БИМ";
+    public const string BimTabName = "BIM";
+    public const string DisciplinesPanelName = "Команды разделов";
     public const string BimDocumentationPanelName = "Оформление";
     public const string BimViewsPanelName = "Виды";
     public const string BimCoordinationPanelName = "Координация";
@@ -42,11 +43,6 @@ public static class TrueBimRibbon
     public const string HelpPanelName = "Помощь";
     public const string ArPanelName = "АР";
     public const string KrPanelName = "КР";
-    public const string IosPanelName = "ИОС";
-    public const string TgvPanelName = "ТГВ";
-#if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
-    public const string LagarmaPanelName = "ТГВ · ЛАГАРМА";
-#endif
     public const string IszhPanelName = "ИСЖ";
     public const string EomPanelName = "ЭОМ";
     public const string SsPanelName = "СС";
@@ -194,6 +190,14 @@ public static class TrueBimRibbon
             TrueBimIcon.FinishSchedule,
             "Открывает подготовку расчёта и формирования ведомости отделки помещений.",
             "Первый этап: безопасный каркас без изменения модели. Следующие этапы добавят выбор параметров, геометрический анализ отделки, группировку помещений и обновление спецификации."),
+        new(
+            ArPanelName,
+            "TrueBIM_Acoustics",
+            "Звукоизоляция",
+            $"{CommandNamespace}.{nameof(AcousticsCommand)}",
+            TrueBimIcon.Check,
+            "Проверка шума и вибрации между помещениями.",
+            "Найдите соседние помещения, проверьте ограждения и оборудование, сравните варианты защиты и сохраните расчёт."),
         new(
             ArPanelName,
             "TrueBIM_Tep",
@@ -431,7 +435,7 @@ public static class TrueBimRibbon
             "Проверить обновления",
             $"{CommandNamespace}.{nameof(CheckForUpdatesCommand)}",
             TrueBimIcon.Refresh,
-            "Проверяет новую версию TrueBIM в W:\\Shared\\RevitPlugins.",
+            "Выбор разделов и проверка новой версии TrueBIM в W:\\Shared\\RevitPlugins.",
             "Копирует установщик на компьютер и проверяет целостность. Установка начинается после сохранения моделей и закрытия всех окон Revit.",
             AvailabilityClassName: $"{CommandNamespace}.{nameof(CheckForUpdatesAvailability)}"),
         new(
@@ -442,43 +446,19 @@ public static class TrueBimRibbon
             TrueBimIcon.ScheduleCollapse,
             "Показывает ненулевые и скрывает нулевые столбцы полей Р • ИА… и Р • ИЗ…. Остальные поля сохраняют видимость."),
         new(
-            IosPanelName,
+            IszhPanelName,
             "TrueBIM_SystemDesignation",
             "Обозначение системы",
             $"{CommandNamespace}.{nameof(SystemDesignationCommand)}",
             TrueBimIcon.CopyParameters,
             "Заполняет общий параметр «• Обозначение системы» у элементов вентиляции и трубопроводных систем."),
         new(
-            IosPanelName,
+            IszhPanelName,
             "TrueBIM_EngineeringParameters",
             "Заполнение параметров",
             $"{CommandNamespace}.{nameof(EngineeringParametersCommand)}",
             TrueBimIcon.CopyParameters,
             "Заполняет размер, габариты, массу и площадь элементов инженерных систем."),
-#if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
-        new(
-            TgvPanelName,
-            "TrueBIM_LagarmaCut",
-            "ЛАГАРМА — Нарезать трубы",
-            $"{CommandNamespace}.{nameof(LagarmaCommand)}",
-            TrueBimIcon.CopyParameters,
-            "Делит системные трубы ЛАГАРМА по каталогу Р11 и ставит раструбы. Предпросмотр включается в настройках ЛАГАРМА."),
-        new(LagarmaPanelName, "TrueBIM_Lagarma_2021Frame", "Нарезка рамкой",
-            $"{CommandNamespace}.{nameof(LagarmaFrameCommand)}", TrueBimIcon.SelectionBox,
-            "Нарезает трубы ЛАГАРМА, выбранные рамкой."),
-        new(LagarmaPanelName, "TrueBIM_Lagarma_2021Pipes", "Трубы Р11",
-            $"{CommandNamespace}.{nameof(LagarmaPipesCommand)}", TrueBimIcon.ScheduleRegister,
-            "Создаёт спецификацию заготовок Р11 по артикулам."),
-        new(LagarmaPanelName, "TrueBIM_Lagarma_2021Elbows", "Отводы Р20",
-            $"{CommandNamespace}.{nameof(LagarmaElbowsCommand)}", TrueBimIcon.ScheduleRegister,
-            "Создаёт спецификацию каталожных отводов Р20."),
-        new(LagarmaPanelName, "TrueBIM_Lagarma_2021Install", "Монтаж Р11",
-            $"{CommandNamespace}.{nameof(LagarmaInstallCommand)}", TrueBimIcon.ScheduleRegister,
-            "Выводит монтажные длины, подрезку и ориентацию раструбов."),
-        new(LagarmaPanelName, "TrueBIM_Lagarma_2021Settings", "Настройки",
-            $"{CommandNamespace}.{nameof(LagarmaSettingsCommand)}", TrueBimIcon.CopyParameters,
-            "Настраивает режим нарезки и предварительный просмотр."),
-#endif
         new(
             EomPanelName,
             "TrueBIM_VoltageDropCalculation",
@@ -513,6 +493,42 @@ public static class TrueBimRibbon
             InPanel("TrueBIM_CurtainWallElevations", BimViewsPanelName)
         ], IsStacked: true),
         new(ToolsPanelName,
+        [
+            Menu("TrueBIM_ModelMenu", "Модель", TrueBimIcon.Family,
+                "Семейства, связи RVT, геометрия и проверка модели.",
+            [
+                MenuItem("TrueBIM_FamilyManager"),
+                MenuItem("TrueBIM_ReplaceFamilies"),
+                MenuItem("TrueBIM_JoinCut"),
+                MenuItem("TrueBIM_ColorByParameter", beginsGroup: true),
+                MenuItem("TrueBIM_ParameterAudit"),
+                MenuItem("TrueBIM_ClashReport"),
+                MenuItem("TrueBIM_BatchLinks"),
+                MenuItem("TrueBIM_LinkedElementId")
+            ]),
+            Menu("TrueBIM_ParametersMenu", "Параметры", TrueBimIcon.Parameters,
+                "Копирование и управление параметрами, рабочие наборы.",
+            [
+                MenuItem("TrueBIM_CopyParameters"),
+#if REVIT2022_OR_GREATER && NET48
+                MenuItem("TrueBIM_ScheduleLists"),
+#endif
+                MenuItem("TrueBIM_SumParameters"),
+                MenuItem("TrueBIM_ParaManager"),
+                MenuItem("TrueBIM_SharedParameterInspector"),
+                MenuItem("TrueBIM_CreateWorksets", beginsGroup: true)
+            ]),
+            Menu("TrueBIM_DocumentsMenu", "Документы", TrueBimIcon.SheetNumbering,
+                "Листы, печать, импорт таблиц, ведомость спецификаций и пометочные облака.",
+            [
+                MenuItem("TrueBIM_SheetNumbering"),
+                MenuItem("TrueBIM_Print"),
+                MenuItem("TrueBIM_ScheduleImport", beginsGroup: true),
+                MenuItem("TrueBIM_ScheduleRegister"),
+                MenuItem("TrueBIM_RevisionClouds")
+            ]),
+        ]),
+        new(DisciplinesPanelName,
         [
 #if TRUEBIM_STRUCTURES
             Menu("TrueBIM_StructuresMenu", "КР", TrueBimIcon.RebarSplit,
@@ -552,41 +568,8 @@ public static class TrueBimRibbon
                     "Открыть локальную историю и диагностику модуля КР.")
             ]),
 #endif
-            Menu("TrueBIM_ModelMenu", "Модель", TrueBimIcon.Family,
-                "Семейства, связи RVT, геометрия и проверка модели.",
-            [
-                MenuItem("TrueBIM_FamilyManager"),
-                MenuItem("TrueBIM_ReplaceFamilies"),
-                MenuItem("TrueBIM_JoinCut"),
-                MenuItem("TrueBIM_ColorByParameter", beginsGroup: true),
-                MenuItem("TrueBIM_ParameterAudit"),
-                MenuItem("TrueBIM_ClashReport"),
-                MenuItem("TrueBIM_BatchLinks"),
-                MenuItem("TrueBIM_LinkedElementId")
-            ]),
-            Menu("TrueBIM_ParametersMenu", "Параметры", TrueBimIcon.Parameters,
-                "Копирование и управление параметрами, рабочие наборы.",
-            [
-                MenuItem("TrueBIM_CopyParameters"),
-#if REVIT2022_OR_GREATER && NET48
-                MenuItem("TrueBIM_ScheduleLists"),
-#endif
-                MenuItem("TrueBIM_SumParameters"),
-                MenuItem("TrueBIM_ParaManager"),
-                MenuItem("TrueBIM_SharedParameterInspector"),
-                MenuItem("TrueBIM_CreateWorksets", beginsGroup: true)
-            ]),
-            Menu("TrueBIM_DocumentsMenu", "Документы", TrueBimIcon.SheetNumbering,
-                "Листы, печать, импорт таблиц, ведомость спецификаций и пометочные облака.",
-            [
-                MenuItem("TrueBIM_SheetNumbering"),
-                MenuItem("TrueBIM_Print"),
-                MenuItem("TrueBIM_ScheduleImport", beginsGroup: true),
-                MenuItem("TrueBIM_ScheduleRegister"),
-                MenuItem("TrueBIM_RevisionClouds")
-            ]),
             Menu("TrueBIM_DisciplinesMenu", "Разделы", TrueBimIcon.Worksets,
-                "Инструменты разделов АР, КР, ИОС и ЭОМ.",
+                "Команды выбранных разделов. Состав меняется в окне обновлений.",
             [
                 MenuItem("TrueBIM_FloorFinishing", prefix: "АР"),
                 MenuItem("TrueBIM_WallFinishing", prefix: "АР"),
@@ -595,6 +578,7 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_SketchSplit", prefix: "АР"),
                 MenuItem("TrueBIM_PlanAnnotations", prefix: "АР"),
                 MenuItem("TrueBIM_Tep", prefix: "АР"),
+                MenuItem("TrueBIM_Acoustics", prefix: "АР"),
 #if REVIT2022_OR_GREATER
                 MenuItem("TrueBIM_LinkedOpenings", prefix: "АР"),
 #endif
@@ -611,8 +595,6 @@ public static class TrueBimRibbon
                 MenuItem("TrueBIM_SlabOpenings", prefix: "КР"),
 #endif
                 MenuItem("TrueBIM_CollapseScheduleColumns", prefix: "КР"),
-                MenuItem("TrueBIM_SystemDesignation", beginsGroup: true, prefix: IosPanelName),
-                MenuItem("TrueBIM_EngineeringParameters", prefix: IosPanelName),
                 MenuItem("TrueBIM_VoltageDropCalculation", beginsGroup: true, prefix: "ЭОМ"),
                 MenuItem("TrueBIM_ElectricalSchematic", prefix: "ЭОМ")
             ])
@@ -628,20 +610,11 @@ public static class TrueBimRibbon
             InPanel("TrueBIM_IszhPipeClashes", IszhPanelName),
             InPanel("TrueBIM_ColorByParameter", IszhPanelName) with
                 { Name = "TrueBIM_IszhColor", Text = "Раскраска элементов" },
-            InPanel("TrueBIM_IszhScheduleExcel", IszhPanelName)
+            InPanel("TrueBIM_IszhScheduleExcel", IszhPanelName),
+            InPanel("TrueBIM_SystemDesignation", IszhPanelName),
+            InPanel("TrueBIM_EngineeringParameters", IszhPanelName)
         ], IsStacked: true),
         new(HelpPanelName, [InPanel("TrueBIM_CheckForUpdates", HelpPanelName), InPanel("TrueBIM_OpenLogs", HelpPanelName)], IsStacked: true),
-#if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
-        new(LagarmaPanelName,
-        [
-            InPanel("TrueBIM_LagarmaCut", LagarmaPanelName) with { Name = "TrueBIM_Lagarma_2021Cut" },
-            InPanel("TrueBIM_Lagarma_2021Frame", LagarmaPanelName),
-            InPanel("TrueBIM_Lagarma_2021Pipes", LagarmaPanelName),
-            InPanel("TrueBIM_Lagarma_2021Elbows", LagarmaPanelName),
-            InPanel("TrueBIM_Lagarma_2021Install", LagarmaPanelName),
-            InPanel("TrueBIM_Lagarma_2021Settings", LagarmaPanelName)
-        ])
-#endif
     ];
 
     public static IReadOnlyList<TrueBimRibbonButtonDefinition> Buttons { get; } =
@@ -685,7 +658,8 @@ public static class TrueBimRibbon
         string tooltip,
         IReadOnlyList<TrueBimRibbonPulldownItemDefinition> items)
     {
-        return new(ToolsPanelName, name, text, "", icon, tooltip, PulldownItems: items);
+        var panel = name is "TrueBIM_DisciplinesMenu" or "TrueBIM_StructuresMenu" ? DisciplinesPanelName : ToolsPanelName;
+        return new(panel, name, text, "", icon, tooltip, PulldownItems: items);
     }
 
     private static string SingleLine(string text) => text.Replace("\r", "").Replace("\n", " ");

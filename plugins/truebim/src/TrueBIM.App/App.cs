@@ -17,6 +17,7 @@ public sealed class App : IExternalApplication
     private const string TabName = "TrueBIM";
     private readonly RevitActivityMonitor activity = new();
     private Action? syncSection;
+    private bool krEnabled;
     private void OnSectionIdle(object? sender, IdlingEventArgs args) => syncSection?.Invoke();
     private static readonly RibbonTabLogo TabLogo = new(TabName);
 
@@ -24,42 +25,29 @@ public sealed class App : IExternalApplication
     {
         NetFrameworkAssemblyResolver.Register();
         application.ViewActivated += OnViewActivated;
+        var selection = SectionSelection.Read();
+        var panels = RibbonGroups.VisiblePanels(selection).ToArray();
+        krEnabled = selection.Includes(TrueBimRibbon.KrPanelName);
 #if TRUEBIM_STRUCTURES
-        StructuresRuntime.Start(application);
+        if (krEnabled && panels.SelectMany(p => p.Buttons).Any(b => b.Name == "TrueBIM_StructuresMenu"))
+            StructuresRuntime.Start(application);
 #endif
-
-        try
+        foreach (string tab in new[] { TabName, TrueBimRibbon.BimTabName })
         {
-            application.CreateRibbonTab(TabName);
-        }
-        catch
-        {
-            // Revit throws if the tab already exists.
+            try { application.CreateRibbonTab(tab); }
+            catch (Autodesk.Revit.Exceptions.ArgumentException) { } // Another add-in may own this tab.
         }
 
-        var selector = (ComboBox)application.CreateRibbonPanel(TabName, "Раздел")
-            .AddItem(new ComboBoxData("TrueBIM_ActiveSection"));
-        var panels = RibbonGroups.VisiblePanels().ToArray();
         var shortcuts = RibbonSections.Shortcuts(panels).ToArray();
+        var selector = shortcuts.Length == 0 ? null : (ComboBox)application.CreateRibbonPanel(TabName, "Раздел")
+            .AddItem(new ComboBoxData("TrueBIM_ActiveSection"));
         var sections = new Dictionary<string, RibbonPanel>();
         RibbonItem? menu = null;
         RibbonItem? structures = null;
         foreach (TrueBimRibbonPanelDefinition definition in panels.Concat(shortcuts))
         {
-            RibbonPanel panel = application.CreateRibbonPanel(TabName, definition.Name);
-#if REVIT2021_OR_GREATER && !REVIT2022_OR_GREATER
-            if (definition.Name == TrueBimRibbon.LagarmaPanelName)
-            {
-                // In the shared add-in these buttons belong exclusively to ТГВ.
-                // Registering the standalone hook would also add them to Modify | Pipes.
-                sections.Add(TrueBimRibbon.TgvPanelName, panel);
-                if (definition.Buttons.Count == 6)
-                {
-                    Modules.Lagarma.LagarmaRibbon.AddButtons(panel);
-                    continue;
-                }
-            }
-#endif
+            var tab = RibbonSections.IsBimPanel(definition.Name) ? TrueBimRibbon.BimTabName : TabName;
+            RibbonPanel panel = application.CreateRibbonPanel(tab, definition.Name);
             if (definition.Name == TrueBimRibbon.IszhPanelName || shortcuts.Contains(definition))
                 sections.Add(definition.Name, panel);
             if (definition.IsStacked && definition.Buttons.Count > 1)
@@ -81,14 +69,17 @@ public sealed class App : IExternalApplication
             }
         }
 
-        syncSection = RibbonSections.Bind(selector, sections, menu, structures);
-        application.Idling += OnSectionIdle;
+        if (selector != null)
+        {
+            syncSection = RibbonSections.Bind(selector, sections, menu, structures);
+            application.Idling += OnSectionIdle;
+        }
         RegisterFamilyManagerPane(application);
         // Revit can still replace the tab headers during startup, including on the home screen.
         application.Idling += OnFirstIdle;
         activity.Start(application);
 #if TRUEBIM_SLAB_OPENINGS
-        Modules.SlabReinforcement.SlabDialogSession.Start(application.ControlledApplication);
+        if (krEnabled) Modules.SlabReinforcement.SlabDialogSession.Start(application.ControlledApplication);
 #endif
         return Result.Succeeded;
 
@@ -102,10 +93,10 @@ public sealed class App : IExternalApplication
     public Result OnShutdown(UIControlledApplication application)
     {
 #if TRUEBIM_SLAB_OPENINGS
-        Modules.SlabReinforcement.SlabDialogSession.Stop(application.ControlledApplication);
+        if (krEnabled) Modules.SlabReinforcement.SlabDialogSession.Stop(application.ControlledApplication);
 #endif
 #if TRUEBIM_STRUCTURES
-        StructuresRuntime.Stop(application);
+        if (krEnabled) StructuresRuntime.Stop(application);
 #endif
         activity.Stop(application);
         Commands.SumParametersCommand.Shutdown();
@@ -114,18 +105,18 @@ public sealed class App : IExternalApplication
         SelectionBoxRequest.CancelPending();
         application.ViewActivated -= OnViewActivated;
         TabLogo.Detach();
-        ScheduleActiveViewTracker.Clear();
+        if (krEnabled) ScheduleActiveViewTracker.Clear();
         NetFrameworkAssemblyResolver.Unregister();
 
         return Result.Succeeded;
     }
 
-    private static void OnViewActivated(object? sender, ViewActivatedEventArgs args)
+    private void OnViewActivated(object? sender, ViewActivatedEventArgs args)
     {
         TabLogo.EnsureVisible();
         try
         {
-            ScheduleActiveViewTracker.CaptureActivatedView(args.CurrentActiveView);
+            if (krEnabled) ScheduleActiveViewTracker.CaptureActivatedView(args.CurrentActiveView);
             SelectionBoxViews.Record(args.CurrentActiveView);
             ViewVisibilityRibbonState.Update(args.CurrentActiveView?.Document, args.CurrentActiveView);
         }
@@ -180,7 +171,7 @@ public sealed class App : IExternalApplication
             try
             {
                 command.SetContextualHelp(new ContextualHelp(ContextualHelpType.Url, help));
-                command.ToolTip = button.Tooltip + "\nF1 — методичка со снимками экрана.";
+                command.ToolTip = button.Tooltip + "\nF1 — методичка по команде.";
             }
             catch (Autodesk.Revit.Exceptions.ArgumentException e)
             {
