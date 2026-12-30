@@ -7,6 +7,40 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanRowInkTests
 {
     [Theory]
+    [InlineData(100)]
+    [InlineData(120)]
+    public void MovingElevationByOneFrameCanClearBothOpeningAndTie(double paper)
+    {
+        PlanPoint At(double x, double y) => new(x * paper, y * paper);
+        var original = Ink.Frame(paper, At(0, 0));
+        var box = PlanLayout.ElevationFrame(paper);
+        var shifted = Ink.Frame(paper, At((box.Left - box.Right) / paper, 0));
+        var chain = new Ink(paper);
+        chain.Line(At(-2.5, 2.5), At(38, 2.5));
+        chain.Line(At(-2.5, 1.5), At(-2.5, 6));
+        var tie = new Ink(paper);
+        tie.Line(At(-32, 5.8), At(-4.5, 5.8));
+        tie.Line(At(-4.5, 5.8), At(-4.5, 6.5));
+        tie.Label(At(-26, 1.75), 6 * paper, 2.5 * paper, true);
+
+        Assert.False(original.ClearOf(chain));
+        Assert.True(shifted.ClearOf(chain));
+        Assert.True(shifted.ClearOf(tie));
+        Assert.False(shifted.ClearOf(tie.Shift(true, -paper)));
+    }
+
+    [Fact]
+    public void AFrameCentreOnTheFloorDoesNotGuaranteeSpaceForTheCorners()
+    {
+        var frame = PlanLayout.ElevationFrame(120);
+        var origin = new PlanPoint(8300, 9395);
+        bool OnFloor(PlanPoint pt) => pt.X > 7600 || pt.Y < 9800;
+        Assert.True(OnFloor(origin));
+        Assert.False(frame.FitsAt(origin, OnFloor));
+        Assert.True(frame.FitsAt(origin.Shift(40, 0), OnFloor));
+    }
+
+    [Theory]
     [InlineData(true, 120)]
     [InlineData(false, 100)]
     public void AdjacentShelvesMustNotCutNumbersInTheirOwnChain(bool horizontal, double paper)

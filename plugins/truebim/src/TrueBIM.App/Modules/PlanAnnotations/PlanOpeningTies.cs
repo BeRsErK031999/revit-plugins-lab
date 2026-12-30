@@ -13,6 +13,7 @@ internal sealed partial class PlanDimensions
     private sealed record Slot(double Axis, double Number, params Refit[] Moves)
     {
         public double? Shelf { get; init; }
+        public double? Below { get; init; }
         public PlanLayout.ModelPrint? Print { get; init; }
     }
 
@@ -89,7 +90,7 @@ internal sealed partial class PlanDimensions
                 ? Doc.Create.NewDimension(View, line, refs)
                 : Doc.Create.NewDimension(View, line, refs, settings.DimensionType);
             Doc.Regenerate();
-            var anchor = At(slot.Number, slot.Shelf ?? slot.Axis, horizontal, dim.Origin.Z);
+            var anchor = At(slot.Number, slot.Shelf ?? slot.Below ?? slot.Axis, horizontal, dim.Origin.Z);
             dim.TextPosition = anchor;
             var actual = Printed(measureShelves: true);
             bool Fits(Dimension d, int count)

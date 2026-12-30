@@ -62,6 +62,7 @@ internal sealed partial class PlanDimensions
         if (adjacent.Count > 0) final = Retry(adjacent, includeFirstPass: false);
         FitOpeningTies(pending, final);
         FitShortSpans(pending, final);
+        FitOpeningGroups(pending, final);
 #endif
         Report(pending, final);
     }
