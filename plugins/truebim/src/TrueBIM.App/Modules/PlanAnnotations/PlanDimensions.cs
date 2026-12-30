@@ -16,6 +16,7 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
     private const double Tolerance = 0.5 / 304.8;
     private readonly HashSet<string> existing = new();
     private readonly PlanCrossMeasurements measuredSpans = new();
+    private readonly PlanCrossMeasurements joinedOpenings = new();
     private readonly List<WallFace> faces = [];
     private readonly List<Run> runs = [];
     private readonly HashSet<ElementId> perimeterWalls = [];
@@ -136,11 +137,20 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
             bool horizontal = Math.Abs(line.Direction.DotProduct(View.RightDirection)) > 0.999999;
             if (!horizontal && Math.Abs(line.Direction.DotProduct(View.UpDirection)) < 0.999999) return;
             if (line.Direction.DotProduct(horizontal ? View.RightDirection : View.UpDirection) < 0) refs.Reverse();
+            // Read the return from either end. The door can be on the left.
+            bool Joined(int start, int step) =>
+                refs[start].ElementId == refs[start + step * 3].ElementId &&
+                refs[start].ElementId == refs[start + step * 4].ElementId &&
+                refs[start + step].ElementId == refs[start + step * 2].ElementId &&
+                refs[start].ElementId != refs[start + step].ElementId;
+            bool joined = refs.Count == 5 && (Joined(0, 1) || Joined(4, -1));
             void Read(int i, XYZ origin, double? value)
             {
                 if (value is not double width || width <= Tolerance) return;
                 var middle = Along(plan.Project(origin), horizontal);
                 measuredSpans.Add(horizontal, Key([refs[i], refs[i + 1]]), middle - width / 2, middle + width / 2);
+                if (joined)
+                    joinedOpenings.Add(horizontal, Key([refs[i], refs[i + 1]]), middle - width / 2, middle + width / 2);
             }
             if (refs.Count == 2 && dimension.NumberOfSegments == 0) Read(0, dimension.Origin, dimension.Value);
             else if (dimension.NumberOfSegments == refs.Count - 1)
@@ -457,6 +467,15 @@ internal sealed partial class PlanDimensions(PlanContext plan, PlanSettings sett
         (Run Host, Run Jamb)? corner = null, Run? jamb = null)
     {
         var key = Key(ordered.Select(s => s.Reference));
+        // A return and a door width may have been joined on the previous run.
+        // Match every consecutive pair including its two face references.
+        if (wallAxis.HasValue && wallAxis != axis && !corridor && ordered.Count is 2 or 3 &&
+            ordered.Zip(ordered.Skip(1), (a, b) => joinedOpenings.Contains(horizontal,
+                Key([a.Reference, b.Reference]), a.Value, b.Value)).All(covered => covered))
+        {
+            plan.Existing++;
+            return true;
+        }
         // A failed tie can fall back to a single pier width on a later
         // pass. The same two wall faces may already end a longer chain.
         // Keep separate ties to other datums, and leave picked rows alone.

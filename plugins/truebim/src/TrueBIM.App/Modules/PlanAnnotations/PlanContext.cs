@@ -105,7 +105,10 @@ internal sealed class PlanContext
             // Do not request view geometry again while creating dimensions.
             if (host is Wall) footprints[host.Id] = box;
         }
-        foreach (var floor in Visible.OfType<Floor>()) ReserveFloorEdges(floor);
+        Layout.RecordFloorEdges(() =>
+        {
+            foreach (var floor in Visible.OfType<Floor>()) ReserveFloorEdges(floor);
+        });
         foreach (var line in new FilteredElementCollector(Document, view.Id)
                      .OfClass(typeof(CurveElement)).Cast<CurveElement>())
         {

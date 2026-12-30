@@ -10,7 +10,11 @@ internal sealed partial class PlanDimensions
     // opening. Previously placed dimensions remain fixed, even on repeat.
     private readonly List<Drawn> openingRows = [];
     private sealed record Refit(Drawn Row, double Axis, params PlanPoint[] Labels);
-    private sealed record Slot(double Axis, double Number, params Refit[] Moves);
+    private sealed record Slot(double Axis, double Number, params Refit[] Moves)
+    {
+        public double? Shelf { get; init; }
+        public PlanLayout.ModelPrint? Print { get; init; }
+    }
 
     private void FitOpeningTies(List<MissedRow> pending, PlanDimensions final)
     {
@@ -85,14 +89,15 @@ internal sealed partial class PlanDimensions
                 ? Doc.Create.NewDimension(View, line, refs)
                 : Doc.Create.NewDimension(View, line, refs, settings.DimensionType);
             Doc.Regenerate();
-            var anchor = At(slot.Number, slot.Axis, horizontal, dim.Origin.Z);
+            var anchor = At(slot.Number, slot.Shelf ?? slot.Axis, horizontal, dim.Origin.Z);
             dim.TextPosition = anchor;
             var actual = Printed(measureShelves: true);
             bool Fits(Dimension d, int count)
             {
                 if (!actual.TryGetValue(d.Id, out var ink) || !ink.HasNumbers(count)) return false;
                 var delta = previous.TryGetValue(d.Id, out var old) ? ink.ChangesFrom(old) : ink;
-                return delta.FitsModel(plan.Layout) && delta.ClearsAnnotations(plan.Layout) &&
+                return delta.FitsModel(plan.Layout, slot.Print, slot.Shelf.HasValue ? 0.25 : 0.04) &&
+                    delta.ClearsAnnotations(plan.Layout) &&
                     actual.All(p => p.Key == d.Id || delta.ClearOf(p.Value, 0.06));
             }
             bool SameFaces(Dimension d, IEnumerable<Reference> refs) =>
@@ -100,6 +105,8 @@ internal sealed partial class PlanDimensions
             if (SameFaces(dim, [a.Reference, b.Reference]) && PlanLayout.Matches(dim.Value, b.Value - a.Value) &&
                 dim.Origin.DistanceTo(At((a.Value + b.Value) / 2, slot.Axis, horizontal, dim.Origin.Z)) < Tolerance &&
                 dim.TextPosition.DistanceTo(anchor) < Tolerance && Fits(dim, 1) &&
+                (!slot.Shelf.HasValue || actual[dim.Id].HasShelf(plan.Project(anchor), horizontal)) &&
+                (slot.Moves.Length > 0 || actual[dim.Id].ClearNumbers()) &&
                 slot.Moves.All(m => SameFaces(m.Row.Dim, m.Row.Stations.Select(s => s.Reference)) &&
                     Fits(m.Row.Dim, m.Labels.Length) && m.Labels.All(head =>
                         Math.Abs(Across(head, m.Row.Horizontal) - m.Axis) < Tolerance ||

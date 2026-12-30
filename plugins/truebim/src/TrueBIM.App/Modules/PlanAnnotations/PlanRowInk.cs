@@ -8,6 +8,24 @@ public sealed partial class PlanLayout
 
     internal void RememberAnnotations() => annotationAreas = occupied.ToArray();
 
+    private (int Start, int End) floorEdges;
+    internal void RecordFloorEdges(Action read)
+    {
+        int start = boundaries.Count;
+        read();
+        floorEdges = (start, boundaries.Count);
+    }
+
+    // A floor outline can follow a low wall hidden under the finished
+    // floor. Only in that footprint use the exported edges instead of
+    // the floor sketch. Keep family geometry, lines and grids reserved.
+    internal sealed class ModelPrint(double scale)
+    {
+        internal readonly PlanLayout Edges = new(scale);
+        internal readonly HashSet<PlanBox> Covered = [];
+        internal readonly HashSet<PlanBox> LowWalls = [];
+    }
+
     // One exported annotation in view coordinates. Keep the actual sloping
     // strokes, including the two halves of each diagonal tick.
     public sealed class RowInk(double paper)
@@ -132,11 +150,34 @@ public sealed partial class PlanLayout
 
         internal bool HasNumbers(int count) => lines.Count > 0 && labels.Count == count;
 
-        internal bool FitsModel(PlanLayout layout) => labels.All(b =>
+        // A shelf can also hit a number belonging to the very same chain.
+        // Keep the gap above its own baseline free of other strokes.
+        public bool ClearNumbers()
         {
-            var box = b.Expand(0.04 * paper);
-            return !layout.model.Any(box.Intersects) && !layout.OverGrid(box) && !layout.OverInk(box) &&
-                !layout.boundaries.Any(s => Crosses(s.From, s.To, box));
+            for (int i = 0; i < labels.Count; i++)
+            {
+                var box = labels[i].Expand(0.04 * paper);
+                if (lines.Any(s => Crosses(s.A, s.B, box.Expand((s.Tick ? 0.2 : 0.05) * paper)))) return false;
+                for (int j = 0; j < i; j++)
+                    if (box.Intersects(labels[j])) return false;
+            }
+            return true;
+        }
+
+        internal bool FitsModel(PlanLayout layout, ModelPrint? print = null, double clearance = 0.04) => labels.All(b =>
+        {
+            var box = b.Expand(clearance * paper);
+            if (layout.OverGrid(box) || layout.OverInk(box) || print?.Edges.OverInk(box.Expand(0.1 * paper)) == true)
+                return false;
+            bool covered = print != null && print.Covered.Any(box.Intersects);
+            if (layout.model.Any(m => box.Intersects(m) && (!covered || !print!.LowWalls.Contains(m)))) return false;
+            for (int i = 0; i < layout.boundaries.Count; i++)
+            {
+                if (covered && i >= layout.floorEdges.Start && i < layout.floorEdges.End) continue;
+                var s = layout.boundaries[i];
+                if (Crosses(s.From, s.To, box)) return false;
+            }
+            return true;
         });
 
         // With the axis fixed, keep checking the entire new label and

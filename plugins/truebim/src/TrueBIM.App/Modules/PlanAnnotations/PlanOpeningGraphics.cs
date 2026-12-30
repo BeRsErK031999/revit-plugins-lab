@@ -26,6 +26,22 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
     internal PlanLayout.InternalNumbers? InternalNumbers { get; init; }
     internal Action<Element, PlanPoint, PlanPoint>? ReadStroke { get; init; }
     internal Action<Element, PlanPoint, double, double, bool>? ReadLabel { get; init; }
+    private PlanLayout.ModelPrint? modelPrint;
+
+    internal static PlanLayout.ModelPrint ReadModelPrint(PlanContext plan)
+    {
+        var result = new PlanLayout.ModelPrint(plan.Paper);
+        var context = new PlanOpeningGraphics(plan, new(plan.Paper), []) { modelPrint = result };
+        using var export = new CustomExporter(plan.Document, context)
+        {
+            IncludeGeometricObjects = true,
+            Export2DIncludingAnnotationObjects = true,
+            ShouldStopOnError = true
+        };
+        export.Export(plan.View);
+        if (context.printedWalls.Count > 0) context.IndexCoveredWalls();
+        return result;
+    }
 
     // The corner of a slab opening is symbolic linework in the link.
     // Its bounding box includes the entire empty shaft. Only the visible
@@ -202,10 +218,17 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
         var cut = level.ProjectElevation + range.GetOffset(PlanViewPlane.CutPlane);
         foreach (var wall in plan.Walls)
         {
-            if (printedWalls.Contains(wall.Id) || plan.Bounds(wall) is not { } box ||
+            if ((modelPrint == null && printedWalls.Contains(wall.Id)) || plan.Bounds(wall) is not { } box ||
                 Math.Abs(Math.Min(box.Right - box.Left, box.Top - box.Bottom) - wall.Width) > 0.001 * Paper ||
                 wall.get_BoundingBox(plan.View) is not { } bounds || bounds.Max.Z >= cut - Paper) continue;
-            map.CoveredWall(box);
+            if (modelPrint != null)
+            {
+                // A low wall may reappear beyond the floor covering. Require
+                // one fully hidden wall and check the neighbouring edges locally.
+                modelPrint.LowWalls.Add(box);
+                if (!printedWalls.Contains(wall.Id)) modelPrint.Covered.Add(box);
+            }
+            else map.CoveredWall(box);
         }
     }
 
@@ -352,6 +375,11 @@ internal sealed class PlanOpeningGraphics(PlanContext plan, PlanLayout.OpeningMa
         else if (modelEdges)
         {
             if (current is Wall && linkStack.Count == 0) printedWalls.Add(current.Id);
+            if (modelPrint != null)
+            {
+                modelPrint.Edges.LinkedInk(a, b);
+                return;
+            }
             map.Edge(a, b);
             if (wallCuts is { Count: > 0 })
             {

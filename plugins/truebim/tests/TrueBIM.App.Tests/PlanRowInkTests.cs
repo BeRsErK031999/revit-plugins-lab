@@ -7,6 +7,41 @@ namespace TrueBIM.App.Tests;
 public sealed class PlanRowInkTests
 {
     [Theory]
+    [InlineData(true, 120)]
+    [InlineData(false, 100)]
+    public void AdjacentShelvesMustNotCutNumbersInTheirOwnChain(bool horizontal, double paper)
+    {
+        PlanPoint At(double x, double y) => horizontal ? new(x * paper, y * paper) : new(-y * paper, x * paper);
+        var ink = new Ink(paper);
+        ink.Label(At(0, 0), 5 * paper, 2.5 * paper, horizontal);
+        ink.Line(At(-3, 0), At(3, 0));
+        ink.Label(At(1, 4), 5 * paper, 2.5 * paper, horizontal);
+        ink.Line(At(-2, 4), At(4, 4));
+        Assert.True(ink.ClearNumbers());
+
+        ink.Line(At(0, 6), At(-3, 1));
+        Assert.False(ink.ClearNumbers());
+    }
+
+    [Fact]
+    public void ShelfNumbersMustNotOverlapEvenWhenLeadersAreClear()
+    {
+        var ink = new Ink(1);
+        ink.Label(new(0, 0), 6, 2.5, true);
+        ink.Label(new(5.5, 0), 6, 2.5, true);
+        Assert.False(ink.ClearNumbers());
+    }
+
+    [Fact]
+    public void TickStrokeCanReachTheCornerOfATextBox()
+    {
+        var ink = new Ink(1);
+        ink.Label(new(0, 0), 4, 2.5, true);
+        ink.Line(new(2.16, 3.5), new(2.91, 4.25));
+        Assert.False(ink.ClearNumbers());
+    }
+
+    [Theory]
     [InlineData(1)]
     [InlineData(100)]
     [InlineData(120)]
