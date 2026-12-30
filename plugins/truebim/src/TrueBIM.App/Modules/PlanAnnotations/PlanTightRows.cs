@@ -72,6 +72,7 @@ internal sealed partial class PlanDimensions
             if (exposed.Count > 0) final = Retry(exposed, includeFirstPass: false);
         }
         FitPairedOpenings(pending, final);
+        FitPassageEnds(pending, final);
 #endif
         Report(pending, final);
     }

@@ -192,7 +192,7 @@ internal sealed partial class PlanDimensions
                 new(mid - 0.833 * p, lower - 4.625 * p), new(mid - 8 * p, lower - 5.417 * p)),
             new(true, gap, [outside.A, outside.B], type, new PlanPoint(outside.B.Value - 4 * p, gap)),
             new(true, lower + 6.417 * p, [inside.A, inside.B], type,
-                new PlanPoint(inside.A.Value + 4.25 * p, lower + 2.75 * p)) { OffsetWitness = true }
+                new PlanPoint(inside.A.Value + 4.25 * p, lower + 2.75 * p)) { WitnessGapMm = 2 }
         };
         modelPrint ??= PlanOpeningGraphics.ReadModelPrint(plan);
         TryReturns(final, chains,

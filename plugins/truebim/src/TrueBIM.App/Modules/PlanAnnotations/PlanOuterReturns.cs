@@ -96,7 +96,7 @@ internal sealed partial class PlanDimensions
         var lower = around.Axis + 4 * p / 3;
         var upper = lower + 7.68 * p;
         var other = new ReturnChain(true, upper, [reveal.Points[0], reveal.Points[1]], around.Dim.DimensionType,
-            new PlanPoint(cross.Stations[2].Value + 3.58 * p, upper)) { OffsetWitness = true };
+            new PlanPoint(cross.Stations[2].Value + 3.58 * p, upper)) { WitnessGapMm = 2 };
         TryReturns(final, [other],
             [new(near, axis, new(axis + 3.53 * p, joint - 4.04 * p),
                 new(axis + 3.47 * p, near.Stations[2].Value + 2.5 * p),
@@ -109,15 +109,15 @@ internal sealed partial class PlanDimensions
     // Only the automatic style may acquire a variant. The copy lives in
     // the same transaction as the proposed row, so a failed placement or
     // a cancelled preview leaves no unused type in the document.
-    private DimensionType? OffsetWitnessType(DimensionType source)
+    private DimensionType? OffsetWitnessType(DimensionType source, int gapMm)
     {
         const BuiltInParameter gapId = BuiltInParameter.WITNS_LINE_GAP_TO_ELT;
-        const double gap = 2.0 / 304.8;
+        var gap = gapMm / 304.8;
         if (source.get_Parameter(BuiltInParameter.DIM_WITNS_LINE_CNTRL)?.AsInteger() != 0 ||
             source.get_Parameter(gapId)?.AsDouble() is not double current) return null;
         if (current >= gap) return source;
         if (settings.DimensionType != null || source.StyleType != DimensionStyleType.Linear) return null;
-        var name = source.Name + " · отступ выносных 2 мм";
+        var name = source.Name + $" · отступ выносных {gapMm} мм";
         var type = new FilteredElementCollector(Doc).OfClass(typeof(DimensionType)).Cast<DimensionType>()
             .FirstOrDefault(t => t.Name == name && t.FamilyName == source.FamilyName);
         if (type != null)

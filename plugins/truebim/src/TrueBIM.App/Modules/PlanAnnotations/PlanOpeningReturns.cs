@@ -27,7 +27,7 @@ internal sealed partial class PlanDimensions
     private sealed record ReturnChain(bool Horizontal, double Axis, List<Station> Points,
         DimensionType Type, params PlanPoint[] Labels)
     {
-        public bool OffsetWitness { get; init; }
+        public int WitnessGapMm { get; init; }
     }
 
     private sealed record Shelf(IndependentTag Tag, Reference Host, XYZ Head, XYZ Bend, XYZ Tip)
@@ -220,7 +220,7 @@ internal sealed partial class PlanDimensions
                 var refs = new ReferenceArray();
                 foreach (var point in pts) refs.Append(point.Reference);
                 XYZ OnLine(Station t) => At(t.Value, chain.Axis, chain.Horizontal);
-                var type = chain.OffsetWitness ? OffsetWitnessType(chain.Type) : chain.Type;
+                var type = chain.WitnessGapMm > 0 ? OffsetWitnessType(chain.Type, chain.WitnessGapMm) : chain.Type;
                 if (type == null) return false;
                 var dim = Doc.Create.NewDimension(View, Line.CreateBound(OnLine(pts[0]), OnLine(pts.Last())), refs, type);
                 Doc.Regenerate();
