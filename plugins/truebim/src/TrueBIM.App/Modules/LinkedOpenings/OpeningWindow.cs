@@ -10,7 +10,7 @@ using Grid = System.Windows.Controls.Grid;
 
 namespace TrueBIM.App.Modules.LinkedOpenings;
 
-internal enum OpeningAction { Open, Refresh, Link, Create }
+internal enum OpeningAction { Open, Refresh, Link, Create, Navigate }
 
 internal sealed class OpeningWindow : TrueBimWindow
 {

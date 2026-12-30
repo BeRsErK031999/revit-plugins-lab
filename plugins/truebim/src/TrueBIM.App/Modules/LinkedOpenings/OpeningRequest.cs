@@ -39,10 +39,18 @@ internal sealed class OpeningReport
     public int SmallDucts;
     public readonly Dictionary<Slot, FamilyChoice> Loaded = new();
     public int Passages;
-    public readonly List<ElementId> Created = new();
+    public readonly List<OpeningRow> Created = new();
+    public readonly List<OpeningRow> Skipped = new();
     public readonly List<string> Groups = new();
     public readonly List<string> Details = new();
     public readonly List<string> Notes = new();
+
+    public void Skip(HostObject host, string sources, string ids, string reason)
+    {
+        Skipped.Add(new OpeningRow(null, RevitElementIds.GetValue(host.Id), host.UniqueId, sources, reason));
+        Notes.Add($"{ids} — {reason}");
+    }
+
     public string Summary => $"Создано отверстий: {Created.Count}. Найдено проходов: {Passages}.\n" +
         $"Проверено {Examined} из {Candidates}. Меньше порога: труб — {SmallPipes}, воздуховодов — {SmallDucts}.";
 }
@@ -56,8 +64,8 @@ internal sealed record Passage(HostObject Host, ElementId Source, XYZ Center, XY
     public bool Round => Slot is Slot.WallRound or Slot.FloorRound;
     public PipeOutline? Pipe { get; init; }
     public ElementId[]? GroupSources { get; init; }
-    public string Ids => GroupSources == null ? $"Связь ID {Source}, основа ID {Host.Id}"
-        : Joint ? $"Элементы связи ID {string.Join(", ", GroupSources.Select(id => id.ToString()))}, основа ID {Host.Id}"
-        : $"Трубы связи ID {string.Join(", ", GroupSources.Select(id => id.ToString()))}, основа ID {Host.Id}";
+    public string Sources => GroupSources == null ? Source.ToString() : string.Join(", ", GroupSources.Select(id => id.ToString()));
+    private string SourceLabel => GroupSources == null ? "Связь" : Joint ? "Элементы связи" : "Трубы связи";
+    public string Ids => $"{SourceLabel} ID {Sources}, основа ID {Host.Id}";
 }
 #endif

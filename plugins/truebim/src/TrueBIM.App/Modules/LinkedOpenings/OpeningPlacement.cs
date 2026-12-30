@@ -1,6 +1,7 @@
 #if REVIT2022_OR_GREATER
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Structure;
+using TrueBIM.App.Services;
 using static TrueBIM.App.Modules.LinkedOpenings.OpeningGeometry;
 
 namespace TrueBIM.App.Modules.LinkedOpenings;
@@ -31,7 +32,7 @@ internal static class OpeningPlacement
                 progress($"Создание отверстий    {++index} из {passages.Count}");
                 if (!options.Families.TryGetValue(passage.Slot, out var choice) && !passage.SystemOpening)
                 {
-                    report.Notes.Add($"{passage.Ids} — не выбрано семейство ({Label(passage.Slot)}).");
+                    report.Skip(passage.Host, passage.Sources, passage.Ids, $"Не выбрано семейство ({Label(passage.Slot)}).");
                     continue;
                 }
                 using var tx = new Transaction(doc, "Отверстие по связи ИОС");
@@ -45,15 +46,18 @@ internal static class OpeningPlacement
                     if (!passage.SystemOpening && !loaded.TryGetValue(passage.Slot, out symbol))
                         symbol = Resolve(doc, choice!);
                     var id = passage.SystemOpening ? CutProfile(doc, passage) : Place(doc, passage, symbol!, options);
+                    var size = passage.Round ? $"Ø{passage.WidthMm:0.###}" : $"{passage.WidthMm:0.###} × {passage.HeightMm:0.###}";
+                    var row = new OpeningRow(RevitElementIds.GetValue(id), RevitElementIds.GetValue(passage.Host.Id),
+                        doc.GetElement(id).UniqueId, passage.Sources, size);
                     if (tx.Commit() != TransactionStatus.Committed)
                         throw new InvalidOperationException(failures.Message);
+                    report.Created.Add(row);
                     if (symbol != null)
                     {
                         loaded[passage.Slot] = symbol;
                         if (choice?.File != null)
                             report.Loaded[passage.Slot] = new FamilyChoice($"{symbol.FamilyName} — {symbol.Name}", symbol.UniqueId);
                     }
-                    report.Created.Add(id);
                     if (passage.GroupSources != null || passage.SystemOpening)
                     {
                         string info = $"{passage.Ids} → отверстие ID {id}, {passage.WidthMm:0.###} × {passage.HeightMm:0.###} мм.";
@@ -66,7 +70,8 @@ internal static class OpeningPlacement
                 catch (Exception ex) when (ex is not Autodesk.Revit.Exceptions.RegenerationFailedException)
                 {
                     if (tx.GetStatus() == TransactionStatus.Started) tx.RollBack();
-                    report.Notes.Add($"{passage.Ids} — {ex.Message}");
+                    if (tx.GetStatus() == TransactionStatus.Committed) throw;
+                    report.Skip(passage.Host, passage.Sources, passage.Ids, ex.Message);
                 }
             }
             progress("Завершение операции…");
